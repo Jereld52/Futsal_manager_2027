@@ -88,6 +88,9 @@ bouton de sauvegarde crée un point de reprise compacté.
   et la circulation du ballon.
 - Les **attributs des joueurs** comptent dans le 2D : vitesse, accélération,
   passe, dribble, placement et traits cachés influencent courses et choix de passe.
+- Un **changement de système** ne téléporte pas les joueurs : ils courent vers
+  leur nouveau slot. Les consignes de coach s'appliquent immédiatement.
+- Le ballon a une **hauteur** (frappes, corners, passes) avec ombre décalée.
 - **1× = temps réel strict** (20 s réelles par tranche de 20 s simulées, match
   complet en ~40 min) ; 2× à 8× accélèrent jusqu'au mode express pour les tests
   et les matchs rapides.

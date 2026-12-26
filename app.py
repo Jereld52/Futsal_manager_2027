@@ -41074,6 +41074,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         side="h" if state.get("is_home",True) else "a"; self.match_banner.animate_action(side,"build")
 
+        try: self._update_live_match_widgets()
+        except Exception: pass
+
         return True
 
 
@@ -41091,6 +41094,21 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             if hasattr(self,control): getattr(self,control).setCurrentText(value)
 
         self._applying_tactic_preset=previous_flag
+
+        try:
+            _t=state.setdefault("tactics_2d",{}).setdefault("h",{})
+            _t.update({"pressing":int(self.press_intensity.currentIndex()),
+                       "mentality":int(self.mentality.currentIndex()),
+                       "preset":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
+                       "formation":str(self.formation.currentText()).split("—")[0].strip(),
+                       "style":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
+                       "block":str(self.block_height.currentText()),
+                       "width":str(self.attack_width.currentText()),
+                       "focus":str(self.attack_focus.currentText()),
+                       "tempo":str(self.tempo.currentText())})
+            self._update_live_match_widgets()
+        except Exception:
+            pass
 
         old_name=state.get("coach_instruction","Consigne")
 

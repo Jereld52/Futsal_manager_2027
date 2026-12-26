@@ -130,7 +130,7 @@ class Pitch2DWidget(QWidget):
         self._phase = "prematch"                 # prematch | live | halft | fullt
         self._second_half = False                # changement de cotes a la mi-temps
         self._teams = self._empty_teams()
-        self._ball = {"pos": [0.5, 0.5], "target": [0.5, 0.5], "vx": 0.0, "vy": 0.0}
+        self._ball = {"pos": [0.5, 0.5], "target": [0.5, 0.5], "vx": 0.0, "vy": 0.0, "z": 0.0, "zt": 0.0}
         self._ball_trail = []
         self._possession = None                   # "h"/"a"/None
         self._carriers = {"h": 1, "a": 1}         # index rotatif du porteur
@@ -231,7 +231,7 @@ class Pitch2DWidget(QWidget):
                               corners_a=0, fouls_h=0, fouls_a=0, red_h=0, red_a=0)
             self._phase = "prematch"
             self._second_half = False
-            self._ball = {"pos": [0.5, 0.5], "target": [0.5, 0.5], "vx": 0.0, "vy": 0.0}
+            self._ball = {"pos": [0.5, 0.5], "target": [0.5, 0.5], "vx": 0.0, "vy": 0.0, "z": 0.0, "zt": 0.0}
             self._ball_trail = []
             self._possession = None
             self._last_event = None; self._goal_flash = None
@@ -351,6 +351,7 @@ class Pitch2DWidget(QWidget):
             if kind == "goal":
                 self._score_goal(side, None)
                 self._goal_info = (str(detail or "BUT"), side, now + FLASH_MS / 1000.0 * self._pace_k)
+                self._ball["zt"] = 0.04
                 self._ball["target"] = (1.004 if attacking else -0.004, 0.5)
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED)
                 self._ball_lock_until = now + FLASH_MS / 1000.0 * self._pace_k
@@ -359,6 +360,7 @@ class Pitch2DWidget(QWidget):
             elif kind == "kickoff":
                 self._ball["target"] = (0.5, 0.5)
                 self._ball["vx"] = self._ball["vy"] = 0.0
+                self._ball["z"] = self._ball["zt"] = 0.0
                 self._possession = side
                 self._ball_lock_until = now + 0.8 * self._pace_k
                 self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
@@ -367,6 +369,7 @@ class Pitch2DWidget(QWidget):
                 if shooter is not None:
                     self._action_actor = (side, shooter)
                     self._action_until = now + 1.4 * self._pace_k
+                self._ball["zt"] = 0.26
                 self._ball["target"] = (1.0 if attacking else 0.0,
                                         0.36 + 0.28 * ((self._carriers.get(side, 1) * 37) % 100) / 100.0)
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED)
@@ -378,6 +381,7 @@ class Pitch2DWidget(QWidget):
                 if keeper_ent is not None:
                     self._action_actor = (side, keeper_ent)
                     self._action_until = now + 1.0 * self._pace_k
+                self._ball["zt"] = 0.06
                 self._ball["target"] = (keeper, 0.5)
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED * 0.7)
                 self._ball_lock_until = now + 1.0 * self._pace_k
@@ -386,6 +390,7 @@ class Pitch2DWidget(QWidget):
             elif kind == "shot_miss":
                 attacking_miss = self._side_attacks_right(side)
                 y = 0.10 if (self._carriers.get(side, 1) % 2) else 0.90
+                self._ball["zt"] = 0.22
                 self._ball["target"] = (1.02 if attacking_miss else -0.02, y)
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED * 0.82)
                 self._ball_lock_until = now + 1.05 * self._pace_k
@@ -395,6 +400,7 @@ class Pitch2DWidget(QWidget):
                 attacking_corner = self._side_attacks_right(side)
                 y = 0.06 if self._carriers.get(side, 1) % 2 else 0.94
                 corner_x = 0.985 if attacking_corner else 0.015
+                self._ball["zt"] = 0.28
                 self._ball["target"] = (1.0 if attacking_corner else 0.0, y)
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED * 0.55)
                 self._ball_lock_until = now + 0.9 * self._pace_k
@@ -415,6 +421,7 @@ class Pitch2DWidget(QWidget):
                 # L'équipe qui récupère est celle du côté de l'évènement.
                 self._possession = side
                 self._carriers[side] = self._carriers.get(side, 1) + 1
+                self._ball["zt"] = 0.0
                 self._follow_ent = self._carrier_entity(side)
                 self._follow_side = side
                 self._follow_until = now + 0.7 * self._pace_k
@@ -436,6 +443,7 @@ class Pitch2DWidget(QWidget):
                     self._action_actor = (side, receiver)
                     self._action_until = now + 1.0 * self._pace_k
                 self._aim_carrier(side, advance=(kind == "pass"), target_ent=receiver)
+                self._ball["zt"] = 0.08 if kind == "pass" else 0.0
                 self._kick_ball(self._ball["target"], BALL_DRIBBLE_SPEED * 1.15)
                 self._ball_lock_until = now + (0.55 if kind == "pass" else 0.35) * self._pace_k
                 self._wake()
@@ -573,9 +581,10 @@ class Pitch2DWidget(QWidget):
                     ent["shown"] = False
                     continue
                 condition = float(conds.get(player.get("id"), player.get("condition", 75)) or 75)
-                swap = (ent["slot"] != slot) or (ent["name"] != f"{player.get('first_name','')} {player.get('last_name','')}") or not ent["slot"]
+                new_name = f"{player.get('first_name','')} {player.get('last_name','')}"
+                player_changed = (not ent["slot"]) or (ent["name"] != new_name)
                 ent["slot"] = slot
-                ent["name"] = f"{player.get('first_name','')} {player.get('last_name','')}"
+                ent["name"] = new_name
                 ent["number"] = int(player.get("shirt_number") or 0)
                 ent["gk"] = (i == 0)
                 ent["role"] = str(player.get("position") or "Universel")
@@ -596,10 +605,12 @@ class Pitch2DWidget(QWidget):
                 ent["traits"] = hidden_attributes_for(player)
                 ent["speed_factor"] = (0.74 + _av("speed") / 100.0 * 0.46) * (0.86 + condition / 100.0 * 0.14)
                 ent["accel_factor"] = 0.78 + _av("speed") / 100.0 * 0.44
-                if swap:
-                    # changement de joueur dans le slot : reprise nette depuis
-                    # une position legerement decalee (pas de glissade fantome)
-                    jitter = 0.04 if ent["shown"] else 0.0
+                if player_changed:
+                    # nouveau joueur dans le slot : reprise nette depuis une
+                    # position légèrement décalée (pas de glissade fantôme).
+                    # Un simple changement de système tactique ne téléporte PAS
+                    # le joueur : il court vers son nouveau slot.
+                    jitter = 0.04
                     dx = 1.0 if player.get("id", i) % 2 else -1.0
                     ent["pos"] = [slot[0] + dx * jitter, slot[1]]
                     ent["vx"] = 0.0
@@ -709,6 +720,7 @@ class Pitch2DWidget(QWidget):
             self._follow_until=now+1.5
             self._carrier_hold[side]=receiver
             self._ball_lock_until=0.0
+            self._ball["zt"] = 0.10
             self._ball["target"]=target
             self._kick_ball(target, BALL_DRIBBLE_SPEED * (1.35 if phase in ("transition","final_third") else 1.05))
             delay=(1.8,3.4) if tempo=="Rapide" or style=="pressing" else (2.4,4.8)
@@ -793,6 +805,17 @@ class Pitch2DWidget(QWidget):
                 ball["target"] = [_clamp01(holder["pos"][0] + (0.045 if attacking else -0.045)),
                                   _clamp01(holder["pos"][1] + 0.03)]
         bx, by = ball["pos"]
+        # Hauteur du ballon : les frappes et les passes s'élèvent légèrement,
+        # puis retombent dès que l'action est terminée.
+        try:
+            if not locked and now >= self._follow_until and float(ball.get("zt", 0.0) or 0.0) > 0.0:
+                ball["zt"] = 0.0
+            _z = float(ball.get("z", 0.0) or 0.0)
+            _zt = float(ball.get("zt", 0.0) or 0.0)
+            _z += (_zt - _z) * min(1.0, 10.0 * dt)
+            ball["z"] = _z if abs(_z) > 0.002 else 0.0
+        except Exception:
+            ball["z"] = 0.0
         all_settled = True
         dx = ball["target"][0] - bx
         dy = ball["target"][1] - by
@@ -1215,16 +1238,19 @@ class Pitch2DWidget(QWidget):
             painter.drawEllipse(QPointF(px, py), tr, tr)
         x = rect.left() + self._ball["pos"][0] * rect.width()
         y = rect.top() + self._ball["pos"][1] * rect.height()
-        # Ombre portée : le ballon se détache du parquet.
+        z = max(0.0, min(0.6, float(self._ball.get("z", 0.0) or 0.0)))
+        draw_y = y - z * radius * 2.2
+        ball_r = radius * (1.0 + z * 0.45)
+        # Ombre portée : le ballon se détache du parquet, surtout en l'air.
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 95))
-        painter.drawEllipse(QPointF(x + radius * 0.40, y + radius * 0.60), radius, radius * 0.85)
+        painter.setBrush(QColor(0, 0, 0, int(95 - 35 * z)))
+        painter.drawEllipse(QPointF(x + radius * (0.40 + z * 0.7), y + radius * (0.60 + z * 0.5)), radius, radius * 0.85)
         painter.setPen(QPen(QColor("#20232b"), max(1.0, radius * 0.22)))
         painter.setBrush(QBrush(QColor("#f8fbff")))
-        painter.drawEllipse(QPointF(x, y), radius, radius)
+        painter.drawEllipse(QPointF(x, draw_y), ball_r, ball_r)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(255, 255, 255, 190))
-        painter.drawEllipse(QPointF(x - radius * 0.30, y - radius * 0.36), radius * 0.34, radius * 0.28)
+        painter.drawEllipse(QPointF(x - ball_r * 0.30, draw_y - ball_r * 0.36), ball_r * 0.34, ball_r * 0.28)
 
     def _paint_action_chip(self, painter, rect):
         if not self._last_event:
@@ -1535,4 +1561,6 @@ class MatchPlayButton(QPushButton):
                 self.setStyleSheet(self.STYLES["neutral"])
         except Exception:
             pass
+
+
 

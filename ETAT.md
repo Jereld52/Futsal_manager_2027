@@ -10231,3 +10231,36 @@ Nouveau `tests/test_pitch_tactics.py` :
 - `data/error.log` : **0 octet**.
 - Aucune sauvegarde utilisateur modifiée, aucun `.exe` reconstruit.
 
+
+## Annexe HU - Fluidité des actions 2D et changements tactiques (26/12/2026)
+
+### 1) CHANGEMENT DE SYSTÈME SANS TÉLÉPORTATION
+- Avant : changer de formation en cours de match réinitialisait la position des
+  pions sur les nouveaux slots (saut brutal).
+- Maintenant : un simple changement de système conserve la position et la vitesse
+  des joueurs ; ils **courent vers leur nouveau slot**. Seul un vrai changement
+  de joueur (remplacement) réinitialise proprement le pion.
+- Cela vaut aussi pour le passage à la seconde période (changement de côté).
+
+### 2) CONSIGNES DE COACH IMMÉDIATES
+- `apply_match_instruction` met à jour `tactics_2d` ET rafraîchit le terrain
+  immédiatement (plus d'attente du prochain tick de 20 s).
+- `_restore_match_instruction` remet aussi le terrain sur le plan initial quand
+  la consigne de 5 minutes expire.
+
+### 3) RENDU DU BALLON
+- Ajout d'une **hauteur de ballon** (`z`) : les frappes, corners et passes
+  s'élèvent légèrement, l'ombre se décale et le ballon grossit un peu.
+- Le ballon retombe naturellement à la fin de l'action.
+- Les trajectoires restent fidèles : tir à côté hors cadre, arrêt vers le
+  gardien, but seulement sur évènement `goal`.
+
+### 4) TESTS
+- `tests/test_pitch_tactics.py` vérifie en plus qu'un changement 2-2 → 4-0
+  **ne déplace pas** instantanément les joueurs.
+- Stress de 600 frames avec 5 systèmes, changements de possession/tactique :
+  aucun saut > 0,06, ballon jamais dans le but sans `goal`, joueurs bornés.
+- Suite complète : **102 suites PASS, 0 FAIL**.
+- `data/error.log` : **0 octet**.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

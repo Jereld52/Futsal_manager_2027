@@ -52,6 +52,7 @@ w.reset_teams("Tactique FC", "Bloc FC", "#2f6fed", "#c47220")
 st = state()
 w.note_state(st, animate=True)
 slot_2_2 = tuple(w._teams["h"][1]["slot"])
+pos_before = [list(e["pos"]) for e in w._teams["h"]]
 st4 = state(tactics={"h": {"formation": "4-0", "preset": "possession", "pressing": 2,
                             "mentality": 2, "block": "Haut", "width": "Large",
                             "focus": "Ailes", "tempo": "Rapide"},
@@ -61,6 +62,9 @@ st4 = state(tactics={"h": {"formation": "4-0", "preset": "possession", "pressing
 w.note_state(st4, animate=True)
 assert tuple(w._teams["h"][1]["slot"]) == FORMATION_SLOTS["4-0"][1], w._teams["h"][1]["slot"]
 assert tuple(w._teams["h"][1]["slot"]) != slot_2_2
+# Un changement de système ne téléporte pas les joueurs : ils courent vers leur nouveau slot.
+for before, ent in zip(pos_before, w._teams["h"]):
+    assert abs(before[0] - ent["pos"][0]) + abs(before[1] - ent["pos"][1]) < 0.001, (before, ent["pos"])
 assert tuple(w._teams["a"][1]["slot"]) == (1.0 - FORMATION_SLOTS["1-2-1"][1][0], 1.0 - FORMATION_SLOTS["1-2-1"][1][1])
 print("1) formations lues : 2-2 ->", slot_2_2, "| 4-0 ->", w._teams["h"][1]["slot"])
 
