@@ -10553,3 +10553,53 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_match_texte.png`, `apercu_options_match.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe IB - Joueurs, spectateurs, coup d'envoi, but bloqué et actions fluides (26/12/2026)
+
+### 1) JOUEURS ET SPECTATEURS 3D
+- **Joueurs articulés** : torse galbé, bande de poitrine aux couleurs du club,
+  short, manches et avant-bras, jambes avec genoux, chaussettes, crampons,
+  têtes avec chevelure et carnations variées ; gardiens dorés avec gants.
+- **Animations de match** : course avec bras opposés, élan de frappe, plongeon
+  latéral du gardien, célébration, regard tourné vers le ballon à l'arrêt.
+- **Foule enrichie** : ~206 spectateurs détaillés (assis ou debout), tailles,
+  tenues, peaux et coiffures variées, allées entre les gradins, ultras debout
+  dans la tribune côté caméra, drapeaux supporters et bannières de club.
+- **Célébration vivante** : des supporters lèvent les bras et des confettis
+  tombent pendant le flash de but ; les bancs accueillent remplaçants et coach.
+
+### 2) COUP D'ENVOI ET BUTS
+- **Démarrage immédiat** : `start_match()` synchronise le terrain dès le coup
+  d'envoi ; la phase passe en direct et les joueurs sont déployés dans leur
+  camp (plus de « chrono bloqué » ni de pions empilés pendant les 20 premières
+  secondes). La reprise de la 2e période repasse aussi en direct au rond central.
+- **But : temps bloqué** : le chrono et la simulation sont figés pendant la
+  célébration (`BUT ! • TEMPS BLOQUÉ`), puis reprennent automatiquement dans la
+  vitesse choisie ; un clic sur pause/reprendre relance immédiatement.
+- **Remise en jeu** : après la célébration, l'équipe qui encaisse revient au
+  rond central avec le ballon et engage ; badge `REMISE EN JEU • ROND CENTRAL`.
+
+### 3) ACTIONS PLUS FLUIDES ET RÉALISTES
+- **Déplacements** : accélération/freinage lissés, sprints de pressing, de duel
+  et de retour au rond central, écartement mutuel, courses de soutien.
+- **Passes** : vitesse dosée selon la distance, ballon légèrement levé, cible
+  en avance sur un receveur lancé, receveur qui devient porteur, élan du passeur.
+- **Récupérations** : le récupérateur le plus proche sprinte sur le ballon,
+  duel court mis en évidence, possession et porteur basculés proprement.
+- **Tirs** : cible plus variée, frappe avec élan du tireur, ballon levé et traînée.
+- **Arrêts** : le gardien plonge sur la trajectoire du tir, repousse le ballon
+  vers le centre et un partenaire vient le récupérer.
+
+### 4) TESTS ET LIVRAISON
+- Nouveau `tests/test_match_polish.py` (enregistré dans `tests/run_tests.py`) :
+  géométrie joueurs/foule/célébration, coup d'envoi immédiat, remise au rond
+  central après but, reprise de mi-temps, passes en avance, tir, plongeon et
+  déviation, duel de récupération, gel du temps sur but et reprise auto/coach.
+- Suite complète : **110 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour (data/captures et Documents/Projet par défaut/apercu_ui) :
+  `apercu_match_3d.png`, `apercu_match_3d_scene.png`, `apercu_match_3d_bord.png`,
+  `apercu_match_3d_but.png`, `apercu_match_2d.png`, `apercu_match_texte.png`,
+  `apercu_options_match.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

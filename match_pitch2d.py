@@ -182,6 +182,20 @@ class Pitch2DWidget(QWidget):
         self._set_piece_until = 0.0
         self._action_actor = None
         self._action_until = 0.0
+        self._action_kind = ""
+        # Physique d'action : frappe, plongeon du gardien, duel de récupération,
+        # remise en jeu au rond central après un but.
+        self._last_shot = None
+        self._strike_anim = None
+        self._save_play = None
+        self._dive = None
+        self._duel = None
+        self._kickoff_side = None
+        self._kickoff_hold_until = 0.0
+        self._kickoff_targets = None
+        self._goal_concede_side = None
+        self._goal_return_at = 0.0
+        self._restart_badge_until = 0.0
         # Mode « modèle » : le terrain peut être caché (vue 3D) tout en continuant
         # à faire vivre la simulation 60 fps pour le renderer 3D.
         self._force_animate = False
@@ -251,7 +265,13 @@ class Pitch2DWidget(QWidget):
             self._visual_rng = random.Random(2027)
             self._build_phase = "build_mid"; self._build_phase_side = None
             self._set_piece_until = 0.0
-            self._action_actor = None; self._action_until = 0.0
+            self._action_actor = None; self._action_until = 0.0; self._action_kind = ""
+            self._last_shot = None; self._strike_anim = None
+            self._save_play = None; self._dive = None; self._duel = None
+            self._kickoff_side = None; self._kickoff_hold_until = 0.0
+            self._kickoff_targets = None
+            self._goal_concede_side = None; self._goal_return_at = 0.0
+            self._restart_badge_until = 0.0
         except Exception:
             pass
 
@@ -268,14 +288,14 @@ class Pitch2DWidget(QWidget):
             # CHANGEMENT DE COTES : des que la seconde periode commence
             # (>= 1200 s), chaque equipe defend l'autre moitie du terrain.
             self._second_half = elapsed >= 1200
+            prev_phase = self._phase
             if state.get("finished"):
                 self._phase = "fullt"
             elif state.get("half_time_break"):
                 self._phase = "halft"
-            elif elapsed >= 1200:
-                self._phase = "live"
             else:
                 self._phase = "live"
+            resumed_from_half = (prev_phase == "halft" and self._phase == "live")
             # un score qui bouge => but : le ballon file au fond des filets
             # COULEURS EXTÉRIEUR (retour « buteur/couleur inversés à l'extérieur ») :
             # l'état moteur raconte le match en cotes RÉELLES (h = domicile),
@@ -328,20 +348,33 @@ class Pitch2DWidget(QWidget):
             # pop, decorre de l'ordre gardien-d'abord) : une equipe se
             # retrouvait deux pions en moins. On ne masque plus ici.
             self._sent_off_slot = {"h": None, "a": None}
+            if resumed_from_half and self._phase == "live":
+                # Reprise de la 2e période : remise en jeu au rond central.
+                side = self._possession if self._possession in ("h", "a") else (self._kickoff_side or "h")
+                if side not in ("h", "a"):
+                    side = "h"
+                self._start_kickoff(side, hold=1.35)
             self._wake()
         except Exception:
             pass
 
     def note_event(self, side, kind, detail=""):
-        """Relais LiveMatchBanner : anime le ballon selon le type d'action.
+        """Relais LiveMatchBanner : anime le ballon et les joueurs selon l'action.
 
-        Chaque evenement pose un VERROU sur la cible du ballon : le tick
-        suivant ne l'ecrase pas tant que l'action n'est pas purgee. Hiarchie :
-        but (2,2 s) > tir/arrêt (1,4/1,0 s) > corner (0,9 s) > reprise (0,6 s)
-        > passe (0,45 s)."""
+        Priorite des verrous : but (2,2 s) > tir/arret (1,4/1,0 s) > corner (0,9 s)
+        > reprise (0,6 s) > passe (0,45 s). Chaque action pose une animation
+        dediee (frappe, plongeon du gardien, duel de recuperation, remise au
+        rond central) sans jamais toucher au match_state."""
         try:
             if side not in ("h", "a"):
                 side = "h"
+            if kind not in ("halftime", "fulltime"):
+                self._phase = "live"
+            if kind != "save":
+                self._save_play = None
+                self._dive = None
+            if kind != "turnover":
+                self._duel = None
             label = ACTION_TEXT.get(kind, "ACTION")
             now = time.monotonic()
             self._last_event = (label, side, now + MARKER_MS / 1000.0, now)
@@ -359,47 +392,84 @@ class Pitch2DWidget(QWidget):
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED)
                 self._ball_lock_until = now + FLASH_MS / 1000.0 * self._pace_k
                 self._start_celebration(side, now + FLASH_MS / 1000.0 * self._pace_k)
+                scorer = self._entity_by_name(side, detail) if detail else None
+                if scorer is not None:
+                    self._strike_anim = (side, scorer, now + 0.45, "shot")
+                self._action_actor = (side, scorer) if scorer is not None else None
+                self._action_until = now + 0.9 * self._pace_k if scorer is not None else 0.0
+                self._action_kind = "goal"
                 self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
+                self._save_play = None; self._dive = None; self._duel = None
             elif kind == "kickoff":
-                self._ball["target"] = (0.5, 0.5)
-                self._ball["vx"] = self._ball["vy"] = 0.0
-                self._ball["z"] = self._ball["zt"] = 0.0
-                self._possession = side
-                self._ball_lock_until = now + 0.8 * self._pace_k
-                self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
+                self._goal_flash = None; self._goal_info = None
+                self._goal_return_at = 0.0; self._goal_concede_side = None
+                self._start_kickoff(side, hold=1.35)
             elif kind == "shot":
                 shooter = self._entity_by_name(side, detail) if detail else None
                 if shooter is not None:
                     self._action_actor = (side, shooter)
                     self._action_until = now + 1.4 * self._pace_k
+                    self._strike_anim = (side, shooter, now + 0.42, "shot")
+                self._action_kind = "shot"
+                self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
+                seed = (self._carriers.get(side, 1) * 37 + (17 if side == "a" else 0)) % 100
+                target_y = 0.20 + 0.60 * seed / 100.0
+                self._last_shot = {"side": side, "y": target_y, "at": now}
                 self._ball["zt"] = 0.26
-                self._ball["target"] = (1.0 if attacking else 0.0,
-                                        0.36 + 0.28 * ((self._carriers.get(side, 1) * 37) % 100) / 100.0)
+                self._ball["target"] = (1.0 if attacking else 0.0, target_y)
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED)
                 self._ball_lock_until = now + 1.4 * self._pace_k
                 self._wake()
             elif kind == "save":
                 keeper_ent = self._keeper_entity(side)
                 keeper = self._keeper_x(side)
+                save_y = 0.5
+                shot = self._last_shot
+                if shot and shot.get("side") != side and (now - float(shot.get("at", -9.0))) < 4.0:
+                    save_y = float(shot.get("y", 0.5))
+                else:
+                    try:
+                        bx, by = self._ball["pos"]
+                        save_y = _clamp01(0.5 + (by - 0.5) * 0.9)
+                    except Exception:
+                        save_y = 0.5
+                save_y = max(0.16, min(0.84, save_y))
                 if keeper_ent is not None:
                     self._action_actor = (side, keeper_ent)
-                    self._action_until = now + 1.0 * self._pace_k
-                self._ball["zt"] = 0.06
-                self._ball["target"] = (keeper, 0.5)
-                self._kick_ball(self._ball["target"], BALL_KICK_SPEED * 0.7)
-                self._ball_lock_until = now + 1.0 * self._pace_k
-                self._set_piece_until = now + 1.1 * self._pace_k
+                    self._action_until = now + 1.05 * self._pace_k
+                self._action_kind = "save"
+                self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
+                self._strike_anim = None
+                self._dive = ({"side": side, "ent": keeper_ent, "y": save_y,
+                               "until": now + 1.05 * self._pace_k}
+                              if keeper_ent is not None else None)
+                self._ball["zt"] = 0.16
+                self._ball["target"] = (keeper, save_y)
+                self._kick_ball(self._ball["target"], BALL_KICK_SPEED * 0.82)
+                self._ball_lock_until = now + 1.05 * self._pace_k
+                self._save_play = {"side": side, "ent": keeper_ent, "y": save_y,
+                                   "deflect_at": now + 0.34 * self._pace_k,
+                                   "deflected": False}
+                self._set_piece_until = now + 0.9 * self._pace_k
                 self._wake()
             elif kind == "shot_miss":
                 attacking_miss = self._side_attacks_right(side)
                 y = 0.10 if (self._carriers.get(side, 1) % 2) else 0.90
+                self._action_kind = "shot"
+                self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
+                shooter = self._entity_by_name(side, detail) if detail else None
+                if shooter is not None:
+                    self._action_actor = (side, shooter)
+                    self._action_until = now + 1.1 * self._pace_k
+                    self._strike_anim = (side, shooter, now + 0.38, "shot")
                 self._ball["zt"] = 0.22
                 self._ball["target"] = (1.02 if attacking_miss else -0.02, y)
                 self._kick_ball(self._ball["target"], BALL_KICK_SPEED * 0.82)
                 self._ball_lock_until = now + 1.05 * self._pace_k
-                self._set_piece_until = now + 1.1 * self._pace_k
+                self._set_piece_until = now + 1.0 * self._pace_k
                 self._wake()
             elif kind == "corner":
+                self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
                 attacking_corner = self._side_attacks_right(side)
                 y = 0.06 if self._carriers.get(side, 1) % 2 else 0.94
                 corner_x = 0.985 if attacking_corner else 0.015
@@ -410,44 +480,84 @@ class Pitch2DWidget(QWidget):
                 self._set_piece_until = now + 1.2 * self._pace_k
                 taker = None
                 try:
-                    cands=[e for e in (self._teams.get(side) or [])
-                           if e.get("shown") and not e.get("gk")]
+                    cands = [e for e in (self._teams.get(side) or [])
+                             if e.get("shown") and not e.get("gk")]
                     if cands:
-                        taker=min(cands,key=lambda e:(e["pos"][0]-corner_x)**2+(e["pos"][1]-y)**2)
-                        taker["target"]=[_clamp01(corner_x + (-0.035 if attacking_corner else 0.035)), _clamp01(y)]
-                        self._action_actor=(side,taker)
-                        self._action_until=now+1.2*self._pace_k
+                        taker = min(cands, key=lambda e: (e["pos"][0]-corner_x)**2 + (e["pos"][1]-y)**2)
+                        taker["target"] = [_clamp01(corner_x + (-0.035 if attacking_corner else 0.035)), _clamp01(y)]
+                        self._action_actor = (side, taker)
+                        self._action_until = now + 1.2 * self._pace_k
+                        self._action_kind = "corner"
                 except Exception:
-                    taker=None
+                    taker = None
                 self._wake()
             elif kind == "turnover":
                 # L'équipe qui récupère est celle du côté de l'évènement.
                 self._possession = side
                 self._carriers[side] = self._carriers.get(side, 1) + 1
-                self._ball["zt"] = 0.0
-                self._follow_ent = self._carrier_entity(side)
+                self._ball["zt"] = 0.02
+                side_team = [e for e in (self._teams.get(side) or [])
+                             if e.get("shown") and not e.get("gk")]
+                recoverer = self._entity_by_name(side, detail) if detail else None
+                if recoverer is not None and (not recoverer.get("shown") or recoverer.get("gk")):
+                    recoverer = None
+                if recoverer is None and side_team:
+                    bx0, by0 = self._ball["pos"]
+                    recoverer = min(side_team, key=lambda e: (e["pos"][0]-bx0)**2 + (e["pos"][1]-by0)**2)
+                self._follow_ent = recoverer
                 self._follow_side = side
-                self._follow_until = now + 0.7 * self._pace_k
-                self._ball_lock_until = 0.0
-                self._aim_carrier(side)
-                self._kick_ball(self._ball["target"], BALL_DRIBBLE_SPEED)
+                self._follow_until = now + 0.62 * self._pace_k
+                if recoverer is not None:
+                    self._carrier_hold[side] = recoverer
+                    self._action_actor = (side, recoverer)
+                    self._action_until = now + 0.85 * self._pace_k
+                    self._action_kind = "turnover"
+                    self._duel = {"side": side, "ent": recoverer,
+                                  "until": now + 0.55 * self._pace_k}
+                    self._ball["target"] = [_clamp01(recoverer["pos"][0] + (0.02 if attacking else -0.02)),
+                                            _clamp01(recoverer["pos"][1])]
+                    _d = math.hypot(self._ball["target"][0]-self._ball["pos"][0],
+                                    self._ball["target"][1]-self._ball["pos"][1])
+                    _spd = max(BALL_DRIBBLE_SPEED * 1.25,
+                               min(BALL_KICK_SPEED * 0.85, _d * 2.2))
+                    self._kick_ball(self._ball["target"], _spd)
+                else:
+                    self._aim_carrier(side)
+                    self._kick_ball(self._ball["target"], BALL_DRIBBLE_SPEED)
+                self._ball_lock_until = now + 0.55 * self._pace_k
                 self._wake()
             elif kind in ("pass", "build"):
                 self._possession = side
                 receiver = None
-                if kind == "pass" and "→" in str(detail):
-                    receiver = self._entity_by_name(side, str(detail).split("→", 1)[1].strip())
-                elif detail:
-                    receiver = self._entity_by_name(side, detail)
+                passer = None
+                detail_txt = str(detail or "")
+                if kind == "pass" and "→" in detail_txt:
+                    left, right = detail_txt.split("→", 1)
+                    passer = self._entity_by_name(side, left.strip())
+                    receiver = self._entity_by_name(side, right.strip())
+                elif detail_txt:
+                    receiver = self._entity_by_name(side, detail_txt)
                 self._follow_ent = receiver
                 self._follow_side = side
                 self._follow_until = now + (1.0 if kind == "pass" else 0.65) * self._pace_k
                 if receiver is not None:
+                    self._carrier_hold[side] = receiver
                     self._action_actor = (side, receiver)
                     self._action_until = now + 1.0 * self._pace_k
+                    self._action_kind = "pass"
+                if passer is not None:
+                    self._strike_anim = (side, passer, now + 0.34, "pass")
                 self._aim_carrier(side, advance=(kind == "pass"), target_ent=receiver)
-                self._ball["zt"] = 0.08 if kind == "pass" else 0.0
-                self._kick_ball(self._ball["target"], BALL_DRIBBLE_SPEED * 1.15)
+                self._ball["zt"] = 0.07 if kind == "pass" else 0.0
+                try:
+                    _tx, _ty = self._ball["target"]
+                    _bx, _by = self._ball["pos"]
+                    _d = math.hypot(_tx - _bx, _ty - _by)
+                except Exception:
+                    _d = 0.45
+                _spd = max(BALL_DRIBBLE_SPEED * 1.25,
+                           min(BALL_KICK_SPEED * 0.92, _d * 2.35))
+                self._kick_ball(self._ball["target"], _spd)
                 self._ball_lock_until = now + (0.55 if kind == "pass" else 0.35) * self._pace_k
                 self._wake()
             elif kind == "foul":
@@ -455,6 +565,7 @@ class Pitch2DWidget(QWidget):
                 if culprit is not None:
                     self._action_actor = (side, culprit)
                     self._action_until = now + 0.9 * self._pace_k
+                    self._action_kind = "foul"
                 self._ball_lock_until = now + 0.8 * self._pace_k
                 self._set_piece_until = now + 0.9 * self._pace_k
                 self._wake()
@@ -464,6 +575,7 @@ class Pitch2DWidget(QWidget):
                     if actor is not None:
                         self._action_actor = (side, actor)
                         self._action_until = now + 1.0 * self._pace_k
+                        self._action_kind = str(kind or "")
                 if kind in ("yellow_card", "red", "timeout", "substitution", "ten_metre"):
                     self._ball_lock_until = now + 0.8 * self._pace_k
                 self._set_piece_until = now + 0.9 * self._pace_k
@@ -495,6 +607,152 @@ class Pitch2DWidget(QWidget):
                     continue
                 ent["target"] = [corner_x - 0.02 * (i - 1), _clamp01(0.18 + spread * (i - 1))]
             self._celebrate = {"side": side, "until": until}
+            self._wake()
+        except Exception:
+            pass
+
+    def _kickoff_target_list(self, side):
+        """Positions de coup d'envoi : chaque équipe dans son camp, un joueur
+        de l'équipe qui engage au rond central."""
+        try:
+            slots = self._formation_slots(side)
+            attack_right = self._side_attacks_right(side)
+            placed = []
+            for i, (sx, sy) in enumerate(slots):
+                if i == 0:
+                    px = sx if attack_right else 1.0 - sx
+                    py = 0.5
+                else:
+                    depth = 0.11 + max(0.0, sx - 0.055) * 0.62
+                    px = depth if attack_right else 1.0 - depth
+                    py = 0.5 + (sy - 0.5) * 0.56
+                placed.append([_clamp01(px), _clamp01(py)])
+            if len(placed) > 1:
+                best = min(range(1, len(placed)),
+                           key=lambda k: abs(placed[k][0] - 0.5) + abs(placed[k][1] - 0.5))
+                placed[best] = [0.486 if attack_right else 0.514, 0.5]
+                for j in range(1, len(placed)):
+                    if j != best:
+                        placed[j][1] = _clamp01(placed[j][1] + (0.13 if placed[j][1] >= 0.5 else -0.13))
+            return placed
+        except Exception:
+            return [[0.5, 0.5] for _ in range(5)]
+
+    def _start_kickoff(self, side, hold=1.35):
+        """Remise en jeu au rond central pour `side` (coup d'envoi, reprise,
+        ou équipe qui encaisse un but)."""
+        try:
+            if side not in ("h", "a"):
+                side = "h"
+            now = time.monotonic()
+            hold = max(0.35, float(hold))
+            self._kickoff_side = side
+            self._kickoff_hold_until = now + hold
+            self._kickoff_targets = {"h": self._kickoff_target_list("h"),
+                                     "a": self._kickoff_target_list("a")}
+            self._ball = {"pos": [0.5, 0.5], "target": [0.5, 0.5],
+                          "vx": 0.0, "vy": 0.0, "z": 0.0, "zt": 0.0}
+            self._ball_trail = []
+            self._possession = side
+            self._ball_lock_until = self._kickoff_hold_until + 0.05
+            self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
+            self._celebrate = None
+            self._save_play = None; self._dive = None
+            self._strike_anim = None; self._duel = None
+            self._action_actor = None; self._action_until = 0.0; self._action_kind = ""
+            self._last_event = None; self._last_event_detail = ""
+            self._set_piece_until = 0.0
+            self._burst = None
+            self._carrier_hold = {"h": None, "a": None}
+            for s in ("h", "a"):
+                tlist = self._kickoff_targets.get(s) or []
+                for i, ent in enumerate(self._teams.get(s) or []):
+                    if ent.get("shown") and i < len(tlist):
+                        ent["target"] = [tlist[i][0], tlist[i][1]]
+            team = [e for e in (self._teams.get(side) or [])
+                    if e.get("shown") and not e.get("gk")]
+            if team:
+                taker = min(team, key=lambda e: (e["pos"][0]-0.5)**2 + (e["pos"][1]-0.5)**2)
+                self._carrier_hold[side] = taker
+            self._visual_next = now + hold + 0.25
+            self._wake()
+        except Exception:
+            pass
+
+    def _finish_goal_restart(self):
+        """Après la célébration d'un but : l'équipe qui a encaissé engage au
+        rond central et le temps (côté moteur) reste bloqué le temps de la remise."""
+        now = time.monotonic()
+        side = self._goal_concede_side
+        if side not in ("h", "a"):
+            if self._goal_flash and self._goal_flash[0] in ("h", "a"):
+                side = "a" if self._goal_flash[0] == "h" else "h"
+            else:
+                side = self._possession if self._possession in ("h", "a") else "a"
+        self._goal_flash = None
+        self._goal_info = None
+        self._goal_concede_side = None
+        self._goal_return_at = 0.0
+        self._start_kickoff(side, hold=4.6)
+        self._restart_badge_until = now + 4.6
+        self._wake()
+
+    def release_kickoff(self, hold=0.9):
+        """Appelé par le moteur à la reprise après un but : laisse la remise
+        en jeu se dérouler ~`hold` secondes après la reprise du chrono."""
+        try:
+            now = time.monotonic()
+            if self._goal_return_at:
+                self._goal_return_at = 0.0
+                self._finish_goal_restart()
+            if self._kickoff_side and now < self._kickoff_hold_until:
+                new_until = now + max(0.2, float(hold))
+                self._kickoff_hold_until = new_until
+                self._ball_lock_until = new_until + 0.05
+                self._restart_badge_until = min(self._restart_badge_until or new_until, new_until)
+                self._visual_next = max(self._visual_next, new_until + 0.3)
+                self._wake()
+        except Exception:
+            pass
+
+    def _deflect_save(self, now):
+        """Le gardien repousse le tir : le ballon file vers le centre du terrain
+        et un coéquipier vient le récupérer."""
+        try:
+            info = self._save_play
+            if not info or info.get("deflected"):
+                return
+            info["deflected"] = True
+            side = info.get("side")
+            if side not in ("h", "a"):
+                return
+            keeper = info.get("ent")
+            if keeper is not None and keeper.get("shown"):
+                kx, ky = keeper["pos"][0], keeper["pos"][1]
+            else:
+                kx = self._keeper_x(side)
+                ky = float(info.get("y", 0.5))
+            out_dir = 1.0 if side == "h" else -1.0
+            ry = ky + (0.20 if ky <= 0.5 else -0.20)
+            ry = _clamp01(min(0.86, max(0.14, ry)))
+            rx = _clamp01(kx + out_dir * 0.26)
+            self._ball["zt"] = 0.14
+            self._ball["target"] = (rx, ry)
+            self._kick_ball(self._ball["target"], BALL_KICK_SPEED * 0.72)
+            self._possession = side
+            self._ball_lock_until = max(self._ball_lock_until, now + 0.75 * self._pace_k)
+            team = [e for e in (self._teams.get(side) or [])
+                    if e.get("shown") and not e.get("gk")]
+            mate = None
+            if team:
+                mate = min(team, key=lambda e: (e["pos"][0]-rx)**2 + (e["pos"][1]-ry)**2)
+                mate["target"] = [_clamp01(rx + out_dir * 0.04), ry]
+            self._carrier_hold[side] = mate
+            self._follow_ent = None; self._follow_side = None; self._follow_until = 0.0
+            if mate is not None:
+                self._action_actor = (side, mate)
+                self._action_until = now + 0.8 * self._pace_k
+                self._action_kind = "pass"
             self._wake()
         except Exception:
             pass
@@ -552,6 +810,8 @@ class Pitch2DWidget(QWidget):
         attacks_right = self._side_attacks_right(side)
         self._ball["target"] = (1.004 if attacks_right else -0.004, 0.5)
         self._possession = "a" if side == "h" else "h"
+        self._goal_concede_side = self._possession
+        self._goal_return_at = self._goal_flash[1]
 
     def _lineup_slots(self, players):
         """5 slots stables : gardien d'abord, puis le reste dans l'ordre."""
@@ -625,6 +885,15 @@ class Pitch2DWidget(QWidget):
                     self._aim_slot(side, i, ent)
 
     def _aim_slot(self, side, i, ent):
+        try:
+            if (self._kickoff_side and time.monotonic() < self._kickoff_hold_until
+                    and self._kickoff_targets):
+                tlist = self._kickoff_targets.get(side) or []
+                if i < len(tlist):
+                    ent["target"] = [tlist[i][0], tlist[i][1]]
+                    return
+        except Exception:
+            pass
         slot = ent["slot"] or (SLOTS_H[i] if side == "h" else _mirror(SLOTS_H[i]))
         push = 1.0 if self._possession == side else 0.0
         # TACTIQUE EN 2D (retour « plus de deplacement en fonction de la tactique ») :
@@ -776,14 +1045,15 @@ class Pitch2DWidget(QWidget):
         self.update()
 
     def _step(self):
-        """Boucle d'animation (33 fps quand actif) : MOUVEMENT CONTINU.
+        """Boucle d'animation (~60 fps) : mouvement continu et fluide.
 
         Chaque joueur combine : sa cible tactique lente (note_state/aim_slot),
-        un balancement naturel perpetuel (wander sinusoidal), l'attirance vers
-        le ballon, le pressing du defenseur le plus proche, le repli quand le
-        ballon s'invite dans la moitie adverse et les courses de soutien de la
-        possession. Vitesse de course PLAFONNEE (MAX_STEP/frame) : plus de
-        teleports, des deplacements reels et visibles."""
+        un balancement naturel perpetuel, l'attirance vers le ballon, le
+        pressing du defenseur le plus proche, le repli defensif et les courses
+        de soutien. Les vitesses sont plafonnees et les changements de direction
+        lisses pour des courses naturelles. Le gardien plonge sur les tirs, le
+        recuperateur sprinte sur le ballon, et apres un but toute l'equipe
+        adverse revient au rond central pour la remise en jeu."""
         if (not self.isVisible() and getattr(self, "_has_been_visible", False)
                 and not getattr(self, "_force_animate", False)):
             self._timer.stop()
@@ -796,29 +1066,60 @@ class Pitch2DWidget(QWidget):
         dt = max(1.0 / 120.0, min(MAX_FRAME_DT, dt))
         self._last_step_mono = now
         speed_scale = max(0.85, min(1.65, 1.0 / max(0.35, self._pace_k)))
+        # --- fin de celebration de but : remise en jeu au rond central
+        if getattr(self, "_goal_return_at", 0.0) and now >= self._goal_return_at:
+            self._finish_goal_restart()
+        # --- arret du gardien : le ballon est repousse apres une courte pause
+        if (self._save_play and not self._save_play.get("deflected")
+                and now >= self._save_play.get("deflect_at", 0.0)):
+            self._deflect_save(now)
+        kickoff_hold = bool(self._kickoff_side and now < self._kickoff_hold_until)
+        if self._kickoff_side and not kickoff_hold:
+            self._kickoff_side = None
+            self._kickoff_targets = None
+            self._kickoff_hold_until = 0.0
+            self._restart_badge_until = 0.0
         ball = self._ball
         # --- ballon : conduite sur le porteur, ou trajectoire verrouillee (tir/but/passe)
-        locked = now < self._ball_lock_until
+        locked = (now < self._ball_lock_until) or kickoff_hold
         self._build_phase_side = self._possession
-        self._build_phase = self._read_build_phase(self._possession)
-        if (self._phase == "live" and not locked and self._possession in ("h", "a")
+        self._build_phase = "kickoff" if kickoff_hold else self._read_build_phase(self._possession)
+        if (self._phase == "live" and not locked and not kickoff_hold
+                and self._possession in ("h", "a")
                 and now >= self._visual_next and now >= self._follow_until):
             self._visual_circulate(self._possession, now)
-        if not locked and self._follow_ent is not None and now < self._follow_until:
+        if kickoff_hold:
+            ball["target"] = [0.5, 0.5]
+            ball["vx"] = 0.0; ball["vy"] = 0.0
+            ball["z"] = 0.0; ball["zt"] = 0.0
+            self._ball_trail = []
+        elif self._follow_ent is not None and now < self._follow_until:
             try:
                 if self._follow_ent.get("shown"):
                     follow_side = self._follow_side or self._possession
                     attacking = self._side_attacks_right(follow_side)
-                    ball["target"] = [_clamp01(self._follow_ent["pos"][0] + (0.045 if attacking else -0.045)),
-                                      _clamp01(self._follow_ent["pos"][1] + 0.025)]
+                    ent = self._follow_ent
+                    bx0, by0 = ball["pos"]
+                    d_ball = math.hypot(ent["pos"][0] - bx0, ent["pos"][1] - by0)
+                    lead_t = max(0.04, min(0.32, d_ball / max(0.6, BALL_KICK_SPEED)))
+                    fvx = float(ent.get("vx", 0.0) or 0.0)
+                    fvy = float(ent.get("vy", 0.0) or 0.0)
+                    ball["target"] = [
+                        _clamp01(ent["pos"][0] + fvx * lead_t * 0.75 + (0.045 if attacking else -0.045)),
+                        _clamp01(ent["pos"][1] + fvy * lead_t * 0.75 + 0.025)]
             except Exception:
                 self._follow_ent = None
         elif not locked and self._possession in ("h", "a"):
             holder = self._carrier_entity(self._possession)
             if holder:
                 attacking = self._side_attacks_right(self._possession)
-                ball["target"] = [_clamp01(holder["pos"][0] + (0.045 if attacking else -0.045)),
-                                  _clamp01(holder["pos"][1] + 0.03)]
+                hvx = float(holder.get("vx", 0.0) or 0.0)
+                hvy = float(holder.get("vy", 0.0) or 0.0)
+                rhythm = 0.014 * math.sin(now * 8.5 + (0.0 if self._possession == "h" else 1.7))
+                base_lead = 0.045 if attacking else -0.045
+                ball["target"] = [
+                    _clamp01(holder["pos"][0] + base_lead + (rhythm if attacking else -rhythm) + hvx * 0.10),
+                    _clamp01(holder["pos"][1] + 0.03 + hvy * 0.10 + 0.012 * math.cos(now * 7.0))]
         bx, by = ball["pos"]
         # Hauteur du ballon : les frappes et les passes s'élèvent légèrement,
         # puis retombent dès que l'action est terminée.
@@ -837,7 +1138,7 @@ class Pitch2DWidget(QWidget):
         dist = math.hypot(dx, dy)
         bvx = float(ball.get("vx", 0.0) or 0.0)
         bvy = float(ball.get("vy", 0.0) or 0.0)
-        if dist > 0.001:
+        if dist > 0.001 and not kickoff_hold:
             max_speed = (BALL_KICK_SPEED if locked else BALL_DRIBBLE_SPEED) * speed_scale
             want = min(max_speed, dist * 8.0)
             tvx, tvy = dx / dist * want, dy / dist * want
@@ -850,7 +1151,7 @@ class Pitch2DWidget(QWidget):
             bvx = 0.0
         if abs(bvy) < 1e-5:
             bvy = 0.0
-        if bvx or bvy:
+        if (bvx or bvy) and not kickoff_hold:
             bx = bx + bvx * dt
             by = _clamp01(by + bvy * dt)
             goal_live = bool(self._goal_flash and self._goal_flash[1] > now)
@@ -864,15 +1165,20 @@ class Pitch2DWidget(QWidget):
             if math.hypot(bvx, bvy) > 0.30:
                 self._ball_trail.append((bx, by, now))
                 self._ball_trail = [t for t in self._ball_trail if now - t[2] < 0.55][-14:]
-        if dist > 0.002:
+        elif kickoff_hold:
+            try:
+                bx += (0.5 - bx) * min(1.0, 12.0 * dt)
+                by += (0.5 - by) * min(1.0, 12.0 * dt)
+                ball["pos"] = [bx, by]
+                ball["vx"], ball["vy"] = 0.0, 0.0
+            except Exception:
+                pass
+        if dist > 0.002 and not kickoff_hold:
             all_settled = False
         # --- pressing : le defenseur adverse le plus proche du ballon presse
         presser_side = "a" if self._possession == "h" else ("h" if self._possession == "a" else None)
-        # PRESSING TACTIQUE (retour « moteur selon les options de jeu ») :
-        # Haut => 2 presseurs en continue ; Bas => on reggenado puis sursaut
-        # quand le ballon envahit le camp ; Mediane => 1 presseur.
         pressers = []
-        if presser_side and not locked:
+        if presser_side and not locked and not kickoff_hold:
             _side_tac = (self._tactics.get(presser_side) or {}) if getattr(self,"_tactics",None) else {}
             try: _press=int(_side_tac.get("pressing",1) or 1)
             except (TypeError,ValueError): _press=1
@@ -890,22 +1196,25 @@ class Pitch2DWidget(QWidget):
                 _cand.sort(key=lambda t: t[0])
                 pressers = [ent for _, ent in _cand[:n_press]]
         celebrating = self._celebrate and self._celebrate["until"] > now
+        duel_ent = None
+        if self._duel and now < self._duel.get("until", 0.0):
+            duel_ent = self._duel.get("ent")
+        dive_info = self._dive
         carriers = {}
         for _s in ("h", "a"):
-            if self._possession == _s and not locked:
+            if self._possession == _s and not locked and not kickoff_hold and duel_ent is None:
                 carriers[_s] = self._carrier_entity(_s)
             else:
                 carriers[_s] = None
         for side in ("h", "a"):
             is_celebrating = bool(celebrating and self._celebrate["side"] == side)
-            has_poss = (self._possession == side) and not locked
+            has_poss = (self._possession == side) and not locked and not kickoff_hold
             burst = bool(self._burst and self._burst[0] == side and self._burst[1] > now)
             deep = max(0.0, (0.5 - bx)) if side == "h" else max(0.0, (bx - 0.5))
             ball_in_own_half = (bx < 0.5) if side == "h" else (bx >= 0.5)
             _side_tac = (self._tactics.get(side) or {}) if getattr(self,"_tactics",None) else {}
             try: _m=int(_side_tac.get("mentality",0) or 0)
             except (TypeError,ValueError): _m=0
-            # gains pedagogiques par consigne : offense mentale +28 % / prudente -30 %
             attack_gain = 0.055*(1.28 if _m==2 else (0.7 if _m==1 else 1.0))
             _pt=_side_tac.get("pressing",1)
             try: _p=int(_pt or 1)
@@ -915,10 +1224,17 @@ class Pitch2DWidget(QWidget):
                 if not ent.get("shown"):
                     continue
                 base = ent.get("target") or ent["pos"]
-                if is_celebrating:
+                is_diving = bool(ent.get("gk") and dive_info and dive_info.get("ent") is ent
+                                 and now < dive_info.get("until", 0.0))
+                is_duel = bool(duel_ent is not None and duel_ent is ent)
+                if kickoff_hold:
+                    gx, gy = base[0], base[1]
+                elif is_duel:
+                    gx = _clamp01(bx + (0.02 if side == "h" else -0.02))
+                    gy = _clamp01(by + 0.01)
+                elif is_celebrating:
                     gx, gy = base[0], base[1]
                 elif ent in pressers:
-                    # pressing continu : il colle au ballon (legerement cote terrain)
                     gx, gy = bx - (0.03 if side == "h" else -0.03), by
                 else:
                     phase = i * 1.73 + (0.0 if side == "h" else 0.9)
@@ -926,53 +1242,44 @@ class Pitch2DWidget(QWidget):
                     _phase = self._build_phase
                     _attack_dir = 1.0 if self._side_attacks_right(side) else -1.0
                     if has_poss and _phase == "build_low" and i <= 2:
-                        # construction basse : les défenseurs restent bas et larges
                         gx = _clamp01(gx - _attack_dir * 0.028)
                         gy = _clamp01(gy + (0.035 if i == 1 else -0.035))
                     elif has_poss and _phase == "final_third" and i >= 3:
-                        # dernier tiers : appels plus agressifs vers la surface
                         gx = _clamp01(gx + _attack_dir * 0.050)
                     if has_poss and i >= 3:
-                        # ATTAQUE : appels en largeur amples + course de soutien
-                        # vers la profondeur du ballon (les attaquants
-                        # s'invitent dans la moitie adverse quand l'action monte)
-                        # amplitude modulee par la MENTALITE (offensive ++)
                         deep_atk = max(0.0, (bx - 0.5)) if side == "h" else max(0.0, (0.5 - bx))
                         gx = _clamp01(gx + attack_gain + 0.048 * math.sin(now * 0.55 + phase) + 0.62 * deep_atk)
                         gy = _clamp01(base[1] + 0.23 * math.sin(now * 0.95 + phase))
                     elif not has_poss and i >= 1 and not ent.get("gk") and ball_in_own_half and deep > 0.02:
-                        # repli defensif proportionnel a la profondeur du ballon
-                        # (+ amplifie si pressing Haut : on défense en avancé et on
-                        # décroche vite ; pressing Bas : bloc bas patient)
                         gx = _clamp01(gx + ((-retreat_gain * deep) if side == "h" else (retreat_gain * deep)))
                     if has_poss and 1 <= i <= 2:
-                        # construction dans son camp : le bloc "respire", il monte et
-                        # redescend en continu au lieu d'attendre sur ses slots
                         gx = _clamp01(gx + 0.068 * math.sin(now * 0.5 + phase))
                     if not ent.get("gk"):
-                        # BLOC GLISSANT : chaque ligne suit lateralement le ballon
-                        # (le propre camp ne se fige plus : la defense glisse,
-                        # les milieux glissent, tout le monde s'ajuste en continu)
                         gy = _clamp01(gy + (by - base[1]) * (0.20 if i >= 3 else 0.26))
                         if abs(bx - base[0]) < 0.55:
                             gx = _clamp01(gx + (bx - base[0]) * (0.09 if i >= 3 else 0.13))
-                    # balancement naturel perpetuel (jamais statique)
                     gx = _clamp01(gx + WANDER_A * math.sin(now * (0.7 + 0.11 * i) + phase))
                     gy = _clamp01(gy + WANDER_A * math.cos(now * (0.63 + 0.09 * i) + phase * 1.7))
-                # GARDIEN : il vit dans sa cage, glisse latéralement avec le
-                # ballon et sort légèrement quand l'équipe attaque.
-                if ent.get("gk"):
+                # GARDIEN : il vit dans sa cage, glisse avec le ballon et plonge
+                # sur sa ligne lors d'un arret.
+                if ent.get("gk") and not kickoff_hold:
                     own_goal_x = 0.055 if side == "h" else 0.945
-                    if has_poss:
+                    if is_diving:
+                        save_line_y = _clamp01(float((dive_info or {}).get("y", 0.5)))
+                        gx = _clamp01(own_goal_x + (0.012 if side == "h" else -0.012))
+                        gy = save_line_y
+                    elif has_poss:
                         gx = _clamp01(own_goal_x + (0.035 if side == "h" else -0.035))
+                        gy = _clamp01(0.5 + (by - 0.5) * 0.38)
                     else:
                         gx = _clamp01(own_goal_x + (0.055 if side == "h" else -0.055) * min(1.0, deep * 3.0))
-                    gy = _clamp01(0.5 + (by - 0.5) * 0.38)
+                        gy = _clamp01(0.5 + (by - 0.5) * 0.38)
                 # ACTEUR DE L'ACTION : le passeur/tireur/fautif cité par le
-                # texte converge réellement vers le ballon au lieu de rester
-                # dans son slot.
-                if (self._action_actor and now < self._action_until
-                        and self._action_actor[0] == side and self._action_actor[1] is ent):
+                # texte converge réellement vers le ballon (jamais le gardien,
+                # qui reste sur sa ligne et plonge selon la trajectoire).
+                if (not ent.get("gk") and self._action_actor and now < self._action_until
+                        and self._action_actor[0] == side and self._action_actor[1] is ent
+                        and not kickoff_hold):
                     gx = _clamp01(gx + (bx - gx) * 0.42)
                     gy = _clamp01(gy + (by - gy) * 0.42)
                 # PORTEUR : il progresse vers la cage adverse balle au pied.
@@ -980,42 +1287,49 @@ class Pitch2DWidget(QWidget):
                     direction = 1.0 if self._side_attacks_right(side) else -1.0
                     gx = _clamp01(gx + direction * 0.060)
                 pos = ent["pos"]
-                # ÉCARTEMENT : deux pions ne se superposent pas. Une petite
-                # répulsion mutuelle garde le 5v5 lisible même quand plusieurs
-                # joueurs visent le même point (pressing, corner, célébration).
-                try:
-                    for _os in ("h", "a"):
-                        for _other in self._teams[_os]:
-                            if _other is ent or not _other.get("shown"):
-                                continue
-                            _dx = pos[0] - _other["pos"][0]
-                            _dy = pos[1] - _other["pos"][1]
-                            _d = math.hypot(_dx, _dy)
-                            if 0.001 < _d < 0.042:
-                                push = (0.042 - _d) / 0.042 * 0.030
-                                gx = _clamp01(gx + _dx / _d * push)
-                                gy = _clamp01(gy + _dy / _d * push)
-                except Exception:
-                    pass
+                # ÉCARTEMENT : deux pions ne se superposent pas.
+                if not kickoff_hold:
+                    try:
+                        for _os in ("h", "a"):
+                            for _other in self._teams[_os]:
+                                if _other is ent or not _other.get("shown"):
+                                    continue
+                                _dx = pos[0] - _other["pos"][0]
+                                _dy = pos[1] - _other["pos"][1]
+                                _d = math.hypot(_dx, _dy)
+                                if 0.001 < _d < 0.042:
+                                    push = (0.042 - _d) / 0.042 * 0.030
+                                    gx = _clamp01(gx + _dx / _d * push)
+                                    gy = _clamp01(gy + _dy / _d * push)
+                    except Exception:
+                        pass
                 ddx = gx - pos[0]; ddy = gy - pos[1]
                 dist_run = math.hypot(ddx, ddy)
                 vx = float(ent.get("vx", 0.0) or 0.0)
                 vy = float(ent.get("vy", 0.0) or 0.0)
-                # VITESSE DE COURSE : plafond de base + burst de transition
-                # (presseurs et attaquants en possession) ; le preset
-                # "contre" sprinte encore plus fort sur la reprise de balle.
                 mstep = PLAYER_SPEED * speed_scale * float(ent.get("speed_factor",1.0) or 1.0)
+                sprint = 1.0
+                if kickoff_hold and dist_run > 0.04:
+                    sprint *= 1.9
                 if burst and (ent in pressers or (has_poss and i >= 3)):
                     _tac = self._tactics.get(side) or {}
-                    mstep = PLAYER_SPEED * speed_scale * float(ent.get("speed_factor",1.0) or 1.0) * (1.65 if _tac.get("preset") == "contre" else 1.5)
-                # Steering : accélération et freinage lissés (plus de saut de
-                # direction, la course décrit une courbe naturelle).
+                    sprint *= (1.65 if _tac.get("preset") == "contre" else 1.5)
+                if is_duel:
+                    sprint *= 1.45
+                if is_diving:
+                    sprint *= 1.85
+                elif ent in pressers and not is_diving:
+                    sprint *= 1.18
+                mstep *= sprint
                 if dist_run > 0.0015:
                     want = min(mstep, dist_run * 6.0)
                     tvx, tvy = ddx / dist_run * want, ddy / dist_run * want
                 else:
                     tvx = tvy = 0.0
-                paccel = 1.0 - math.exp(-PLAYER_ACCEL_RATE * float(ent.get("accel_factor",1.0) or 1.0) * dt)
+                accel_rate = PLAYER_ACCEL_RATE * float(ent.get("accel_factor",1.0) or 1.0)
+                if is_duel or is_diving:
+                    accel_rate *= 1.45
+                paccel = 1.0 - math.exp(-accel_rate * dt)
                 vx += (tvx - vx) * paccel
                 vy += (tvy - vy) * paccel
                 if abs(vx) < 1e-4:
@@ -1033,6 +1347,10 @@ class Pitch2DWidget(QWidget):
             self._celebrate = None
         if self._burst and not self._burst[1] > now:
             self._burst = None
+        if self._dive and not self._dive.get("until", 0.0) > now:
+            self._dive = None
+        if self._duel and not self._duel.get("until", 0.0) > now:
+            self._duel = None
         flash_active = (self._goal_flash and self._goal_flash[1] > now) or \
                        (self._last_event and self._last_event[2] > now)
         if all_settled and not flash_active and self._phase not in ("live", "halft"):
@@ -1331,7 +1649,7 @@ class Pitch2DWidget(QWidget):
         labels = {"build_low":"CONSTRUCTION BASSE", "build_mid":"CONSTRUCTION",
                   "progress":"PROGRESSION", "final_third":"DERNIER TIERS",
                   "transition":"TRANSITION", "set_piece":"PHASE ARRÊTÉE",
-                  "defend":"BLOC DÉFENSIF"}
+                  "kickoff":"COUP D'ENVOI", "defend":"BLOC DÉFENSIF"}
         label = labels.get(phase, "CONSTRUCTION")
         side = self._build_phase_side if self._build_phase_side in ("h","a") else "h"
         color = QColor(self._colors[side])
@@ -1436,6 +1754,8 @@ class Pitch2DWidget(QWidget):
             text = "MI-TEMPS  •  chrono bloqué"
         elif self._phase == "fullt":
             text = "FIN DU MATCH"
+        elif now < getattr(self, "_restart_badge_until", 0.0):
+            text = "REMISE EN JEU  •  ROND CENTRAL"
         if not text:
             return
         font = QFont(self.font())
@@ -1448,6 +1768,8 @@ class Pitch2DWidget(QWidget):
         box = QRectF(rect.center().x() - (tw + pad_x * 2) / 2.0,
                      rect.center().y() - (metrics.height() + pad_y * 2) / 2.0,
                      tw + pad_x * 2, metrics.height() + pad_y * 2)
+        if text.startswith("REMISE EN JEU"):
+            box.moveTop(rect.top() + rect.height() * 0.10)
         bg = QColor(9, 14, 24, 190)
         painter.setPen(Qt.NoPen); painter.setBrush(bg)
         painter.drawRoundedRect(box, box.height() / 2.4, box.height() / 2.4)

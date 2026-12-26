@@ -94,7 +94,7 @@ class _MeshBuilder:
         self.add_quad((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), side, (1, 0, 0), alpha)
 
     def add_cylinder(self, cx, cy, z0, z1, r0, r1, color, segments=8,
-                     top_color=None, alpha=1.0):
+                     top_color=None, alpha=1.0, cap=True):
         top = top_color if top_color is not None else color
         pts = []
         for i in range(segments):
@@ -108,7 +108,7 @@ class _MeshBuilder:
             nx, ny, nz = _norm3((n0[0] + n1[0]) * 0.5, (n0[1] + n1[1]) * 0.5,
                                 (r0 - r1) / max(0.01, z1 - z0))
             self.add_quad(b0, b1, t1, t0, color, (nx, ny, nz), alpha)
-        if r1 > 0.005:
+        if cap and r1 > 0.005:
             center = (cx, cy, z1)
             for i in range(segments):
                 t0 = pts[i][1]
@@ -282,6 +282,152 @@ def _skin_color(ent, index, side):
     return QColor(tones[seed % len(tones)])
 
 
+def _hair_color(index, side):
+    hairs = ("#1b1a1f", "#2c1f17", "#4a2c18", "#6a4a2a", "#c9a15a", "#8c8c92")
+    return QColor(hairs[(index * 5 + (2 if side == "a" else 0)) % len(hairs)])
+
+
+_CROWD_CACHE = {}
+_CROWD_SKINS = ("#f2c48d", "#d79b62", "#a86b3d", "#7a4a2a", "#f6d7bd", "#c98c58", "#5e3a22")
+_CROWD_HAIRS = ("#17161c", "#2b1d14", "#4a2d18", "#6a4a2a", "#c9a15a", "#8a8a8f")
+
+
+def _crowd_layout(home, away):
+    """Répartition déterministe des spectateurs : tribunes du fond, latérales
+    et tribune basse côté caméra (ultras debout). Chaque spectateur a sa
+    silhouette (assis / debout), sa taille, sa tenue, sa peau et sa coiffure."""
+    home = QColor(home) if not isinstance(home, QColor) else home
+    away = QColor(away) if not isinstance(away, QColor) else away
+    if not home.isValid():
+        home = QColor("#2f6fed")
+    if not away.isValid():
+        away = QColor("#f0a34e")
+    key = (home.rgb(), away.rgb())
+    hit = _CROWD_CACHE.get(key)
+    if hit is not None:
+        return hit
+    rng = random.Random(2027)
+    palette = (
+        _mix(home, "#ffffff", 0.20), _mix(away, "#ffffff", 0.20),
+        _mix(home, "#ffffff", 0.44), _mix(away, "#ffffff", 0.44),
+        QColor("#e9eef7"), QColor("#ffd166"), QColor("#8fd8ff"),
+        QColor("#ff9b7a"), QColor("#9fe1b0"), QColor("#c8b6ff"),
+        QColor("#f1f4fa"), QColor("#7fb7e8"),
+    )
+    out = []
+
+    def add_spot(x, y, z, section, force_stand=False, bias=None):
+        scale = rng.uniform(0.90, 1.08)
+        if bias == "h" and rng.random() < 0.42:
+            base = QColor(rng.choice((home, _mix(home, "#ffffff", 0.22))))
+        elif bias == "a" and rng.random() < 0.42:
+            base = QColor(rng.choice((away, _mix(away, "#ffffff", 0.22))))
+        else:
+            base = QColor(rng.choice(palette))
+        shirt = _mix(base, "#0b1220", rng.uniform(0.0, 0.09))
+        skin = QColor(rng.choice(_CROWD_SKINS))
+        hair = QColor(rng.choice(_CROWD_HAIRS))
+        standing = bool(force_stand or rng.random() < (0.34 if section == "front" else 0.10))
+        arms_up = bool(rng.random() < (0.30 if section == "front" else 0.06))
+        out.append({"x": x, "y": y, "z": z, "shirt": shirt, "skin": skin,
+                    "hair": hair, "scale": scale, "standing": standing,
+                    "arms_up": arms_up, "section": section})
+    # Gradins du fond (côté positif y), avec allées entre les blocs
+    aisles_x = (-13.2, -4.4, 4.4, 13.2)
+    for t in range(5):
+        y0 = 13.0 + t * 1.55
+        z_top = 1.15 + t * 0.72
+        for i in range(22):
+            xx = -21.0 + i * 2.0 + rng.uniform(-0.16, 0.16)
+            if any(abs(xx - ax) < 0.62 for ax in aisles_x):
+                continue
+            if rng.random() < 0.09:
+                continue
+            add_spot(xx, y0 + 0.42, z_top, "back", bias="h" if t <= 2 else "a")
+    # Gradins latéraux
+    aisles_y = (-8.2, 0.0, 8.2)
+    for sign in (-1, 1):
+        for t in range(4):
+            x0 = sign * (23.2 + t * 1.55)
+            z_top = 1.05 + t * 0.64
+            for i in range(12):
+                yy = -13.4 + i * 2.45 + rng.uniform(-0.22, 0.22)
+                if any(abs(yy - ay) < 0.65 for ay in aisles_y):
+                    continue
+                if rng.random() < 0.14:
+                    continue
+                add_spot(x0 + sign * 0.45, yy, z_top, "side",
+                         bias="h" if sign < 0 else "a")
+    # Tribune basse côté caméra : ultras debout, drapeaux de club
+    for t in range(3):
+        y0 = -14.8 - t * 1.45
+        z_top = 0.72 + t * 0.56
+        for i in range(18):
+            xx = -18.7 + i * 2.2 + rng.uniform(-0.20, 0.20)
+            if abs(xx) < 0.95:
+                continue
+            if rng.random() < 0.12:
+                continue
+            add_spot(xx, y0 - 0.38, z_top, "front", force_stand=(t == 0),
+                     bias="h" if (i + t) % 3 else "a")
+    if len(_CROWD_CACHE) > 24:
+        _CROWD_CACHE.clear()
+    _CROWD_CACHE[key] = out
+    return out
+
+
+def _cheer_spots(home, away):
+    spots = _crowd_layout(home, away)
+    fans = [sp for sp in spots
+            if sp["section"] == "front" and sp["standing"] and not sp["arms_up"]]
+    if len(fans) < 10:
+        fans = [sp for sp in spots if sp["section"] == "front"]
+    if not fans:
+        fans = spots
+    step = max(1, len(fans) // 14)
+    return fans[::step][:14]
+
+
+def _add_spectator(b, x, y, z, shirt, skin, hair, scale=1.0,
+                   standing=False, arms_up=False):
+    """Spectateur low-poly lisible : buste galbé, tête sphérique, chevelure,
+    bras (levés pour encourager) et jambes pour les fans debout."""
+    s = float(scale)
+    if standing:
+        leg_col = _mix(shirt, "#0a1220", 0.68)
+        for sign in (-1.0, 1.0):
+            b.add_limb((x + sign * 0.075 * s, y, z + 0.52 * s),
+                       (x + sign * 0.085 * s, y, z + 0.02 * s),
+                       0.064 * s, 0.048 * s, leg_col, segments=3, cap=True)
+        torso_bot = z + 0.50 * s
+        torso_top = z + 0.98 * s
+        shoulder_z = z + 0.91 * s
+        head_z = z + 1.13 * s
+        hair_z = z + 1.185 * s
+    else:
+        torso_bot = z + 0.03 * s
+        torso_top = z + 0.48 * s
+        shoulder_z = z + 0.41 * s
+        head_z = z + 0.63 * s
+        hair_z = z + 0.685 * s
+    b.add_cylinder(x, y, torso_bot, torso_top, 0.135 * s, 0.175 * s, shirt,
+                   segments=4, top_color=shirt.lighter(112))
+    for sign in (-1.0, 1.0):
+        sh = (x + sign * 0.17 * s, y, shoulder_z)
+        if arms_up:
+            hand = (x + sign * 0.25 * s, y - 0.02, shoulder_z + 0.36 * s)
+        else:
+            hand = (x + sign * 0.20 * s, y - 0.025,
+                    shoulder_z - (0.26 if standing else 0.20) * s)
+        b.add_limb(sh, hand, 0.048 * s, 0.036 * s,
+                   shirt.lighter(118) if arms_up else shirt,
+                   segments=3, cap=True)
+    b.add_limb((x, y, torso_top - 0.03 * s), (x, y, head_z - 0.06 * s),
+               0.045 * s, 0.042 * s, skin, segments=3, cap=False)
+    b.add_sphere(x, y, head_z, 0.108 * s, skin, segments=5, rings=3)
+    b.add_sphere(x, y + 0.018 * s, hair_z, 0.100 * s, hair, segments=5, rings=2)
+
+
 def _build_static_mesh(model):
     b = _MeshBuilder()
     home = QColor((model._colors or {}).get("h", "#2f6fed"))
@@ -370,28 +516,17 @@ def _build_static_mesh(model):
             c = led_cols[k % len(led_cols)]; k += 1
             b.add_box(x_board, i * 2.0, 0.48, 0.12, 1.86, 0.78,
                       c, top_color=c.lighter(125), side_color=c.darker(150))
-    # Gradins du fond (côté positif y)
-    crowd_cols = (QColor("#e8eef7"), QColor("#ffd166"), QColor("#8fd8ff"),
-                  QColor("#c8b6ff"), QColor("#ff9b7a"), QColor("#9fe1b0"),
-                  home.lighter(135), away.lighter(135))
-    rng = random.Random(2027)
-    tiers = 5
-    for t in range(tiers):
+    # Gradins du fond (côté positif y), avec allées entre les blocs
+    for t in range(5):
         y0 = 13.0 + t * 1.55
         z_top = 1.15 + t * 0.72
         seat = _mix(home if t % 2 == 0 else away, "#0b1626", 0.26)
         b.add_box(0, y0 + 0.78, z_top / 2.0, 45.0, 1.55, z_top,
                   QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
         b.add_box(0, y0 + 0.08, z_top - 0.06, 45.0, 0.16, 0.12, seat)
-        for i in range(24):
-            xx = -21.5 + i * 1.85 + rng.uniform(-0.25, 0.25)
-            if rng.random() < 0.10:
-                continue
-            cc = QColor(rng.choice(crowd_cols)).darker(135)
-            body = _mix(cc, "#0a1220", 0.55)
-            b.add_box(xx, y0 + 0.42, z_top + 0.26, 0.34, 0.34, 0.52, body, top_color=cc)
-            head = _mix(rng.choice(("#f2c48d", "#d79b62", "#a86b3d", "#f6d7bd")), "#0a1220", 0.45)
-            b.add_box(xx, y0 + 0.42, z_top + 0.62, 0.20, 0.20, 0.18, head, top_color=head)
+        for ax in (-13.2, -4.4, 4.4, 13.2):
+            b.add_box(ax, y0 + 0.78, z_top + 0.015, 1.05, 1.55, 0.03,
+                      QColor("#08111e"), top_color=QColor("#0b1626"))
     # Gradins latéraux
     for sign in (-1, 1):
         for t in range(4):
@@ -401,15 +536,9 @@ def _build_static_mesh(model):
             b.add_box(x0 + sign * 0.78, 0, z_top / 2.0, 1.55, 38.0, z_top,
                       QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
             b.add_box(x0 + sign * 0.08, 0, z_top - 0.06, 0.16, 38.0, 0.12, seat)
-            for i in range(12):
-                yy = -14.0 + i * 2.55 + rng.uniform(-0.3, 0.3)
-                if rng.random() < 0.15:
-                    continue
-                cc = QColor(rng.choice(crowd_cols)).darker(135)
-                body = _mix(cc, "#0a1220", 0.55)
-                b.add_box(x0 + sign * 0.45, yy, z_top + 0.26, 0.34, 0.34, 0.52, body, top_color=cc)
-                head = _mix(rng.choice(("#f2c48d", "#d79b62", "#a86b3d", "#f6d7bd")), "#0a1220", 0.45)
-                b.add_box(x0 + sign * 0.45, yy, z_top + 0.62, 0.20, 0.20, 0.18, head, top_color=head)
+            for ay in (-8.2, 0.0, 8.2):
+                b.add_box(x0 + sign * 0.78, ay, z_top + 0.015, 1.55, 1.15, 0.03,
+                          QColor("#08111e"), top_color=QColor("#0b1626"))
     # Gradins côté caméra (3 rangées basses) : premier plan immersif
     for t in range(3):
         y0 = -14.8 - t * 1.45
@@ -418,15 +547,19 @@ def _build_static_mesh(model):
         b.add_box(0, y0 - 0.72, z_top / 2.0, 42.0, 1.45, z_top,
                   QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
         b.add_box(0, y0 - 0.06, z_top - 0.06, 42.0, 0.16, 0.12, seat)
-        for i in range(19):
-            xx = -18.5 + i * 2.05 + rng.uniform(-0.25, 0.25)
-            if rng.random() < 0.18:
-                continue
-            cc = QColor(rng.choice(crowd_cols)).darker(140)
-            body = _mix(cc, "#0a1220", 0.58)
-            b.add_box(xx, y0 - 0.38, z_top + 0.26, 0.34, 0.34, 0.52, body, top_color=cc)
-            head = _mix(rng.choice(("#f2c48d", "#d79b62", "#a86b3d", "#f6d7bd")), "#0a1220", 0.45)
-            b.add_box(xx, y0 - 0.38, z_top + 0.62, 0.20, 0.20, 0.18, head, top_color=head)
+    # Spectateurs détaillés : assis ou debout, tenues variées, têtes et cheveux
+    for sp in _crowd_layout(home, away):
+        _add_spectator(b, sp["x"], sp["y"], sp["z"], sp["shirt"], sp["skin"], sp["hair"],
+                       sp["scale"], sp["standing"], sp["arms_up"])
+    # Drapeaux supporters dans la tribune basse (côté caméra)
+    for fx, fy, fz, fc in ((-11.5, -14.3, 2.55, home), (10.3, -15.7, 2.35, away),
+                            (-4.0, -17.1, 2.65, away), (14.6, -14.3, 2.45, home),
+                            (-16.0, -15.7, 2.30, away), (4.8, -17.1, 2.55, home)):
+        col = QColor(fc)
+        b.add_box(fx, fy, fz, 0.06, 0.06, 1.8, QColor("#c9d4e3"))
+        b.add_box(fx + 0.42, fy, fz + 0.55, 0.80, 0.04, 0.55, col,
+                  top_color=col.lighter(118))
+        b.add_box(fx + 0.42, fy - 0.025, fz + 0.55, 0.22, 0.02, 0.22, col.lighter(150))
     # Murs d'enceinte : la salle reste fermée sous tous les angles de caméra
     b.add_box(0, 22.2, 4.0, 48.0, 0.45, 8.0, QColor("#060d17"),
               top_color=QColor("#0a1320"), side_color=QColor("#050a12"))
@@ -441,17 +574,39 @@ def _build_static_mesh(model):
     for i in range(-3, 4):
         b.add_box(i * 6.2, 21.95, 7.25, 2.5, 0.18, 0.55,
                   QColor("#f6fbff"), top_color=QColor("#ffffff"))
-    # Ruban de club sur le mur du fond
+    # Ruban de club sur le mur du fond + bannières supporters
     b.add_box(0, 21.90, 5.4, 41.0, 0.10, 0.30, _mix(home, "#0a1220", 0.55))
-    # Bancs de touche côté caméra (discrets)
-    for xbench in (-7.5, 7.5):
+    for bx, col in ((-15.5, home), (-9.3, away), (-3.1, home),
+                    (3.1, away), (9.3, home), (15.5, away)):
+        c1 = QColor(col); c2 = _mix(c1, "#ffffff", 0.30)
+        b.add_quad((bx - 2.4, 21.91, 5.72), (bx + 2.4, 21.91, 5.72),
+                   (bx + 2.4, 21.91, 7.02), (bx - 2.4, 21.91, 7.02), c1, (0, -1, 0))
+        b.add_box(bx, 21.89, 6.92, 4.8, 0.05, 0.10, c2)
+        b.add_box(bx - 2.38, 21.89, 6.37, 0.08, 0.05, 1.30, QColor("#f4f8ff"))
+        b.add_box(bx + 2.38, 21.89, 6.37, 0.08, 0.05, 1.30, QColor("#f4f8ff"))
+    # Bancs de touche : remplaçants assis et entraîneur debout
+    for xbench, team_col, bib in ((-7.5, home, QColor("#ffd166")),
+                                  (7.5, away, QColor("#8fd8ff"))):
         b.add_box(xbench, -12.9, 0.36, 6.5, 0.75, 0.55, QColor("#0d1a2b"),
-                  top_color=_mix(home, "#15243a", 0.35))
-        b.add_box(xbench, -12.9, 0.72, 6.5, 0.85, 0.10, _mix(home, "#0b1524", 0.38))
+                  top_color=_mix(team_col, "#15243a", 0.35))
+        b.add_box(xbench, -12.9, 0.72, 6.5, 0.85, 0.10, _mix(team_col, "#0b1524", 0.38))
+        for k in range(4):
+            sx = xbench - 2.1 + k * 1.25
+            shirt = bib if k % 2 == 0 else _mix(team_col, "#ffffff", 0.26)
+            skin = QColor(_CROWD_SKINS[k % 4])
+            hair = QColor(_CROWD_HAIRS[k % 4])
+            _add_spectator(b, sx, -12.66, 0.70, shirt, skin, hair, 1.0, False, False)
+        _add_spectator(b, xbench + 3.30, -12.42, 0.0,
+                       _mix(team_col, "#0b1220", 0.36),
+                       QColor("#d79b62"), QColor("#2b1d14"), 1.04, True, False)
     return b
 
 
 def _add_player(builder, shadow_builder, model, side, ent, index, now, palette, skin):
+    """Joueur low-poly articulé : torse galbé avec bande de club, short, bras
+    avec manches et avant-bras, jambes avec genoux, chaussettes et crampons,
+    tête avec chevelure. S'anime en course, en frappe, en célébration et en
+    plongeon pour le gardien."""
     try:
         ux, uy = float(ent["pos"][0]), float(ent["pos"][1])
     except Exception:
@@ -465,71 +620,148 @@ def _add_player(builder, shadow_builder, model, side, ent, index, now, palette, 
     if moving:
         fx, fy = vx / speed, vy / speed
     else:
-        right_attack = model._side_attacks_right(side)
-        fx, fy = (1.0, 0.0) if right_attack else (-1.0, 0.0)
+        fx, fy = None, None
+        try:
+            bx = (float(model._ball["pos"][0]) - 0.5) * 40.0
+            by = (float(model._ball["pos"][1]) - 0.5) * 20.0
+            dx, dy = bx - x, by - y
+            dl = math.hypot(dx, dy)
+            if dl > 0.05:
+                fx, fy = dx / dl, dy / dl
+        except Exception:
+            fx = None
+        if fx is None:
+            right_attack = model._side_attacks_right(side)
+            fx, fy = (1.0, 0.0) if right_attack else (-1.0, 0.0)
     rx, ry = -fy, fx
     gk = bool(ent.get("gk"))
     primary, shorts, trim = palette
     if gk:
         jersey = QColor("#ffd36e")
         shorts = QColor("#1a2334")
+        trim = QColor("#fff3c9")
     else:
         jersey = primary
     cycle = now * 9.5 + index * 1.7 + (0.0 if side == "h" else 1.4)
-    stride = math.sin(cycle) * min(1.0, speed / 3.4)
+    run_amt = min(1.0, speed / 3.4)
+    stride = math.sin(cycle) * run_amt
     bob = abs(math.sin(cycle)) * 0.032 * min(1.0, speed / 3.0)
     celebrating = bool(model._celebrate and model._celebrate.get("side") == side
                        and model._celebrate.get("until", 0.0) > now)
     if celebrating:
         bob += 0.10 + 0.06 * abs(math.sin(now * 9.0 + index))
+    strike = getattr(model, "_strike_anim", None)
+    kicking = bool(strike and strike[1] is ent and now < strike[2])
+    dive = getattr(model, "_dive", None)
+    diving = bool(dive and dive.get("ent") is ent and now < dive.get("until", 0.0))
+    dive_dir = 0.0
+    dive_angle = 0.0
+    if diving:
+        try:
+            dive_y = (float(dive.get("y", 0.5)) - 0.5) * 20.0
+        except Exception:
+            dive_y = y
+        dive_dir = 1.0 if dive_y >= y else -1.0
+        total = max(0.2, 1.05 * float(getattr(model, "_pace_k", 1.0) or 1.0))
+        prog = 1.0 - max(0.0, min(1.0, (float(dive.get("until", now)) - now) / total))
+        dive_angle = math.radians(16.0 + 58.0 * min(1.0, prog * 2.4))
     base = 0.02
-    # ombre portée
-    width_shadow = 0.34 if gk else 0.30
-    shadow_builder.add_disc(x, y, 0.055, width_shadow + 0.16, QColor("#000000"),
-                            segments=10, alpha=0.30)
+    # ombre portée décalée selon la lumière
+    shadow_builder.add_disc(x + 0.06, y + 0.10, 0.055,
+                            0.34 + 0.12 * run_amt + (0.16 if diving else 0.0),
+                            QColor("#000000"), segments=12, alpha=0.30)
+
+    def A(rc, zc):
+        lx = x + rx * rc
+        ly = y + ry * rc
+        lz = base + zc + bob
+        if diving and dive_angle > 0.001:
+            lz = base + math.cos(dive_angle) * zc + bob
+            ly += math.sin(dive_angle) * zc * dive_dir
+        return lx, ly, lz
+
     def P(rc, fc, zc):
-        return (x + rx * rc + fx * fc, y + ry * rc + fy * fc, base + zc + bob)
-    # jambes
+        lx, ly, lz = A(rc, zc)
+        return lx + fx * fc, ly + fy * fc, lz
+
+    sock_col = _mix(jersey, "#ffffff", 0.38) if not gk else QColor("#fff0c2")
+    shoe_col = QColor("#0b111b")
+    # jambes : cuisse, short, genou, tibia, chaussette, crampon
     for sign in (-1.0, 1.0):
-        swing = stride * sign * 0.24
-        hip = P(sign * 0.13, 0.0, 0.64)
-        foot = P(sign * 0.14, swing, 0.05)
-        builder.add_limb(hip, foot, 0.085, 0.065, skin, segments=4, cap=True)
-        # chaussette / crampon
-        sock_top = P(sign * 0.14, swing * 0.55, 0.26)
-        builder.add_limb(sock_top, foot, 0.070, 0.065, shorts.lighter(135), segments=4, cap=False)
-        shoe = P(sign * 0.14, swing + 0.05 * (1 if moving else 0), 0.03)
-        builder.add_box(shoe[0], shoe[1], shoe[2], 0.10, 0.22, 0.06, QColor("#0b111b"))
-    # short
-    builder.add_cylinder(x, y, base + 0.40 + bob * 0.2, base + 0.70 + bob, 0.27, 0.25,
-                         shorts, segments=6, top_color=shorts.lighter(112))
-    # torse (maillot)
-    builder.add_cylinder(x, y, base + 0.68 + bob, base + 1.24 + bob, 0.25, 0.30,
-                         jersey, segments=6, top_color=trim)
-    # bande de poitrine / contraste club
-    builder.add_cylinder(x, y, base + 1.02 + bob, base + 1.10 + bob, 0.283, 0.289,
-                         trim if not gk else QColor("#fff0c2"), segments=6, top_color=trim)
-    # bras
-    for sign in (-1.0, 1.0):
-        shoulder = P(sign * 0.30, 0.0, 1.18)
-        if celebrating:
-            hand = P(sign * 0.46, 0.02, 1.72)
+        if diving:
+            hip = A(sign * 0.11, 0.62)
+            knee = A(sign * 0.11, 0.34)
+            foot = A(sign * 0.11, 0.06)
+            sock_top = A(sign * 0.11, 0.22)
+        elif kicking and sign > 0:
+            hip = A(0.13, 0.65)
+            knee = P(0.13, 0.22, 0.42)
+            foot = P(0.14, 0.50, 0.24)
+            sock_top = (knee[0] * 0.45 + foot[0] * 0.55,
+                        knee[1] * 0.45 + foot[1] * 0.55,
+                        knee[2] * 0.45 + foot[2] * 0.55)
         else:
-            hand = P(sign * 0.36, -sign * stride * 0.22, 0.78)
-        builder.add_limb(shoulder, hand, 0.075, 0.055, jersey, segments=4, cap=True)
-    # tête et cou
-    head = P(0.0, 0.0, 1.45)
-    builder.add_limb(P(0.0, 0.0, 1.20), P(0.0, 0.0, 1.32), 0.075, 0.07, skin, segments=4, cap=False)
-    builder.add_sphere(head[0], head[1], head[2], 0.155, skin, segments=6, rings=4)
-    # petite chevelure sombre
-    hair = P(0.0, -0.015, 1.545)
-    builder.add_sphere(hair[0], hair[1], hair[2], 0.145, QColor("#1a1a20"), segments=6, rings=2)
+            sw = stride * sign
+            lift = max(0.0, sw) * 0.11 * run_amt
+            hip = A(sign * 0.125, 0.65)
+            knee = P(sign * 0.135, sw * 0.14, 0.36 + lift * 0.60)
+            foot = P(sign * 0.14, sw * 0.30, 0.06 + lift)
+            sock_top = (knee[0] + (foot[0] - knee[0]) * 0.46,
+                        knee[1] + (foot[1] - knee[1]) * 0.46,
+                        knee[2] + (foot[2] - knee[2]) * 0.46)
+        builder.add_limb(hip, knee, 0.086, 0.068, skin, segments=4, cap=True)
+        builder.add_limb(A(sign * 0.12, 0.66), A(sign * 0.135, 0.47),
+                         0.095, 0.082, shorts, segments=4, cap=False)
+        builder.add_limb(knee, foot, 0.066, 0.050, skin, segments=4, cap=True)
+        builder.add_limb(sock_top, foot, 0.062, 0.052, sock_col, segments=3, cap=False)
+        toe = (foot[0] + fx * 0.14, foot[1] + fy * 0.14, max(0.025, foot[2] - 0.012))
+        builder.add_limb(foot, toe, 0.064, 0.044, shoe_col, segments=3, cap=True)
+    # short et ceinture
+    builder.add_limb(A(0.0, 0.42), A(0.0, 0.70), 0.245, 0.255, shorts, segments=6, cap=True)
+    builder.add_limb(A(0.0, 0.68), A(0.0, 0.72), 0.255, 0.258,
+                     trim if not gk else QColor("#fff0c2"), segments=6, cap=False)
+    # torse galbé (maillot) et bande de poitrine du club
+    builder.add_limb(A(0.0, 0.68), A(0.0, 1.22), 0.235, 0.285, jersey, segments=6, cap=True)
+    builder.add_limb(A(0.0, 1.00), A(0.0, 1.09), 0.270, 0.278,
+                     trim if not gk else QColor("#fff0c2"), segments=6, cap=False)
+    # bras : manche maillot, avant-bras et main (gants clairs pour le gardien)
+    for sign in (-1.0, 1.0):
+        shoulder = A(sign * 0.285, 1.16)
+        if celebrating:
+            hand = P(sign * 0.44, 0.04, 1.70)
+        elif diving:
+            hand = A(sign * 0.42, 1.38)
+        elif kicking:
+            hand = P(sign * 0.36, -sign * 0.18, 0.88)
+        else:
+            asw = -stride * sign
+            hand = P(sign * 0.35, asw * 0.20, 0.80 + max(0.0, asw) * 0.08)
+        elbow = ((shoulder[0] + hand[0]) * 0.5 + rx * sign * 0.045,
+                 (shoulder[1] + hand[1]) * 0.5 + ry * sign * 0.045,
+                 (shoulder[2] + hand[2]) * 0.5 - 0.02)
+        builder.add_limb(shoulder, elbow, 0.078, 0.062, jersey, segments=4, cap=True)
+        builder.add_limb(elbow, hand, 0.058, 0.047, skin, segments=4, cap=True)
+        if gk:
+            builder.add_sphere(hand[0], hand[1], hand[2], 0.068, QColor("#fff0c2"),
+                               segments=4, rings=2)
+    # cou, tête et chevelure
+    builder.add_limb(A(0.0, 1.22), A(0.0, 1.33), 0.070, 0.066, skin,
+                     segments=4, cap=False)
+    head = A(0.0, 1.47)
+    builder.add_sphere(head[0], head[1], head[2], 0.150, skin, segments=6, rings=4)
+    hair = A(0.0, 1.535)
+    builder.add_sphere(hair[0] - fx * 0.022, hair[1] - fy * 0.022, hair[2], 0.142,
+                       _hair_color(index, side), segments=6, rings=2)
     return x, y, gk, primary
 
 
 def _build_dynamic_mesh(model, now, palette_cache):
     opaque = _MeshBuilder()
     trans = _MeshBuilder()
+    home = QColor((model._colors or {}).get("h", "#2f6fed"))
+    away = QColor((model._colors or {}).get("a", "#f0a34e"))
+    if not home.isValid(): home = QColor("#2f6fed")
+    if not away.isValid(): away = QColor("#f0a34e")
     # halos de possession / acteur de l'action
     try:
         if model._action_actor and now < model._action_until:
@@ -566,6 +798,41 @@ def _build_dynamic_mesh(model, now, palette_cache):
             if off_slot is not None and i == off_slot:
                 continue
             _add_player(opaque, trans, model, side, ent, i, now, palette, _skin_color(ent, i, side))
+    # célébration : supporters debout qui lèvent les bras + confettis
+    try:
+        flash = getattr(model, "_goal_flash", None)
+        goal_live = bool(flash and now < flash[1])
+        if goal_live:
+            for i, sp in enumerate(_cheer_spots(home, away)):
+                s = sp["scale"]
+                x, y, z = sp["x"], sp["y"], sp["z"]
+                sh_z = z + 0.91 * s
+                wave = math.sin(now * 11.0 + i * 1.3)
+                arm_col = sp["shirt"].lighter(130)
+                for sign in (-1.0, 1.0):
+                    sh = (x + sign * 0.17 * s, y, sh_z)
+                    hand = (x + sign * 0.27 * s, y - 0.02,
+                            sh_z + (0.38 + 0.10 * wave) * s)
+                    opaque.add_limb(sh, hand, 0.050 * s, 0.038 * s, arm_col,
+                                    segments=3, cap=True)
+            conf_cols = (home.lighter(145), away.lighter(145), QColor("#ffd166"),
+                         QColor("#f8fbff"), QColor("#8fd8ff"), QColor("#ff9b7a"))
+            for i in range(44):
+                cx = -18.0 + 36.0 * ((i * 0.754877) % 1.0)
+                cy = -10.0 + 22.0 * ((i * 0.569840) % 1.0)
+                phase = (now * (0.45 + (i % 5) * 0.07) + i * 0.173) % 1.0
+                cz = max(0.18, 7.2 * (1.0 - phase))
+                cx += math.sin(now * 2.4 + i) * 0.40
+                c = conf_cols[i % len(conf_cols)]
+                ang = now * 3.0 + i
+                dx = math.cos(ang) * 0.13
+                dy = math.sin(ang) * 0.07
+                trans.add_tri((cx - dx, cy - dy, cz), (cx + dx, cy + dy, cz + 0.04),
+                              (cx - dy, cy + dx, cz - 0.06), c, (0, 0, 1), alpha=0.9)
+                trans.add_tri((cx + dx, cy + dy, cz + 0.04), (cx - dy, cy + dx, cz - 0.06),
+                              (cx + dx, cy - dy, cz + 0.02), c, (0, 0, 1), alpha=0.85)
+    except Exception:
+        pass
     # ballon
     try:
         bx = (float(model._ball["pos"][0]) - 0.5) * 40.0
@@ -574,7 +841,6 @@ def _build_dynamic_mesh(model, now, palette_cache):
         bz = 0.20 + bz_n * 2.0
         trans.add_disc(bx, by, 0.05, 0.24 - bz_n * 0.05, QColor("#000000"), segments=10,
                        alpha=0.30 - bz_n * 0.12)
-        # traînée
         for tx, ty, stamp in list(getattr(model, "_ball_trail", []) or []):
             age = now - stamp
             if age < 0 or age >= 0.40:
@@ -1097,7 +1363,7 @@ class Pitch3DOverlay(QWidget):
         labels = {"build_low": "CONSTRUCTION BASSE", "build_mid": "CONSTRUCTION",
                   "progress": "PROGRESSION", "final_third": "DERNIER TIERS",
                   "transition": "TRANSITION", "set_piece": "PHASE ARRÊTÉE",
-                  "defend": "BLOC DÉFENSIF"}
+                  "kickoff": "COUP D'ENVOI", "defend": "BLOC DÉFENSIF"}
         label = labels.get(phase, "CONSTRUCTION")
         side = getattr(model, "_build_phase_side", "h")
         if side not in ("h", "a"): side = "h"
@@ -1161,16 +1427,20 @@ class Pitch3DOverlay(QWidget):
 
     def _paint_match_phase(self, p, w, h):
         model = self.model
+        now = time.monotonic()
         phase = getattr(model, "_phase", "")
         text = None
         if phase == "prematch": text = "AVANT-MATCH  •  coup d'envoi en attente"
         elif phase == "halft": text = "MI-TEMPS  •  chrono bloqué"
         elif phase == "fullt": text = "FIN DU MATCH"
+        elif now < getattr(model, "_restart_badge_until", 0.0):
+            text = "REMISE EN JEU  •  ROND CENTRAL"
         if not text:
             return
         f = QFont(self.font()); f.setPixelSize(max(9, int(h * 0.028))); f.setBold(True)
         p.setFont(f); fm = QFontMetrics(f)
-        box = QRectF(w / 2.0 - (fm.horizontalAdvance(text) + 32) / 2.0, h * 0.50,
+        top_y = h * 0.105 if text.startswith("REMISE EN JEU") else h * 0.50
+        box = QRectF(w / 2.0 - (fm.horizontalAdvance(text) + 32) / 2.0, top_y,
                      fm.horizontalAdvance(text) + 32, fm.height() + 14)
         p.setPen(QPen(QColor(255, 255, 255, 60), 1.0)); p.setBrush(QColor(8, 13, 22, 205))
         p.drawRoundedRect(box, 9, 9)
@@ -1252,6 +1522,12 @@ class MatchPitchView(QWidget):
 
     def set_pace(self, interval_ms):
         self.model.set_pace(interval_ms)
+
+    def release_kickoff(self, hold=0.9):
+        try:
+            self.model.release_kickoff(hold)
+        except Exception:
+            pass
 
     def note_state(self, state, animate=True):
         self.model.note_state(state, animate=animate)

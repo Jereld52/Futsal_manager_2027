@@ -76,31 +76,47 @@ bouton de sauvegarde crée un point de reprise compacté.
 ## Terrain 3D OpenGL du direct
 
 - **Vue 3D QOpenGLWidget** : salle de futsal en perspective avec terrain 40×20,
-  lignes et zones, buts et filets, panneaux LED, gradins colorés, foule stylisée,
-  bancs de touche, éclairage et ambiance.
-- **Joueurs stylisés low-poly** : maillots aux couleurs des clubs (et des kits),
-  gardiens dorés, shorts, têtes, animation de course, célébration, ombres,
-  numéros projetés au-dessus des joueurs, ballon et traînée de frappe.
+  lignes et zones, buts et filets, panneaux LED, gradins avec allées, foule
+  détaillée, drapeaux et bannières de club, bancs avec remplaçants et entraîneur,
+  éclairage et ambiance.
+- **Joueurs articulés low-poly** : maillots galbés aux couleurs des clubs (et des
+  kits), bande de poitrine, shorts, manches et avant-bras, jambes avec genoux,
+  chaussettes, crampons, têtes avec chevelure et carnations variées ; gardiens
+  dorés avec gants ; course, frappe, célébration et plongeon du gardien animés.
+- **Spectateurs vivants** : ~200 silhouettes assises ou debout (ultras), tailles,
+  tenues, peaux et coiffures variées ; les supporters lèvent les bras et des
+  confettis tombent pendant la célébration d'un but.
 - **Trois caméras** : `TACTIQUE` (vue haute), `BORD DE SALLE` (immersion) et
   `DERRIÈRE LE BUT`, avec bascule dans l'en-tête du terrain. Les transitions
   sont interpolées en douceur et la caméra suit légèrement le ballon.
 - **Arène enrichie** : pool de lumière sur le parquet, arcs de corner réalistes,
-  gradins avec spectateurs (corps + têtes), tribune côté caméra, murs d'enceinte,
-  bancs sombres et ruban de club sur le mur du fond.
+  tribune côté caméra, murs d'enceinte, coins sombres, ruban de club.
 - **Repère du porteur** : le nom du joueur au ballon ou de l'acteur de l'action
   s'affiche au-dessus de son numéro.
+- **Coup d'envoi immédiat** : dès le lancement, le terrain passe en direct avec
+  les joueurs déployés dans leur camp (plus de message d'attente pendant les
+  20 premières secondes).
+- **But : temps bloqué et rond central** : chaque but gèle chrono et simulation
+  pendant la célébration (reprise automatique ou clic sur le bouton pause) ;
+  l'équipe qui encaisse revient au rond central pour la remise en jeu.
+- **Actions plus fluides** : passes dosées selon la distance et en avance sur un
+  receveur lancé, frappes avec élan du tireur, plongeon du gardien sur la
+  trajectoire puis déviation vers un partenaire, duel de récupération où le
+  récupérateur sprinte sur le ballon.
 - **Barre de match lisible** : commandes sur deux rangées compactes (flux +
   vitesse, puis coach), sélecteur Texte/2D/3D et caméra déplacés dans l'en-tête
   du terrain ; aucun texte tronqué en 1360×900 comme en 1600×1000.
-- **HUD 3D** : phase de construction, action en cours, popup de but et score
-  restent lisibles par-dessus la scène ; lecture seule stricte de `match_state`.
+- **HUD 3D** : phase de construction, action en cours, popup de but, remise en
+  jeu et score restent lisibles par-dessus la scène ; lecture seule stricte de
+  `match_state`.
 - **Choix Texte / 2D / 3D** : dans **Options → Apparence → Affichage du match**
   et via le sélecteur rapide du centre de match. Le mode **Texte uniquement**
   masque le terrain et laisse toute la place au fil, commentaire et statistiques.
 - **Repli automatique 2D** : si OpenGL est indisponible, échoue ou en mode hors
   écran, la vue bascule silencieusement sur le terrain 2D avec un repère discret.
-- Performances : scène statique en cache, maillage dynamique léger (~5 500
-  sommets) pour rester fluide à 60 fps.
+- Performances : scène statique en cache (~54 000 sommets, ~0,06 s de
+  construction), maillage dynamique léger (~8 000 sommets, ~7 ms/frame) pour
+  rester fluide à 60 fps.
 
 ## Terrain 2D du direct
 
@@ -110,8 +126,10 @@ bouton de sauvegarde crée un point de reprise compacté.
   tactique, courses de soutien, gardien qui suit le ballon, écartement des pions.
 - Le terrain suit réellement le texte : passeur → receveur, tireur, gardien qui
   arrête, fautif, corner, buteur et célébration.
+- Passes en avance sur le receveur, ballon qui s'élève et retombe, plongeon du
+  gardien et déviation, duel de récupération, remise en jeu au rond central.
 - **Phases de construction** lisibles : construction basse, construction,
-  progression, dernier tiers, transition, phase arrêtée, bloc défensif.
+  progression, dernier tiers, transition, phase arrêtée, coup d'envoi, bloc défensif.
 - Les **systèmes** (2-2, 3-1, 4-0, 1-2-1, 1-1-2), la largeur, l'axe de jeu, le
   bloc, le pressing, le tempo et la mentalité modifient réellement les placements
   et la circulation du ballon.

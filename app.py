@@ -10476,6 +10476,10 @@ class MainWindow(QMainWindow):
 
         self._goal_saved_speed = None
 
+        self._goal_pause_active = False
+
+        self._goal_was_running = False
+
         self._goal_celebration_timer = None
 
         self._market_refresh_timer = None
@@ -41058,6 +41062,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self._goal_saved_speed = None
 
+        self._goal_pause_active = False; self._goal_was_running = False
+
+        try:
+            if self._goal_slow_timer is not None: self._goal_slow_timer.stop()
+        except Exception: pass
+
+        try: self.hide_goal_celebration()
+        except Exception: pass
+
         fixture_type=str(fx["fixture_type"] if "fixture_type" in fx.keys() else "championship")
 
         fixture_label="AMICAL  •  MATCH DE PRÉPARATION" if fixture_type=="friendly" else ("COUPE INTER-LIGUE  •  TOUR %d"%(max(1,int(fx["matchday"])-100)) if fixture_type=="cup" else f"CHAMPIONNAT  •  JOURNÉE {fx['matchday']}")
@@ -41232,6 +41245,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.log_match_event("00:00 — Coup d’envoi !","kickoff",minute=0)
 
         self.match_banner.animate_action(kickoff_side,"kickoff")
+
+        self._pitch_sync()
 
         self.timer.start(self.match_interval_ms()); self.auto_btn.setText("Ⅱ  PAUSE")
 
@@ -42063,6 +42078,18 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if not self.match_state or self.match_state.get("finished",True): return
 
+        if getattr(self, "_goal_pause_active", False):
+
+            try:
+
+                if self._goal_slow_timer is not None: self._goal_slow_timer.stop()
+
+            except Exception: pass
+
+            self._resume_after_goal(force=True)
+
+            return
+
         if self.timer.isActive():
 
             self.timer.stop(); self.auto_btn.setText("▶  REPRENDRE")
@@ -42347,55 +42374,139 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if self.match_state.get("half_time_break"): return
 
+        if getattr(self, "_goal_pause_active", False): return
+
         self.timer.stop(); self.auto_btn.setText("▶  REPRENDRE"); self.advance_minute()
 
 
 
     def _slow_for_goal(self, milliseconds=GOAL_SLOW_MS):
 
-        """Ralentit la simulation quelques secondes après un but (effet 'ralenti').
+        """Bloque le temps du match pendant la célébration d'un but.
 
-        FILTRE ANTI-PIEGE (retour « la vitesse revient a 1 toute seule apres les
+        Le chrono et la simulation sont figés pendant `milliseconds`, puis la
+        rencontre reprend automatiquement si elle était en direct. Le terrain
+        ramène l'équipe qui encaisse au rond central pour la remise en jeu."""
 
-        actions ») : si un ralenti est DEJA en cours, on ne re-capte PAS la
-
-        vitesse — sinon la valeur sauvegardee serait ecrasee par la valeur
-
-        ralentie (1x) et le match resterait bloque en 1x apres deux actions
-
-        rapprochees. On conserve la vitesse d'ORIGINE et on prolonge le
-
-        ralenti."""
-
-        if not hasattr(self, "match_speed_slider"):
+        if getattr(self, "_fast_forward_match", False):
 
             return
 
-        if getattr(self,"_goal_slow_timer",None) is not None and self._goal_slow_timer.isActive() and getattr(self,"_goal_saved_speed",None) is not None:
-
-            self._goal_slow_timer.start(milliseconds)
-
-            return
-
-        self._goal_saved_speed = self.match_speed_slider.value()
-
-        self.match_speed_slider.setValue(1)
-
-        self.update_simulation_speed(1)
-
-        if self._goal_slow_timer is None:
+        if getattr(self, "_goal_slow_timer", None) is None:
 
             self._goal_slow_timer = QTimer(self)
 
             self._goal_slow_timer.setSingleShot(True)
 
-            self._goal_slow_timer.timeout.connect(self._restore_speed_after_goal)
+            self._goal_slow_timer.timeout.connect(self._resume_after_goal)
 
-        self._goal_slow_timer.start(milliseconds)
+        s = getattr(self, "match_state", None)
+
+        live = bool(s and not s.get("finished", True) and not s.get("half_time_break"))
+
+        self._goal_was_running = bool(self.timer.isActive() and live)
+
+        self._goal_pause_active = True
+
+        try: self.timer.stop()
+
+        except Exception: pass
+
+        try: self._live_clock_timer.stop()
+
+        except Exception: pass
+
+        try: self.match_phase.setText("BUT !  •  TEMPS BLOQUÉ")
+
+        except Exception: pass
+
+        try: self.match_clock_context.setText("BUT !  •  temps bloqué — remise en jeu au rond central")
+
+        except Exception: pass
+
+        if self._goal_was_running:
+
+            try: self.auto_btn.setText("BUT !  •  TEMPS BLOQUÉ")
+
+            except Exception: pass
+
+            try: self.next_btn.setEnabled(False)
+
+            except Exception: pass
+
+        self._goal_slow_timer.start(max(0, int(milliseconds)))
+
+
+
+    def _resume_after_goal(self, force=False):
+
+        """Reprend le chrono après la célébration (ou sur clic du coach)."""
+
+        self._goal_pause_active = False
+
+        s = getattr(self, "match_state", None)
+
+        if not s or s.get("finished", True):
+
+            return
+
+        if s.get("half_time_break"):
+
+            return
+
+        elapsed = int(s.get("elapsed_seconds", 0) or 0)
+
+        try:
+
+            self.match_phase.setText("1RE MI-TEMPS  •  EN DIRECT" if elapsed < 1200
+
+                                     else "2E MI-TEMPS  •  EN DIRECT")
+
+            date_text = fmt_date_fr(s["current_date"]) if s.get("current_date") else "—"
+
+            self.match_clock_context.setText(f"TEMPS EFFECTIF  •  5 CONTRE 5  •  {date_text}")
+
+        except Exception:
+
+            pass
+
+        pitch = getattr(self, "match_pitch", None)
+
+        if pitch is not None and hasattr(pitch, "release_kickoff"):
+
+            try: pitch.release_kickoff(0.9)
+
+            except Exception: pass
+
+        should_run = bool(self._goal_was_running or force)
+
+        if should_run and not getattr(self, "_fast_forward_match", False):
+
+            try:
+
+                self.next_btn.setEnabled(True)
+
+                self.timer.start(self.match_interval_ms())
+
+                self.auto_btn.setText("Ⅱ  PAUSE")
+
+                self._start_live_clock(elapsed)
+
+            except Exception:
+
+                pass
+
+        else:
+
+            try: self.auto_btn.setText("▶  REPRENDRE")
+
+            except Exception: pass
 
 
 
     def _restore_speed_after_goal(self):
+
+        self._goal_pause_active = False
 
         if not hasattr(self, "match_speed_slider") or not hasattr(self, "_goal_saved_speed"):
 
@@ -42403,7 +42514,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if self._goal_saved_speed is None:
 
-            return  # deja restaure (timer expire avant la fin du match)
+            return
 
         self.match_speed_slider.setValue(self._goal_saved_speed)
 
@@ -42605,6 +42716,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def _start_live_clock(self, elapsed):
         """Horloge fluide entre deux ticks de 20 s (le moteur reste seul juge)."""
+        if getattr(self, "_goal_pause_active", False):
+            try: self._live_clock_timer.stop()
+            except Exception: pass
+            return
         try:
             self._clock_anchor_elapsed = int(elapsed)
             self._clock_anchor_time = time.monotonic()
@@ -42616,6 +42731,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             pass
 
     def _smooth_live_clock(self):
+        if getattr(self, "_goal_pause_active", False):
+            return
         s = getattr(self, "match_state", None)
         if not s or s.get("finished") or not self.timer.isActive():
             try: self._live_clock_timer.stop()
@@ -42710,6 +42827,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             self.match_phase.setText("2E MI-TEMPS  •  EN DIRECT")
 
+        if getattr(self, "_goal_pause_active", False):
+
+            self.match_phase.setText("BUT !  •  TEMPS BLOQUÉ")
+
         total_shots=s["shots_h"]+s["shots_a"]
 
         self.stats_labels["shots"].setText(f"{s['shots_h']} — {s['shots_a']}")
@@ -42770,6 +42891,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         s["half_time_break"]=True
         self._prematch_mods={}
+        self._goal_pause_active=False; self._goal_was_running=False
+        if getattr(self, "_goal_slow_timer", None) is not None:
+            try: self._goal_slow_timer.stop()
+            except Exception: pass
 
         self.timer.stop()
 
@@ -43253,6 +43378,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         s["half_time_break"]=False
 
+        self._goal_pause_active=False; self._goal_was_running=False
+
+        if getattr(self, "_goal_slow_timer", None) is not None:
+            try: self._goal_slow_timer.stop()
+            except Exception: pass
+
         self.log_match_event(f"{self.current_match_timestamp()} — Reprise : seconde période lancée.","kickoff",s.get("minute",20))
 
         date_text=fmt_date_fr(s["current_date"]) if s.get("current_date") else "—"
@@ -43270,6 +43401,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.timer.start(self.match_interval_ms())
 
         self._start_live_clock(int(self.match_state.get("elapsed_seconds",0) or 0))
+
+        self._pitch_sync()
 
         return True
 
