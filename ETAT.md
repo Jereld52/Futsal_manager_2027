@@ -10722,3 +10722,136 @@ Nouveau `tests/test_pitch_tactics.py` :
     `apercu_options_match.png` (régénérées après harmonisation).
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+## Annexe IE - Vues Infrastructure : VUE 3D perspective et EXT?RIEUR illustr? (26/12/2026)
+
+### 1) VUE 3D reconstruite en vraie cam?ra perspective
+- **Bol de tribunes continu** : anneaux de gradins g?n?r?s autour du terrain (c?t?s,
+  fond et coins raccord?s sans d?calage), 11 ? 16 rangs selon `arena_level` ;
+  escaliers, all?es et foule assise proportionn?e ? la profondeur, densit? li?e au
+  remplissage ; culling propre du c?t? situ? derri?re la cam?ra.
+- **Sc?ne compl?te** : charpente/arcs de toit, fa?ade annulaire avec bandeau LED,
+  loge VIP 3D dor?e int?gr?e, projecteurs avec halos et faisceaux r?actifs ?
+  `lighting_level`, ?cran g?ant suspendu (textes ajust?s sans troncature, badge
+  LIVE si `video_level>0`), panneaux LED p?riph?riques en perspective avec textes
+  inclin?s (nom du club/ar?ne, FUTSAL, LIGUE), parquet, trac?s r?glementaires,
+  embl?me central, buts avec filets, 10 joueurs et ballon.
+- Rendu vectoriel ~85 ms en 1200?560.
+
+### 2) EXT?RIEUR enti?rement r?illustr?
+- **Sc?ne architecturale 3/4 jour / cr?puscule** : skyline urbaine, collines,
+  nuages doux, ?toiles/lune ou soleil, faisceaux de recherche ; ar?ne embl?matique
+  ? coque diamant?e lumineuse aux couleurs du club (toit annulaire, verri?re de
+  tribune, enseigne ? ARENA ?, ?cusson, entr?e vitr?e et auvent, ?cran vid?o ou
+  panneau sobre), taille et coque li?es ? `arena_level` et `lighting_level`.
+- **Campus vivant** : terrain d'entra?nement, p?le m?dical, acad?mie
+  (`youth_level>=2`), labo vid?o (`video_level>=1`), restaurant + food truck
+  (`restaurant_level>=1`), b?n?voles (`volunteer_level>=1`), kiosques
+  bar/boutique/VIP (`has_bar`/`has_shop`/`has_vip`), fan zone (`has_fan_zone`),
+  parking dimensionn? (`parking_level`), parvis pav? avec ?cusson incrust?,
+  foule li?e ? l'affluence, bus et voitures, arbres, lampadaires et bancs ;
+  emplacements pointill?s ? ? construire ? pour les ?quipements absents.
+- Rendu vectoriel ~100 ms en 1200?650.
+
+### 3) INT?RIEUR (polish)
+- Tribunes premium (gradins, escaliers, vomitoires, si?ges + spectateurs),
+  parquet nuanc? avec embl?me central et trac?s, loge VIP dor?e lisible, tableau
+  d'affichage compact (affluence + %), tunnel ?tiquet?, ?clairage r?actif.
+
+### 4) TESTS ET LIVRAISON
+- Nouveau `tests/test_infra_views_polish.py` (enregistr? dans `tests/run_tests.py`) :
+  digests r?actifs des 3 vues (niveaux, ?quipements, ?clairage, affluence),
+  g?om?trie terrain 2:1, rendus multi-tailles non vides et color?s.
+- Inspirations : photos de stades modernes (Wikimedia Commons / Unsplash)
+  consult?es comme r?f?rences visuelles ; aucune image externe int?gr?e.
+- Suite compl?te : **115 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises ? jour dans `data/captures` et
+  `Documents/Projet par d?faut/apercu_ui` : `apercu_infra_interieur.png`,
+  `apercu_infra_exterieur.png`, `apercu_infra_3d.png`, `apercu_ui_infrastructure.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifi?e.
+
+## Annexe IF - Direction sportive : miniature du complexe et note en ?toiles (26/12/2026)
+
+### 1) CARTOUCHE COMPLEXE SPORTIF SUR DIRECTION SPORTIVE
+- **Miniature vectorielle vivante** (`ComplexMiniView`, 148?85, agrandie et encadr?e d'un liser? color?) int?gr?e au
+  bandeau CLIMAT DU CLUB : ciel jour/cr?puscule (selon `lighting_level`), ?toiles
+  ou soleil/lune, skyline, ar?ne ? coque diamant?e aux couleurs du club avec
+  enseigne et ?cusson, ?cran vid?o si `video_level>0`, loge VIP dor?e si
+  `has_vip`, p?le m?dical (hauteur li?e ? `medical_level`), acad?mie/labo/
+  restaurant ? droite, terrain d'entra?nement, parking, kiosques, fan zone,
+  foule li?e ? l'affluence, bus et voitures.
+- **Note en ?toiles** (`StarRatingView`) : 5 ?toiles vectorielles ? remplissage
+  partiel (0,5 ? 5) calcul?es ? partir des niveaux (tribunes, m?dical, formation,
+  marketing, ?clairage, parking) et des ?quipements (bar, boutique, VIP, fan
+  zone, vid?o, b?n?voles, restaurant) ; note num?rique `x,x / 5` et statut
+  (EXCEPTIONNEL, TR?S BON, SOLIDE, CORRECT, ? D?VELOPPER) + rappel
+  `Tribunes x/8 ? n/7 ?quip.`. Couleur du statut associ?e.
+- **Carte cliquable** (curseur main, infobulle d?taill?e) : un clic ouvre la page
+  Infrastructure. Mise ? jour automatique via `refresh_all` /
+  `refresh_dashboard_complex`.
+- **Lisibilit?** : jauges du bandeau rendues shrinkables (`Ignored` horizontal)
+  pour que la page Direction sportive conserve son `sizeHint` dans la largeur
+  disponible en 1360?900 et tienne sans d?filement en 1600?900.
+
+### 2) TESTS ET LIVRAISON
+- Nouveau `tests/test_dashboard_complex_mini.py` (enregistr? dans
+  `tests/run_tests.py`) : pr?sence du cartouche, miniature non vide et color?e,
+  note/statut coh?rents, passage minimum 1,0/5 ? maximum 5,0/5, r?activit? de la
+  miniature aux ?quipements et ? l'?clairage, clic vers Infrastructure,
+  1360?900 sans d?filement et sans troncature.
+- Suite compl?te : **115 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures : `apercu_ui_dashboard.png` (r?g?n?r?e) et
+  `apercu_dashboard_complex_mini.png` (zoom cartouche) dans `data/captures` et
+  `Documents/Projet par d?faut/apercu_ui`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifi?e.
+
+## Annexe IG - Cartouche complexe agrandi, vues plus vivantes et salle du match 3D personnalis?e (26/12/2026)
+
+### 1) DIRECTION SPORTIVE : CARTOUCHE COMPLEXE PLUS GRAND ET PLUS COLOR?
+- Miniature agrandie (148?85 au lieu de 108?62, dessin vectoriel mis ? l'?chelle
+  sans perte), ?toiles 104?20, note/statut plus lisibles, bordure gauche et
+  note color?es selon le statut, fond d?grad? plus lumineux. Toujours cliquable
+  vers Infrastructure, sans d?filement ni troncature en 1600?900 et 1360?900.
+
+### 2) VUES DU COMPLEXE ENCORE PLUS VIVANTES
+- **EXT?RIEUR** : guirlandes de fanions color?s sur le parvis, confettis
+  festifs li?s ? l'affluence, halos au sol des lampadaires la nuit, drapeaux
+  suppl?mentaires.
+- **VUE 3D INT?RIEURE** : bancs de touche avec rempla?ants et entra?neur de
+  chaque c?t?, auvents et ?clairage d'appoint, en plus du bol de tribunes,
+  de la loge VIP, de l'?cran g?ant et des LEDs.
+
+### 3) SALLE DU MATCH 3D = NOTRE AR?NE OU CELLE DE L'ADVERSAIRE
+- **Domicile** : le rendu OpenGL du match reprend notre salle (`arena_name`,
+  couleurs du club, `arena_level`, `lighting_level`, `has_vip`, `video_level`,
+  capacit? de notre ar?ne).
+- **Ext?rieur** : le rendu prend l'identit? de la salle du club h?te adverse
+  (nom de la salle, couleurs, niveau estim? via `club_facility_profile`,
+  ?clairage, loge VIP, ?cran vid?o, capacit?) ? les couleurs de la salle ne se
+  confondent plus avec celles de l'?quipe du joueur.
+- **Sc?ne 3D** : coque diamant?e lumineuse autour des tribunes (nombre de rangs
+  et de losanges li? au niveau, 1 ? 3 rang?es), enseigne du nom de la salle et
+  ?cusson/initiales sur la fa?ade, ?crans lat?raux `INITIALES ? DIRECT` si
+  vid?o (sinon panneau club sobre), loge VIP dor?e si construite, ?clairage de
+  toit renforc? selon `lighting_level`, si?ges, drapeaux, embl?me central et
+  panneaux LED aux couleurs de la salle h?te.
+- **Cam?ra tactique** recadr?e pour r?v?ler la fa?ade et la couronne de la
+  salle ; **HUD** : banni?re de salle avec ?cusson color?, nom, `NIV. x/8`,
+  ?toiles ? remplissage partiel, affluence et jauge aux couleurs de la salle.
+- **Tests** : nouveau `tests/test_match_arena_identity.py` (enregistr? dans
+  `tests/run_tests.py`) : r?activit? de la sc?ne 3D aux couleurs/niveau/
+  ?clairage/VIP/vid?o, API `MatchPitchView.set_atmosphere`, identit? de la
+  salle ? domicile et ? l'ext?rieur, propagation de bout en bout au mod?le 3D.
+
+### 4) TESTS ET LIVRAISON
+- `tests/test_dashboard_complex_mini.py` mis ? jour pour la miniature agrandie.
+- Suite compl?te : **115 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures dans `data/captures` et `Documents/Projet par d?faut/apercu_ui` :
+  `apercu_ui_dashboard.png`, `apercu_dashboard_complex_mini.png`,
+  `apercu_infra_interieur.png`, `apercu_infra_exterieur.png`,
+  `apercu_infra_3d.png`, `apercu_ui_infrastructure.png`, `apercu_match_3d.png`
+  (match ? l'ext?rieur), `apercu_match_3d_home.png` (notre ar?ne ? domicile) et
+  les autres captures de match r?g?n?r?es.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifi?e.

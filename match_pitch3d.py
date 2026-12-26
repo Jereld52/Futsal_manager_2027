@@ -355,6 +355,49 @@ def _model_fill(model):
     return 0.78
 
 
+def _arena_theme(model, home, away):
+    """Identité de la salle : couleurs du club hôte, niveau, éclairage, VIP, vidéo."""
+    def _col(value, fallback):
+        try:
+            c = QColor(value) if not isinstance(value, QColor) else QColor(value)
+            return c if c.isValid() else QColor(fallback)
+        except Exception:
+            return QColor(fallback)
+    home = _col(home, "#2f6fed"); away = _col(away, "#f0a34e")
+    raw = getattr(model, "_arena_colors", None)
+    c1 = c2 = None
+    if isinstance(raw, dict):
+        c1 = raw.get("color1") or raw.get("primary"); c2 = raw.get("color2") or raw.get("secondary")
+    elif isinstance(raw, (list, tuple)) and len(raw) >= 2:
+        c1, c2 = raw[0], raw[1]
+    elif isinstance(raw, str) and raw:
+        c1 = raw
+    v1 = _col(c1, home.name()) if c1 else QColor(home)
+    v2 = _col(c2, away.name()) if c2 else QColor(away)
+    if v2.rgb() == v1.rgb():
+        v2 = _mix(v1, "#0b1220", 0.45)
+    if v2.lightness() < 16:
+        v2 = _mix(v1, "#0b1220", 0.35)
+    try: level = max(1, min(8, int(getattr(model, "_arena_level", 1) or 1)))
+    except (TypeError, ValueError): level = 1
+    try: lighting = max(1, min(8, int(getattr(model, "_arena_lighting", 1) or 1)))
+    except (TypeError, ValueError): lighting = 1
+    try: video = max(0, min(3, int(getattr(model, "_arena_video", 0) or 0)))
+    except (TypeError, ValueError): video = 0
+    try: vip = bool(int(getattr(model, "_arena_vip", 0) or 0))
+    except (TypeError, ValueError): vip = bool(getattr(model, "_arena_vip", 0))
+    club = str(getattr(model, "_arena_club", "") or "").strip()
+    name = str(getattr(model, "_arena_name", "") or "").strip()
+    initials = "".join(w[0] for w in club.split()[:2]).upper() if club else ""
+    try: division = max(0, min(6, int(getattr(model, "_arena_division", 0) or 0)))
+    except (TypeError, ValueError): division = 0
+    rating = max(1.0, min(5.0, 1.0 + (level - 1) / 7.0 * 4.0
+                          + (0.25 if vip else 0.0) + (0.20 if video >= 2 else 0.0)))
+    return {"v1": v1, "v2": v2, "level": level, "lighting": lighting, "vip": vip,
+            "video": video, "club": club, "name": name, "initials": initials[:3],
+            "division": division, "rating": rating}
+
+
 def _crowd_layout(home, away, fill=0.78):
     """Répartition déterministe des spectateurs : tribunes du fond, latérales
     et tribune basse côté caméra (ultras debout). Le nombre de spectateurs
@@ -579,6 +622,9 @@ def _build_static_mesh(model):
     if not away.isValid(): away = QColor("#f0a34e")
     accent = QColor("#ffd166")
     line = QColor("#e9f4ec")
+    theme = _arena_theme(model, home, away)
+    v1, v2 = theme["v1"], theme["v2"]
+    lvl, light, vip, video = theme["level"], theme["lighting"], theme["vip"], theme["video"]
     # Sol de la salle et zone technique
     b.add_quad((-38, -28, -0.16), (38, -28, -0.16), (38, 28, -0.16), (-38, 28, -0.16),
                QColor("#05080f"), (0, 0, 1))
@@ -606,10 +652,10 @@ def _build_static_mesh(model):
             # joint discret entre les lames
             if y0 > -10.0:
                 b.add_line_2d(x0, y0, x1, y0, 0.025, 0.006, QColor("#0e4b37"))
-    # emblème central peint au sol (couleurs du club)
-    b.add_disc(0, 0, 0.010, 1.28, _mix(home, "#0f3a2c", 0.60), segments=30)
-    b.add_ring(0, 0, 0.013, 1.19, 1.27, _mix(home, "#ffffff", 0.42), segments=30)
-    b.add_ring(0, 0, 0.014, 0.78, 0.84, _mix(away, "#ffffff", 0.28), segments=24)
+    # emblème central peint au sol (couleurs du club hôte de la salle)
+    b.add_disc(0, 0, 0.010, 1.28, _mix(v1, "#0f3a2c", 0.60), segments=30)
+    b.add_ring(0, 0, 0.013, 1.19, 1.27, _mix(v1, "#ffffff", 0.42), segments=30)
+    b.add_ring(0, 0, 0.014, 0.78, 0.84, _mix(v2, "#ffffff", 0.28), segments=24)
     # Lignes de terrain
     zl = 0.028
     width = 0.13
@@ -658,20 +704,20 @@ def _build_static_mesh(model):
     for y_board in (-11.7, 11.7):
         for i in range(-10, 11):
             xb = i * 2.0
-            c = _led_board_color(model, home, away, xb, y_board)
+            c = _led_board_color(model, v1, v2, xb, y_board)
             b.add_box(xb, y_board, 0.48, 1.86, 0.12, 0.78,
                       c, top_color=c.lighter(125), side_color=c.darker(150))
     for x_board in (-22.2, 22.2):
         for i in range(-5, 6):
             yb = i * 2.0
-            c = _led_board_color(model, home, away, x_board, yb)
+            c = _led_board_color(model, v1, v2, x_board, yb)
             b.add_box(x_board, yb, 0.48, 0.12, 1.86, 0.78,
                       c, top_color=c.lighter(125), side_color=c.darker(150))
     # Gradins du fond (côté positif y), avec allées entre les blocs
     for t in range(5):
         y0 = 13.0 + t * 1.55
         z_top = 1.15 + t * 0.72
-        seat = _mix(home if t % 2 == 0 else away, "#0b1626", 0.26)
+        seat = _mix(v1 if t % 2 == 0 else v2, "#0b1626", 0.26)
         b.add_box(0, y0 + 0.78, z_top / 2.0, 45.0, 1.55, z_top,
                   QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
         b.add_box(0, y0 + 0.08, z_top - 0.06, 45.0, 0.16, 0.12, seat)
@@ -683,7 +729,7 @@ def _build_static_mesh(model):
         for t in range(4):
             x0 = sign * (23.2 + t * 1.55)
             z_top = 1.05 + t * 0.64
-            seat = _mix(home if t % 2 == 0 else away, "#0b1626", 0.24)
+            seat = _mix(v1 if t % 2 == 0 else v2, "#0b1626", 0.24)
             b.add_box(x0 + sign * 0.78, 0, z_top / 2.0, 1.55, 38.0, z_top,
                       QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
             b.add_box(x0 + sign * 0.08, 0, z_top - 0.06, 0.16, 38.0, 0.12, seat)
@@ -694,47 +740,129 @@ def _build_static_mesh(model):
     for t in range(3):
         y0 = -14.8 - t * 1.45
         z_top = 0.72 + t * 0.56
-        seat = _mix(away if t % 2 == 0 else home, "#0b1626", 0.22)
+        seat = _mix(v2 if t % 2 == 0 else v1, "#0b1626", 0.22)
         b.add_box(0, y0 - 0.72, z_top / 2.0, 42.0, 1.45, z_top,
                   QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
         b.add_box(0, y0 - 0.06, z_top - 0.06, 42.0, 0.16, 0.12, seat)
     # Spectateurs détaillés : densité pilotée par l'affluence attendue
     crowd_fill = _model_fill(model)
-    for sp in _crowd_layout(home, away, crowd_fill):
+    for sp in _crowd_layout(v1, v2, crowd_fill):
         _add_spectator(b, sp["x"], sp["y"], sp["z"], sp["shirt"], sp["skin"], sp["hair"],
                        sp["scale"], sp["standing"], sp["arms_up"])
     # Drapeaux supporters dans la tribune basse (côté caméra)
-    for fx, fy, fz, fc in ((-11.5, -14.3, 2.55, home), (10.3, -15.7, 2.35, away),
-                            (-4.0, -17.1, 2.65, away), (14.6, -14.3, 2.45, home),
-                            (-16.0, -15.7, 2.30, away), (4.8, -17.1, 2.55, home)):
+    for fx, fy, fz, fc in ((-11.5, -14.3, 2.55, v1), (10.3, -15.7, 2.35, v2),
+                            (-4.0, -17.1, 2.65, v2), (14.6, -14.3, 2.45, v1),
+                            (-16.0, -15.7, 2.30, v2), (4.8, -17.1, 2.55, v1)):
         col = QColor(fc)
         b.add_box(fx, fy, fz, 0.06, 0.06, 1.8, QColor("#c9d4e3"))
         b.add_box(fx + 0.42, fy, fz + 0.55, 0.80, 0.04, 0.55, col,
                   top_color=col.lighter(118))
         b.add_box(fx + 0.42, fy - 0.025, fz + 0.55, 0.22, 0.02, 0.22, col.lighter(150))
     # Murs d'enceinte : la salle reste fermée sous tous les angles de caméra
-    b.add_box(0, 22.2, 4.0, 48.0, 0.45, 8.0, QColor("#060d17"),
+    b.add_box(0, 22.2, 5.3, 48.0, 0.45, 10.6, QColor("#060d17"),
               top_color=QColor("#0a1320"), side_color=QColor("#050a12"))
     b.add_box(0, -22.8, 2.6, 48.0, 0.45, 5.2, QColor("#060d17"),
               top_color=QColor("#0a1320"), side_color=QColor("#050a12"))
     for sign in (-1, 1):
-        b.add_box(sign * 31.8, 0, 4.0, 0.45, 46.0, 8.0, QColor("#060d17"),
+        b.add_box(sign * 31.8, 0, 5.3, 0.45, 46.0, 10.6, QColor("#060d17"),
                   top_color=QColor("#0a1320"), side_color=QColor("#050a12"))
         # coins sombres entre les tribunes
         b.add_box(sign * 27.0, 17.2, 2.3, 9.0, 9.0, 4.6, QColor("#070e18"),
                   top_color=QColor("#0b1524"), side_color=QColor("#050a12"))
     for i in range(-3, 4):
-        b.add_box(i * 6.2, 21.95, 7.25, 2.5, 0.18, 0.55,
-                  QColor("#f6fbff"), top_color=QColor("#ffffff"))
+        b.add_box(i * 6.2, 21.94, 10.52, 1.7, 0.18, 0.18,
+                  QColor("#fff3c8") if light >= 4 else QColor("#cfe2f8"), top_color=QColor("#ffffff"))
     # Ruban de club sur le mur du fond + bannières supporters
-    b.add_box(0, 21.90, 5.4, 41.0, 0.10, 0.30, _mix(home, "#0a1220", 0.55))
+    b.add_box(0, 21.90, 5.4, 41.0, 0.10, 0.30, _mix(v1, "#0a1220", 0.55))
     for bx in _BANNER_X:
-        c1 = _banner_color(model, home, away, bx); c2 = _mix(c1, "#ffffff", 0.30)
+        c1 = _banner_color(model, v1, v2, bx); c2 = _mix(c1, "#ffffff", 0.30)
         b.add_quad((bx - 2.4, 21.91, 5.72), (bx + 2.4, 21.91, 5.72),
                    (bx + 2.4, 21.91, 7.02), (bx - 2.4, 21.91, 7.02), c1, (0, -1, 0))
         b.add_box(bx, 21.89, 6.92, 4.8, 0.05, 0.10, c2)
         b.add_box(bx - 2.38, 21.89, 6.37, 0.08, 0.05, 1.30, QColor("#f4f8ff"))
         b.add_box(bx + 2.38, 21.89, 6.37, 0.08, 0.05, 1.30, QColor("#f4f8ff"))
+    # --- Identité de la salle : enseigne, coque diamantée, écrans et loge VIP
+    sign_y = 21.945
+    b.add_box(0, 21.97, 8.02, 23.8, 0.16, 1.18, _mix(v2, "#07111e", 0.55),
+              top_color=_mix(v1, "#ffffff", 0.18), side_color=_mix(v1, "#0a1424", 0.35))
+    b.add_box(0, sign_y, 8.63, 24.2, 0.07, 0.09, accent)
+    b.add_box(0, sign_y, 7.41, 24.2, 0.07, 0.09, accent)
+    for sgn in (-1, 1):
+        bx = sgn * 12.55
+        b.add_box(bx, sign_y, 8.02, 1.45, 0.10, 1.00, _mix(v2, v1, 0.30),
+                  top_color=v1.lighter(130), side_color=v2.lighter(118))
+        b.add_box(bx, sign_y - 0.05, 8.56, 1.52, 0.06, 0.07, accent)
+        b.add_box(bx, sign_y - 0.05, 7.48, 1.52, 0.06, 0.07, accent)
+    # couronne de losanges (plus de rangs selon le niveau de l'arène)
+    crown_rows = 1 if lvl <= 3 else (2 if lvl <= 5 else 3)
+    rows_cols = 17 + min(5, lvl // 2)
+    z_base, z_span = 8.82, 1.64
+    cell_h = z_span / float(crown_rows)
+    tones = [v1.lighter(133), _mix(v1, QColor("#ffffff"), 0.34), v2.lighter(142), QColor("#ffd166"),
+             _mix(v1, v2, 0.46), _mix(v2, QColor("#8fd8ff"), 0.30)]
+    for rr in range(crown_rows):
+        zc = z_base + cell_h * (rr + 0.5)
+        hh = cell_h * 0.47
+        shift = 0.5 if rr % 2 else 0.0
+        for ci in range(rows_cols):
+            xc = -22.2 + (ci + shift) * (44.4 / rows_cols)
+            if xc < -23.2 or xc > 23.2:
+                continue
+            hw = (44.4 / rows_cols) * 0.46
+            c = tones[(ci + rr * 2 + (lvl % 3)) % len(tones)]
+            yq = 21.94 - rr * 0.004
+            b.add_quad((xc, yq, zc + hh), (xc + hw, yq, zc), (xc, yq, zc - hh), (xc - hw, yq, zc),
+                       c, (0, -1, 0))
+    # losanges, bandeau lumineux et grands écrans sur les murs latéraux
+    for sgn in (-1, 1):
+        xw = sgn * 31.555
+        nxs = 12 + min(4, lvl // 2)
+        for rr in range(2):
+            zc = 9.12 + rr * 0.76
+            shift = 0.5 if rr % 2 else 0.0
+            for ci in range(nxs):
+                yc = -21.0 + (ci + shift) * (42.0 / nxs)
+                if yc < -22.0 or yc > 22.0:
+                    continue
+                hw = (42.0 / nxs) * 0.45; hh = 0.32
+                c = tones[(ci + rr + sgn + lvl) % len(tones)]
+                b.add_quad((xw, yc, zc + hh), (xw, yc + hw, zc), (xw, yc, zc - hh), (xw, yc - hw, zc),
+                           c, (-sgn, 0, 0))
+        b.add_box(sgn * 31.52, 0.0, 8.42, 0.08, 44.0, 0.20,
+                  _mix(v1 if sgn < 0 else v2, "#ffffff", 0.25), top_color=accent)
+        scr_main = _mix(QColor("#0f4c88"), QColor("#58b8ff"), 0.25 + 0.08 * min(3, video)) if video > 0 else _mix(v2, "#0a1220", 0.35)
+        b.add_box(sgn * 31.44, 0.0, 6.85, 0.16, 12.2, 2.75, scr_main,
+                  top_color=scr_main.lighter(135), side_color=_mix(scr_main, "#000000", 0.35))
+        b.add_box(sgn * 31.34, 0.0, 8.28, 0.07, 12.6, 0.10, accent)
+        b.add_box(sgn * 31.34, 0.0, 5.42, 0.07, 12.6, 0.10, accent)
+        if video > 0:
+            for k in range(-2, 3):
+                b.add_box(sgn * 31.35, k * 2.3, 6.85 + (video - 2) * 0.18, 0.05, 1.8, 0.12,
+                          QColor("#d6f0ff") if (k + video) % 2 else QColor("#8fd8ff"))
+    if vip:
+        # loge VIP dorée sur la tribune du fond
+        b.add_box(0, 15.25, 2.62, 13.4, 2.0, 0.20, QColor("#2a2110"),
+                  top_color=QColor("#ffdf9a"), side_color=QColor("#171207"))
+        b.add_box(0, 14.21, 2.92, 13.2, 0.12, 0.94, QColor("#191f2c"),
+                  top_color=accent, side_color=_mix(accent, "#2a2110", 0.45))
+        for k in range(-3, 4):
+            b.add_box(k * 1.95, 14.15, 2.92, 0.11, 0.08, 0.94, accent)
+        for k in range(4):
+            b.add_box(-4.8 + k * 3.2, 14.14, 3.16, 1.5, 0.06, 0.36, QColor("#ffe8b0"))
+        for sx in (-6.9, 6.9):
+            b.add_box(sx, 14.15, 2.92, 0.22, 0.12, 1.12, accent, top_color=QColor("#fff3c8"))
+    # éclairage de toit supplémentaire selon le niveau d'éclairage
+    n_roof = 4 if light >= 7 else 3 if light >= 4 else 2
+    for k in range(n_roof):
+        xl = (-18.0 + (36.0 * k / float(max(1, n_roof - 1)))) if n_roof > 1 else 0.0
+        c_roof = QColor("#fff2c2") if light >= 4 else QColor("#cfe2f8")
+        b.add_box(xl, 21.55, 10.42, 1.5, 0.32, 0.20, c_roof, top_color=QColor("#ffffff"))
+    if light >= 5:
+        for k in range(-8, 9):
+            b.add_box(k * 2.55, 21.925, 8.74, 1.65, 0.05, 0.08,
+                      accent if k % 2 else _mix(v1, "#ffffff", 0.45))
+    if video > 0:
+        b.add_box(0, 21.90, 7.18, 34.0, 0.07, 0.16, _mix(v1, QColor("#8fd8ff"), 0.35))
     # Bancs de touche : remplaçants assis et entraîneur debout
     for xbench, team_col, bib in ((-7.5, home, QColor("#ffd166")),
                                   (7.5, away, QColor("#8fd8ff"))):
@@ -960,8 +1088,9 @@ def _build_dynamic_mesh(model, now, palette_cache):
         flash = getattr(model, "_goal_flash", None)
         goal_live = bool(flash and now < flash[1])
         crowd_fill = _model_fill(model)
+        vtheme = _arena_theme(model, home, away)
         if goal_live:
-            for i, sp in enumerate(_cheer_spots(home, away, crowd_fill)):
+            for i, sp in enumerate(_cheer_spots(vtheme["v1"], vtheme["v2"], crowd_fill)):
                 s = sp["scale"]
                 x, y, z = sp["x"], sp["y"], sp["z"]
                 sh_z = z + 0.91 * s
@@ -1223,8 +1352,8 @@ class Pitch3DView(QOpenGLWidget):
             fov = 45.0
         else:
             eye = (bwx * 0.05 + sway * 0.6, -27.5, 24.0)
-            center = (bwx * 0.035, bwy * 0.025 + 0.8, 0.0)
-            fov = 38.0
+            center = (bwx * 0.035, bwy * 0.025 + 0.8, 2.5)
+            fov = 44.0
         target_eye = QVector3D(*eye)
         target_center = QVector3D(*center)
         dt = max(0.001, min(0.08, now - getattr(self, "_cam_last", now)))
@@ -1375,11 +1504,18 @@ class Pitch3DOverlay(QWidget):
                 p.end(); return
             model = self.model
             now = time.monotonic()
-            # halos de projecteurs + vignettage
+            # halos de projecteurs (intensité liée à l'éclairage de la salle) + vignettage
+            try:
+                _lv = getattr(model, "_arena_lighting", 1) or 1
+                _lv = max(1, min(8, int(_lv)))
+            except Exception:
+                _lv = 1
+            _ga = 40 + 6 * _lv
+            _gb = 10 + 2 * _lv
             for cx in (w * 0.08, w * 0.92):
                 glow = QRadialGradient(QPointF(cx, -h * 0.05), h * 0.72)
-                glow.setColorAt(0.0, QColor(190, 225, 255, 62))
-                glow.setColorAt(0.35, QColor(120, 190, 255, 20))
+                glow.setColorAt(0.0, QColor(190, 225, 255, min(150, _ga)))
+                glow.setColorAt(0.35, QColor(120, 190, 255, min(90, _gb)))
                 glow.setColorAt(1.0, QColor(120, 190, 255, 0))
                 p.setPen(Qt.NoPen); p.setBrush(glow)
                 p.drawEllipse(QPointF(cx, -h * 0.05), h * 0.72, h * 0.72)
@@ -1414,7 +1550,7 @@ class Pitch3DOverlay(QWidget):
         except Exception:
             pass
 
-    def _panel_text(self, p, corners, text, fg, shadow=True):
+    def _panel_text(self, p, corners, text, fg, shadow=True, max_px=28, height_factor=0.48, min_px=6):
         """Texte projeté sur un panneau 3D (panneau LED, bandeau mural)."""
         try:
             view = self.view
@@ -1440,7 +1576,7 @@ class Pitch3DOverlay(QWidget):
                 angle -= 180.0
             while angle < -90.0:
                 angle += 180.0
-            px = max(6, min(28, int(panel_h * 0.48)))
+            px = max(min_px, min(max_px, int(panel_h * height_factor)))
             font = QFont(self.font()); font.setBold(True); font.setPixelSize(px)
             fm = QFontMetrics(font)
             tw = fm.horizontalAdvance(text)
@@ -1467,49 +1603,81 @@ class Pitch3DOverlay(QWidget):
             pass
 
     def _paint_arena_branding(self, p, w, h):
-        """Sponsors du club et de l'adversaire affichés dans la salle."""
+        """Sponsors du club et identité de la salle (enseigne, écusson, écrans, loge VIP)."""
         try:
             view = self.view
             model = self.model
             if not getattr(view, "gl_ok", False):
                 return
+            home = QColor((model._colors or {}).get("h", "#2f6fed"))
+            away = QColor((model._colors or {}).get("a", "#f0a34e"))
+            theme = _arena_theme(model, home, away)
             sponsors = list(getattr(model, "_sponsors", ()) or ())
-            if not sponsors:
-                return
-            n = len(sponsors)
-            # bandeaux muraux du fond
-            for i, bx in enumerate(_BANNER_X):
-                name = str(sponsors[(i + 1) % n])
-                c = _sponsor_color(name, i + 2)
-                fg = QColor("#0b1220") if c.lightness() > 150 else QColor("#ffffff")
-                self._panel_text(p, ((bx - 2.1, 21.84, 6.82), (bx + 2.1, 21.84, 6.82),
-                                     (bx + 2.1, 21.84, 5.88), (bx - 2.1, 21.84, 5.88)),
-                                 name.upper(), fg, shadow=False)
-            # panneaux LED côté fond et côté caméra
-            for y_face, xs, off in ((11.61, _SPONSOR_BACK_X, 0),
-                                    (-11.61, _SPONSOR_FRONT_X, 2)):
-                for i, sx in enumerate(xs):
-                    name = str(sponsors[(i + off) % n])
-                    c = _sponsor_color(name, i + off)
-                    fg = QColor("#07111d") if c.lightness() > 155 else QColor("#f8fbff")
-                    self._panel_text(p, ((sx - 0.84, y_face, 0.72), (sx + 0.84, y_face, 0.72),
-                                         (sx + 0.84, y_face, 0.24), (sx - 0.84, y_face, 0.24)),
+            if sponsors:
+                n = len(sponsors)
+                # bandeaux muraux du fond
+                for i, bx in enumerate(_BANNER_X):
+                    name = str(sponsors[(i + 1) % n])
+                    c = _sponsor_color(name, i + 2)
+                    fg = QColor("#0b1220") if c.lightness() > 150 else QColor("#ffffff")
+                    self._panel_text(p, ((bx - 2.1, 21.84, 6.82), (bx + 2.1, 21.84, 6.82),
+                                         (bx + 2.1, 21.84, 5.88), (bx - 2.1, 21.84, 5.88)),
                                      name.upper(), fg, shadow=False)
-            # panneaux LED latéraux
-            for x_face, sign in ((22.11, 1.0), (-22.11, -1.0)):
-                for i, sy in enumerate(_SPONSOR_SIDE_Y):
-                    off = 1 if sign < 0 else 3
-                    name = str(sponsors[(i + off) % n])
-                    c = _sponsor_color(name, i + 5)
-                    fg = QColor("#07111d") if c.lightness() > 155 else QColor("#f8fbff")
-                    self._panel_text(p, ((x_face, sy - 0.84, 0.72), (x_face, sy + 0.84, 0.72),
-                                         (x_face, sy + 0.84, 0.24), (x_face, sy - 0.84, 0.24)),
-                                     name.upper(), fg, shadow=False)
+                # panneaux LED côté fond et côté caméra
+                for y_face, xs, off in ((11.61, _SPONSOR_BACK_X, 0),
+                                        (-11.61, _SPONSOR_FRONT_X, 2)):
+                    for i, sx in enumerate(xs):
+                        name = str(sponsors[(i + off) % n])
+                        c = _sponsor_color(name, i + off)
+                        fg = QColor("#07111d") if c.lightness() > 155 else QColor("#f8fbff")
+                        self._panel_text(p, ((sx - 0.84, y_face, 0.72), (sx + 0.84, y_face, 0.72),
+                                             (sx + 0.84, y_face, 0.24), (sx - 0.84, y_face, 0.24)),
+                                         name.upper(), fg, shadow=False)
+                # panneaux LED latéraux
+                for x_face, sign in ((22.11, 1.0), (-22.11, -1.0)):
+                    for i, sy in enumerate(_SPONSOR_SIDE_Y):
+                        off = 1 if sign < 0 else 3
+                        name = str(sponsors[(i + off) % n])
+                        c = _sponsor_color(name, i + 5)
+                        fg = QColor("#07111d") if c.lightness() > 155 else QColor("#f8fbff")
+                        self._panel_text(p, ((x_face, sy - 0.84, 0.72), (x_face, sy + 0.84, 0.72),
+                                             (x_face, sy + 0.84, 0.24), (x_face, sy - 0.84, 0.24)),
+                                         name.upper(), fg, shadow=False)
+            # --- identité du club hôte (notre arène ou celle de l'adversaire à l'extérieur)
+            initials = theme["initials"] or "".join(x[0] for x in str(theme["club"] or "").split()[:2]).upper() or "FC"
+            name = str(theme["name"] or theme["club"] or "").strip().upper()
+            if name:
+                self._panel_text(p, ((-9.8, 21.80, 8.34), (9.8, 21.80, 8.34),
+                                     (9.8, 21.80, 7.64), (-9.8, 21.80, 7.64)),
+                                 name[:24], QColor("#f6faff"), shadow=True,
+                                 max_px=max(10, int(h * 0.045)), height_factor=1.15, min_px=7)
+            for sgn in (-1, 1):
+                bx = sgn * 12.55
+                self._panel_text(p, ((bx - 0.50, 21.80, 8.36), (bx + 0.50, 21.80, 8.36),
+                                     (bx + 0.50, 21.80, 7.68), (bx - 0.50, 21.80, 7.68)),
+                                 initials[:2], QColor("#fff4d0"), shadow=False,
+                                 max_px=max(9, int(h * 0.028)), height_factor=1.05, min_px=6)
+            for sgn in (-1, 1):
+                x_face = sgn * 31.31
+                if theme["video"] > 0:
+                    txt = (initials + "  •  DIRECT") if initials else "DIRECT"
+                    fg = QColor("#f4fbff")
+                else:
+                    txt = (theme["club"] or name or initials)[:18].upper()
+                    fg = QColor("#cfe0f4")
+                if txt:
+                    self._panel_text(p, ((x_face, -5.4, 7.82), (x_face, 5.4, 7.82),
+                                         (x_face, 5.4, 5.86), (x_face, -5.4, 5.86)),
+                                     txt, fg, shadow=bool(theme["video"] > 0))
+            if theme["vip"]:
+                self._panel_text(p, ((-5.6, 14.05, 3.20), (5.6, 14.05, 3.20),
+                                     (5.6, 14.05, 2.60), (-5.6, 14.05, 2.60)),
+                                 "LOGE VIP", QColor("#ffe7a8"), shadow=True)
         except Exception:
             pass
 
     def _paint_atmosphere_hud(self, p, w, h):
-        """HUD ambiance : salle, affluence attendue et ruban partenaires."""
+        """HUD ambiance : salle (écusson, niveau, étoiles), affluence et partenaires."""
         try:
             model = self.model
             att = getattr(model, "_attendance", None)
@@ -1518,30 +1686,109 @@ class Pitch3DOverlay(QWidget):
             sponsors = list(getattr(model, "_sponsors", ()) or ())
             if not att and not arena and not sponsors:
                 return
-            f = QFont(self.font()); f.setPixelSize(max(7, int(h * 0.022))); f.setBold(True)
-            fm = QFontMetrics(f); p.setFont(f)
-            lines = []
-            if arena:
-                lines.append(arena.upper()[:28])
-            if att and cap:
-                pct = int(round(att * 100.0 / max(1, cap)))
-                lines.append(f"AFFLUENCE {att:,} / {cap:,} ({pct} %)".replace(",", " "))
-            if lines:
-                txt = "  •  ".join(lines)
-                tw = fm.horizontalAdvance(txt)
-                box = QRectF(w - tw - 30, 10, tw + 20, fm.height() + 10)
-                p.setPen(QPen(QColor(255, 255, 255, 45), 1.0))
-                p.setBrush(QColor(6, 12, 22, 190))
-                p.drawRoundedRect(box, 7, 7)
-                p.setPen(QColor("#e4eefb")); p.drawText(box, Qt.AlignCenter, txt)
+            home = QColor((model._colors or {}).get("h", "#2f6fed"))
+            away = QColor((model._colors or {}).get("a", "#f0a34e"))
+            theme = _arena_theme(model, home, away)
+            v1, v2 = theme["v1"], theme["v2"]
+            has_theme = bool(getattr(model, "_arena_colors", None) or theme["club"] or theme["name"]
+                             or theme["level"] > 1 or theme["vip"] or theme["video"] > 0)
+            if has_theme and (arena or theme["level"] > 1 or theme["vip"] or theme["video"] > 0):
+                ft = QFont(self.font()); ft.setPixelSize(max(8, int(h * 0.028))); ft.setBold(True)
+                fs = QFont(self.font()); fs.setPixelSize(max(7, int(h * 0.022))); fs.setBold(True)
+                fmb = QFontMetrics(ft); fms = QFontMetrics(fs)
+                title = (arena or theme["name"] or theme["club"] or "SALLE").upper()[:24]
+                lvl_txt = f"NIV. {theme['level']}/8"
+                sub_txt = ""
                 if att and cap:
-                    bar = QRectF(box.left() + 10, box.bottom() + 2, tw, 3.0)
-                    p.setPen(Qt.NoPen); p.setBrush(QColor(12, 20, 34, 210))
-                    p.drawRoundedRect(bar, 1.5, 1.5)
-                    frac = max(0.03, min(1.0, att / float(max(1, cap))))
-                    c = QColor(model._colors.get("h", "#7fb7e8")).lighter(120)
-                    p.setBrush(c)
-                    p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * frac, bar.height()), 1.5, 1.5)
+                    pct = int(round(att * 100.0 / max(1, cap)))
+                    sub_txt = f"AFFLUENCE {att:,} / {cap:,} ({pct} %)".replace(",", " ")
+                crest = 22.0; gap = 7.0
+                star_sz = max(8.0, float(int(h * 0.023)))
+                stars_w = star_sz * 1.06 * 5.0
+                max_title = max(36.0, w - 20.0 - 24.0 - crest - gap * 3.0 - fms.horizontalAdvance(lvl_txt) - stars_w)
+                if fmb.horizontalAdvance(title) > max_title:
+                    title = fmb.elidedText(title, Qt.ElideRight, int(max_title))
+                title_w = fmb.horizontalAdvance(title)
+                lvl_w = fms.horizontalAdvance(lvl_txt) + 12.0
+                top_w = crest + gap + title_w + gap + lvl_w + gap + stars_w
+                sub_w = fms.horizontalAdvance(sub_txt) if sub_txt else 0.0
+                card_w = min(w - 16.0, max(top_w, sub_w) + 24.0)
+                card_h = 8.0 + crest + ((4.0 + fms.height() + 3.0 + 3.0 + 7.0) if sub_txt else 6.0)
+                box = QRectF(w - card_w - 10.0, 10.0, card_w, card_h)
+                bg = QLinearGradient(box.topLeft(), box.bottomRight())
+                bg.setColorAt(0.0, QColor(11, 22, 38, 226))
+                bg.setColorAt(0.55, QColor(8, 17, 30, 216))
+                bg.setColorAt(1.0, QColor(6, 12, 22, 226))
+                p.setPen(QPen(QColor(v1.red(), v1.green(), v1.blue(), 155), 1.0))
+                p.setBrush(bg); p.drawRoundedRect(box, 9, 9)
+                p.setPen(QPen(QColor(v1.red(), v1.green(), v1.blue(), 230), 2.0))
+                p.drawLine(QPointF(box.left() + 9, box.top() + 1.5), QPointF(box.left() + 52, box.top() + 1.5))
+                x0 = box.left() + 11.0; y0 = box.top() + 8.0
+                crest_rect = QRectF(x0, y0, crest, crest)
+                cg = QLinearGradient(crest_rect.topLeft(), crest_rect.bottomRight())
+                cg.setColorAt(0.0, v1.lighter(128)); cg.setColorAt(1.0, v2)
+                p.setPen(QPen(QColor(255, 226, 150, 225), 1.3)); p.setBrush(cg)
+                p.drawRoundedRect(crest_rect, 6, 6)
+                initials = theme["initials"] or "".join(x[0] for x in str(theme["club"] or title).split()[:2]).upper() or "FC"
+                fi = QFont(self.font()); fi.setPixelSize(max(7, int(crest * 0.46))); fi.setBold(True); p.setFont(fi)
+                p.setPen(QColor("#fff8e8")); p.drawText(crest_rect, Qt.AlignCenter, initials[:2])
+                tx = x0 + crest + gap
+                p.setFont(ft); p.setPen(QColor("#f6faff"))
+                p.drawText(QRectF(tx, y0, title_w + 2, crest), Qt.AlignVCenter | Qt.AlignLeft, title)
+                lx = tx + title_w + gap
+                lvl_rect = QRectF(lx, y0 + (crest - fms.height() - 6.0) / 2.0, lvl_w, fms.height() + 6.0)
+                p.setPen(Qt.NoPen); p.setBrush(QColor(v1.red(), v1.green(), v1.blue(), 85))
+                p.drawRoundedRect(lvl_rect, 6, 6)
+                p.setFont(fs); p.setPen(QColor("#eef6ff")); p.drawText(lvl_rect, Qt.AlignCenter, lvl_txt)
+                sx0 = lx + lvl_w + gap
+                sy0 = y0 + (crest - star_sz) / 2.0
+                for i in range(5):
+                    cx = sx0 + star_sz * 1.06 * i + star_sz * 0.5
+                    cy = sy0 + star_sz * 0.5
+                    path = QPainterPath()
+                    for k in range(10):
+                        ang = -math.pi / 2.0 + k * math.pi / 5.0
+                        rr = star_sz * 0.5 if k % 2 == 0 else star_sz * 0.21
+                        px = cx + math.cos(ang) * rr; py = cy + math.sin(ang) * rr
+                        if k == 0: path.moveTo(px, py)
+                        else: path.lineTo(px, py)
+                    path.closeSubpath()
+                    p.setPen(QPen(QColor(150, 176, 206, 160), 0.8)); p.setBrush(QColor(12, 22, 36, 205))
+                    p.drawPath(path)
+                    fill = max(0.0, min(1.0, theme["rating"] - i))
+                    if fill > 0.01:
+                        p.save(); p.setClipRect(QRectF(cx - star_sz * 0.55, cy - star_sz * 0.55, star_sz * 1.1 * fill, star_sz * 1.1))
+                        p.setPen(Qt.NoPen); p.setBrush(QColor("#ffd166")); p.drawPath(path); p.restore()
+                if sub_txt:
+                    p.setFont(fs); p.setPen(QColor("#c9dbef"))
+                    y_sub = y0 + crest + 4.0
+                    p.drawText(QRectF(x0, y_sub, card_w - 22.0, fms.height()), Qt.AlignVCenter | Qt.AlignLeft, sub_txt)
+                    bar = QRectF(x0, y_sub + fms.height() + 3.0, card_w - 22.0, 3.0)
+                    p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 36)); p.drawRoundedRect(bar, 1.5, 1.5)
+                    frac = max(0.03, min(1.0, float(att) / float(max(1, cap))))
+                    p.setBrush(v1.lighter(130)); p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * frac, bar.height()), 1.5, 1.5)
+            else:
+                f = QFont(self.font()); f.setPixelSize(max(7, int(h * 0.022))); f.setBold(True)
+                fm = QFontMetrics(f); p.setFont(f)
+                lines = []
+                if arena:
+                    lines.append(arena.upper()[:28])
+                if att and cap:
+                    pct = int(round(att * 100.0 / max(1, cap)))
+                    lines.append(f"AFFLUENCE {att:,} / {cap:,} ({pct} %)".replace(",", " "))
+                if lines:
+                    txt = "  •  ".join(lines)
+                    tw = fm.horizontalAdvance(txt)
+                    box = QRectF(w - tw - 30, 10, tw + 20, fm.height() + 10)
+                    p.setPen(QPen(QColor(255, 255, 255, 45), 1.0))
+                    p.setBrush(QColor(6, 12, 22, 190))
+                    p.drawRoundedRect(box, 7, 7)
+                    p.setPen(QColor("#e4eefb")); p.drawText(box, Qt.AlignCenter, txt)
+                    if att and cap:
+                        bar = QRectF(box.left() + 10, box.bottom() + 2, tw, 3.0)
+                        p.setPen(Qt.NoPen); p.setBrush(QColor(12, 20, 34, 210)); p.drawRoundedRect(bar, 1.5, 1.5)
+                        frac = max(0.03, min(1.0, att / float(max(1, cap))))
+                        p.setBrush(v1.lighter(120)); p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * frac, bar.height()), 1.5, 1.5)
             if sponsors:
                 st = "PARTENAIRES  •  " + "  •  ".join(str(s).upper() for s in sponsors[:3])
                 f2 = QFont(self.font()); f2.setPixelSize(max(7, int(h * 0.020))); f2.setBold(True)
@@ -1829,8 +2076,14 @@ class MatchPitchView(QWidget):
         self.model.set_pace(interval_ms)
 
     def set_atmosphere(self, attendance=None, capacity=None, sponsors=None,
-                       arena_name=""):
-        self.model.set_atmosphere(attendance, capacity, sponsors, arena_name)
+                       arena_name="", arena_colors=None, arena_level=None,
+                       arena_lighting=None, arena_vip=None, arena_video=None,
+                       arena_club="", arena_division=None):
+        self.model.set_atmosphere(attendance, capacity, sponsors, arena_name,
+                                  arena_colors=arena_colors, arena_level=arena_level,
+                                  arena_lighting=arena_lighting, arena_vip=arena_vip,
+                                  arena_video=arena_video, arena_club=arena_club,
+                                  arena_division=arena_division)
         self.pitch3d.invalidate_scene()
         try: self.overlay3d.update()
         except Exception: pass

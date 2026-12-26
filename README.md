@@ -88,6 +88,15 @@ bouton de sauvegarde crée un point de reprise compacté.
   ~200 silhouettes assises ou debout (ultras), tailles, tenues, peaux et
   coiffures variées ; les supporters lèvent les bras et des confettis tombent
   pendant la célébration d'un but.
+- **Salle du club hôte (notre arène ou celle de l'adversaire)** : le rendu 3D
+  prend l'identité de la salle où se joue le match — à domicile notre arène
+  (`arena_name`, couleurs, `arena_level`, `lighting_level`, loge VIP, écran
+  vidéo, nos équipements) et à l'extérieur celle du club adverse (profil estimé
+  et couleurs du club hôte). Coque diamantée lumineuse autour des tribunes,
+  enseigne du nom de la salle et écusson sur la façade, écrans latéraux
+  `INITIALES • DIRECT` si vidéo, loge VIP dorée, éclairage renforcé, sièges et
+  drapeaux aux couleurs de la salle, bannière HUD avec écusson, niveau `NIV. x/8`,
+  note en étoiles et affluence.
 - **Sponsors dans la salle** : panneaux LED et bannières murales aux couleurs
   des marques (contrat signé + partenaires du club et de l'adversaire), textes
   projetés dans la perspective de la scène, ruban `PARTENAIRES` dans le HUD.
@@ -182,10 +191,40 @@ bouton de sauvegarde crée un point de reprise compacté.
   (ballon, étoile, tour, éclair, couronne, montagne, aile ou losange), des
   étoiles d'honneur, un motif de fond et un anneau métallique, en plus de ses
   couleurs et initiales.
-- **Vue 3D de la salle** : nouvel onglet **VUE 3D** dans Infrastructure, en plus
-  des vues INTÉRIEUR et EXTÉRIEUR. Perspective, tribunes, foule, projecteurs,
-  tableau d'affichage, panneaux LED et reflets réagissent au niveau des
-  tribunes, à l'éclairage, à la vidéo, aux loges et au remplissage.
+- **Vues Infrastructure enrichies** (100 % QPainter vectoriel, aucune image
+  externe) :
+  - **INTÉRIEUR (vue de dessus)** : parquet de futsal à lames nuancées, emblème
+    central, tracés réglementaires, buts avec filets, tribunes à gradins avec
+    sièges, escaliers, vomitoires et spectateurs détaillés, loge VIP dorée
+    intégrée, tableau d'affichage (affluence + taux de remplissage), tunnel et
+    éclairage réactif au niveau de `lighting_level`.
+  - **EXTÉRIEUR (illustration architecturale 3/4, jour / crépuscule)** :
+    arène emblématique à coque diamantée lumineuse aux couleurs du club (toit
+    annulaire, verrière de tribune, enseigne « ARENA », écusson, entrée vitrée
+    et auvent, écran géant si construit), skyline urbaine, collines, nuages,
+    soleil/lune et faisceaux de recherche ; autour : terrain d'entraînement
+    éclairé, pôle médical, académie, labo vidéo, restaurant avec terrasse et
+    food truck, pôle bénévoles, kiosques bar / boutique / VIP, fan zone,
+    parking à voitures, parvis pavé avec écusson incrusté, guirlandes de
+    fanions, confettis, halos au sol des lampadaires, foule de supporters, bus
+    et voitures sur la route. Chaque bâtiment ou équipement n'apparaît que
+    s'il est construit (sinon emplacement pointillé « à construire ») et réagit
+    à son niveau, à l'éclairage (`lighting_level`) et à l'affluence.
+  - **VUE 3D (vraie caméra perspective)** : bol de tribunes continu ceinturant
+    le terrain (côtés, fond et coins parfaitement raccordés en perspective),
+    gradins, escaliers et foule dense liée au remplissage, charpente et
+    projecteurs avec halos/faisceaux, loge VIP dorée, écran géant suspendu
+    lisible, panneaux LED périphériques en perspective aux couleurs du club,
+    bancs de touche avec remplaçants, parquet, tracés, buts avec filets et
+    joueurs ; HUD sobre et chips des services construits.
+- **Direction sportive — miniature du complexe et note en étoiles** : dans le
+  bandeau CLIMAT DU CLUB, un cartouche coloré (miniature vectorielle agrandie
+  148×85, liseré à la couleur du statut) affiche une vue vivante du complexe
+  (arène diamantée, terrain, bâtiments construits, éclairage jour/nuit, foule
+  liée à l'affluence) et une note en étoiles à remplissage partiel (0,5 à 5)
+  avec statut (EXCEPTIONNEL, TRÈS BON, SOLIDE, CORRECT, À DÉVELOPPER) et rappel
+  `Tribunes x/8 • n/7 équip.`. La carte est cliquable et ouvre directement la
+  page Infrastructure.
 - Les icônes de navigation, de pages et de gestion restent dessinées en
   vectoriel (aucune dépendance à une police d'icônes externe).
 

@@ -201,6 +201,14 @@ class Pitch2DWidget(QWidget):
         self._capacity = None
         self._sponsors = []
         self._arena_name = ""
+        # Identité de la salle (notre arène à domicile, celle de l'adversaire à l'extérieur).
+        self._arena_colors = None
+        self._arena_level = 1
+        self._arena_lighting = 1
+        self._arena_vip = 0
+        self._arena_video = 0
+        self._arena_club = ""
+        self._arena_division = 0
         self._paused = False
         # Mode « modèle » : le terrain peut être caché (vue 3D) tout en continuant
         # à faire vivre la simulation 60 fps pour le renderer 3D.
@@ -222,19 +230,53 @@ class Pitch2DWidget(QWidget):
         self._kit_scaled = {}
 
     def set_atmosphere(self, attendance=None, capacity=None, sponsors=None,
-                       arena_name=""):
-        """Renseigne l'ambiance de la salle : affluence attendue (pilote la
-        densité du public en 3D), capacité, nom de la salle et sponsors."""
+                       arena_name="", arena_colors=None, arena_level=None,
+                       arena_lighting=None, arena_vip=None, arena_video=None,
+                       arena_club="", arena_division=None):
+        """Renseigne l'ambiance et l'identité de la salle : affluence attendue
+        (pilote la densité du public en 3D), capacité, nom, couleurs du club
+        hôte, niveau de l'arène, éclairage, loge VIP, écran vidéo."""
+        def _as_int(value, default, low=None, high=None):
+            try:
+                out = int(value)
+            except (TypeError, ValueError):
+                return default
+            if low is not None and out < low: out = low
+            if high is not None and out > high: out = high
+            return out
         try:
             self._attendance = int(attendance) if attendance not in (None, "") else None
             self._capacity = int(capacity) if capacity not in (None, "") else None
             self._sponsors = [str(s).strip() for s in (sponsors or []) if str(s).strip()]
             self._arena_name = str(arena_name or "").strip()
+            if arena_colors:
+                try:
+                    cols = list(arena_colors)
+                    c1 = str(cols[0]) if cols and cols[0] else ""
+                    c2 = str(cols[1]) if len(cols) > 1 and cols[1] else c1
+                    self._arena_colors = (c1, c2) if c1 else None
+                except Exception:
+                    self._arena_colors = None
+            else:
+                self._arena_colors = None
+            self._arena_level = _as_int(arena_level, 1, 1, 8)
+            self._arena_lighting = _as_int(arena_lighting, 1, 1, 8)
+            self._arena_vip = 1 if arena_vip else 0
+            self._arena_video = _as_int(arena_video, 0, 0, 3)
+            self._arena_club = str(arena_club or "").strip()
+            self._arena_division = _as_int(arena_division, 0, 0, 6)
         except Exception:
             self._attendance = None
             self._capacity = None
             self._sponsors = []
             self._arena_name = ""
+            self._arena_colors = None
+            self._arena_level = 1
+            self._arena_lighting = 1
+            self._arena_vip = 0
+            self._arena_video = 0
+            self._arena_club = ""
+            self._arena_division = 0
         self.update()
 
     def set_paused(self, paused):
@@ -309,6 +351,9 @@ class Pitch2DWidget(QWidget):
             self._restart_badge_until = 0.0
             self._attendance = None; self._capacity = None
             self._sponsors = []; self._arena_name = ""; self._paused = False
+            self._arena_colors = None; self._arena_level = 1
+            self._arena_lighting = 1; self._arena_vip = 0
+            self._arena_video = 0; self._arena_club = ""; self._arena_division = 0
         except Exception:
             pass
 
