@@ -207,6 +207,27 @@ bouton de sauvegarde crée un point de reprise compacté.
 - **Menus et boutons** : contrôles de fenêtre dessinés au trait, états hover /
   pressed cohérents et repères colorés discrets.
 
+## Ergonomie, menus et affichage multi-résolutions
+
+- **Menu latéral fluide** : les entrées défilent dans une zone dédiée (molette
+  adoucie) sans jamais se comprimer ; l'entrée active est automatiquement
+  ramenée dans la zone visible. États hover, pressed, checked et disabled
+  homogènes, icônes vectorielles calibrées (28 px), badge de page actif sobre.
+- **Chrome compact et homogène** : en-tête club 88 px, bandeau de page 50 px,
+  marges et espacements resserrés, sous-titres de page sur une ligne ; le même
+  rythme visuel s'applique à toutes les pages.
+- **Dimensionnement par affichage** : en **1600×900**, les 14 pages tiennent
+  sans défilement vertical ni horizontal et sans texte tronqué ; en
+  **1360×768**, le défilement reste propre et fluide avec le menu latéral
+  accessible par molette. Paliers KPI (Infrastructure, Effectif, Finances)
+  recalibrés pour éviter toute coupure de libellé ou de montant.
+- **Onglets responsifs** : `ResponsiveTabWidget` n'impose plus la hauteur des
+  onglets cachés ; la hauteur de défilement est recalculée à chaque changement
+  d'onglet (Finances, Transferts, Compétitions, Entraînement, etc.).
+- **Fluidité 3D** : cache de couleurs par maillage et sérialisation binaire
+  `array('f')` (environ 25 % plus rapide pour la construction du maillage
+  dynamique) ; le rendu reste à ~6 ms/frame pour la scène animée.
+
 ## Démarrage, création de club et sons du match
 
 - **Ouverture immersive** : logo du studio puis image d'introduction avec
@@ -250,7 +271,7 @@ bouton de sauvegarde crée un point de reprise compacté.
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (109 suites)
+python tests\run_tests.py            # suite complète (112 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde

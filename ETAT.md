@@ -10657,3 +10657,68 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_options_match.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe ID - Ergonomie, menus fluides et dimensionnement multi-résolutions (26/12/2026)
+
+### 1) MENUS PLUS INTUITIFS ET HOMOGENES
+- **Menu latéral défilable** : les entrées vivent dans une `SmoothScrollArea`
+  dédiée ; plus aucune compression ni texte coupé en 1360×768. L'entrée active
+  est automatiquement ramenée dans la zone visible au changement de page.
+- **États interactifs uniformes** : `NavButton` dispose désormais de règles
+  hover / pressed / checked / checked:hover / disabled ; focus uniforme sur
+  `TileButton`, `Primary` et `ContinueMain`.
+- **Icônes et badges calibrés** : puces 28×28, pictogrammes 18 px, boutons de
+  navigation 40 px, badge de page actif à liseré bleu sobre.
+- **Molette adoucie** (`SmoothScrollArea`) : défilement progressif par pas
+  proportionnel à la hauteur visible, sans toucher au défilement clavier ni aux
+  listes/tableaux internes.
+
+### 2) DIMENSIONNEMENT PAR AFFICHAGE
+- **Chrome compact** : en-tête club réduit à 88 px (118 max), marges principales
+  12/8, bandeau de page à icône 50 px et marges 14/8, sous-titres sur une ligne,
+  espacement de page 6.
+- **1600×900** : les 14 pages tiennent SANS défilement vertical ni horizontal et
+  sans aucun texte tronqué (audit réel des libellés, boutons et combos).
+- **1360×768** : défilement vertical propre et fluide, zéro troncature, menu
+  latéral accessible par molette et auto-centré sur la page active.
+- **Palier KPI** : chips Infrastructure élargies (108 px) et polices ajustées,
+  KPI Effectif compacts (6,5 / 10,8 pt), cartes financières à hauteur de ligne
+  garantie (BigNumber 36 px), graphiques financiers 88–112 px, panneaux
+  d'équilibre et de synthèse resserrés.
+- **Dashboard / Entraînement / Formation** : marges et hauteurs de cartes
+  recalibrées pour tenir dans 900 px de haut sans sacrifier la lisibilité.
+
+### 3) ONGLETS ET DEFILEMENT RESPONSIFS
+- Nouveau `ResponsiveTabWidget` : le `sizeHint` suit l'onglet actif au lieu du
+  plus grand onglet caché (Finances, Transferts, Compétitions, Entraînement,
+  Staff, Infrastructure, Centre de match).
+- La hauteur du contenu défilable est recalculée à chaque changement d'onglet ;
+  le calcul tient compte du layout courant pour éviter les hauteurs fantômes.
+- Correction du `sizeHint` des bandeaux de page (sous-titres sans retour à la
+  ligne) qui gonflait artificiellement la hauteur des pages.
+
+### 4) FLUIDITE 3D
+- `_MeshBuilder` met en cache les conversions `QColor -> RGBA` par maillage et
+  sérialise les sommets via `array('f').tobytes()` au lieu de `struct.pack`.
+- Gain mesuré : construction du maillage dynamique ~6,2 ms au lieu de ~8,3 ms
+  par frame (~25 % plus rapide) ; scène statique ~0,038 s.
+
+### 5) TESTS ET LIVRAISON
+- Nouveau `tests/test_ui_responsive_polish.py` (enregistré dans
+  `tests/run_tests.py`) : 14 pages sans défilement ni troncature en 1600×900,
+  menu latéral complet, défilement/auto-centrage en 1360×768, molette adoucie,
+  KPI Infrastructure/Effectif/Finances lisibles, styles homogènes, onglets
+  responsifs, cache et vitesse du maillage 3D.
+- Suite complète : **112 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour dans `data/captures` et
+  `Documents/Projet par défaut/apercu_ui` :
+  - `apercu_ui_dashboard.png`, `apercu_ui_infrastructure.png`,
+    `apercu_ui_finances.png`, `apercu_ui_sidebar_1360.png`,
+    `apercu_ui_staff_1360.png` (nouvelles) ;
+  - `apercu_match_3d.png`, `apercu_match_3d_scene.png`,
+    `apercu_match_3d_bord.png`, `apercu_match_3d_but.png`,
+    `apercu_match_2d.png`, `apercu_match_texte.png`,
+    `apercu_options_match.png` (régénérées après harmonisation).
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

@@ -6,6 +6,7 @@ lire le modèle de simulation partagé (`Pitch2DWidget`) et le rendre en 3D via
 QOpenGLWidget. En cas d'indisponibilité OpenGL (pilote, hors écran, erreur de
 shader), la vue bascule automatiquement sur le terrain 2D existant.
 """
+import array as _array
 import math
 import os
 import struct
@@ -53,15 +54,24 @@ class _MeshBuilder:
     def __init__(self):
         self.v = []
         self.triangles = 0
+        self._color_cache = {}
 
-    @staticmethod
-    def _rgba(color, alpha=1.0):
+    def _rgba(self, color, alpha=1.0):
+        try:
+            key = (color.rgba(), alpha) if isinstance(color, QColor) else (color, alpha)
+        except Exception:
+            key = (str(color), alpha)
+        hit = self._color_cache.get(key)
+        if hit is not None:
+            return hit
         if isinstance(color, QColor):
             c = color
         else:
             c = QColor(color) if QColor(color).isValid() else QColor("#ffffff")
         a = max(0.0, min(1.0, float(alpha)))
-        return c.redF(), c.greenF(), c.blueF(), a
+        out = (c.redF(), c.greenF(), c.blueF(), a)
+        self._color_cache[key] = out
+        return out
 
     def add_tri(self, p0, p1, p2, color, normal=None, alpha=1.0):
         if normal is None:
@@ -213,7 +223,7 @@ class _MeshBuilder:
     def data(self):
         if not self.v:
             return b""
-        return struct.pack("<%df" % len(self.v), *self.v)
+        return _array.array("f", self.v).tobytes()
 
     def vertex_count(self):
         return len(self.v) // 10

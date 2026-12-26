@@ -773,9 +773,17 @@ QPushButton:pressed { background:#18232d; }
 
 QPushButton:focus { border-color:#6d88ad; }
 
-QPushButton#NavButton { background:transparent; border:0; padding:9px 8px; color:#aeb9c5; min-height:30px; }
+QPushButton#NavButton { background:transparent; border:0; border-left:3px solid transparent; padding:8px 6px 8px 10px; color:#aeb9c5; min-height:30px; }
 
-QPushButton#NavButton:checked { background:#202a34; border-left:3px solid #8497b4; color:#f0eefb; }
+QPushButton#NavButton:hover { background:#121d2b; color:#e8eff8; }
+
+QPushButton#NavButton:pressed { background:#0f1824; }
+
+QPushButton#NavButton:checked { background:#1b2a3a; border-left:3px solid #7fb7e8; color:#f6f9ff; }
+
+QPushButton#NavButton:checked:hover { background:#1f3145; }
+
+QPushButton#NavButton:disabled { color:#5a687a; background:transparent; border-left:3px solid transparent; }
 
 QPushButton#NavButton:checked, QPushButton#Primary { font-weight:800; }
 
@@ -788,6 +796,8 @@ QPushButton#Primary:pressed { background:#33445d; }
 QPushButton#TileButton:pressed { background:#141d27; }
 
 QPushButton#ContinueMain:pressed { background:#35465f; }
+
+QPushButton#TileButton:focus, QPushButton#Primary:focus, QPushButton#ContinueMain:focus { border-color:#6d88ad; }
 
 QPushButton:disabled { color:#74808c; background:#151c24; border-color:#252f39; }
 
@@ -1351,7 +1361,7 @@ class FinanceChart(QFrame):
 
         self._series=[]; self._title=title
 
-        self.setMinimumHeight(140); self.setMinimumWidth(200)
+        self.setMinimumHeight(88); self.setMaximumHeight(112); self.setMinimumWidth(200)
 
         self.setStyleSheet("background:#141c2c;border:1px solid #26334a;border-radius:8px;")
 
@@ -5669,6 +5679,80 @@ class ResponsiveScrollContent(QWidget):
 
 
 
+class ResponsiveTabWidget(QTabWidget):
+    """QTabWidget dont la hauteur suit l'onglet visible (pas les onglets caches)."""
+
+    def sizeHint(self):
+        base = super().sizeHint()
+        cur = self.currentWidget()
+        if cur is not None:
+            try:
+                h = max(cur.minimumSizeHint().height(), cur.sizeHint().height()) + self.tabBar().sizeHint().height() + 10
+                return QSize(base.width(), min(base.height(), h))
+            except Exception:
+                pass
+        return base
+
+
+class SmoothScrollArea(QScrollArea):
+    """Zone de defilement a molette adoucie (navigation fluide, clavier inchange)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._smooth_target = None
+        self._smooth_timer = QTimer(self)
+        self._smooth_timer.setInterval(16)
+        self._smooth_timer.timeout.connect(self._smooth_step)
+
+    def wheelEvent(self, event):
+        try:
+            bar = self.verticalScrollBar()
+            if bar is None or bar.maximum() <= 0:
+                super().wheelEvent(event); return
+            delta = event.angleDelta().y()
+            if delta == 0 or (event.modifiers() & Qt.ControlModifier):
+                super().wheelEvent(event); return
+            base = self._smooth_target if self._smooth_target is not None else bar.value()
+            step = int(delta / 120.0 * max(48, min(120, int(self.viewport().height() * 0.12))))
+            if step == 0:
+                step = 1 if delta < 0 else -1
+            self._smooth_target = max(bar.minimum(), min(bar.maximum(), base - step))
+            if not self._smooth_timer.isActive():
+                self._smooth_timer.start()
+            event.accept()
+        except Exception:
+            super().wheelEvent(event)
+
+    def smooth_to(self, value):
+        try:
+            bar = self.verticalScrollBar()
+            if bar is None:
+                return
+            self._smooth_target = max(bar.minimum(), min(bar.maximum(), int(value)))
+            if not self._smooth_timer.isActive():
+                self._smooth_timer.start()
+        except Exception:
+            pass
+
+    def _smooth_step(self):
+        try:
+            bar = self.verticalScrollBar()
+            if bar is None or self._smooth_target is None:
+                self._smooth_timer.stop(); return
+            cur = bar.value(); diff = self._smooth_target - cur
+            if abs(diff) <= 1:
+                bar.setValue(self._smooth_target)
+                self._smooth_target = None
+                self._smooth_timer.stop()
+                return
+            step = int(round(diff * 0.30)) or (1 if diff > 0 else -1)
+            bar.setValue(cur + step)
+        except Exception:
+            try: self._smooth_timer.stop()
+            except Exception: pass
+            self._smooth_target = None
+
+
 def facility_capacity(arena_level,reputation):
 
     arena=max(1,min(8,int(arena_level))); rep=max(0,int(reputation))
@@ -9293,11 +9377,11 @@ def card(title, value, subtitle):
 
     f.setObjectName("KPI")
 
-    f.setMinimumHeight(78); f.setMaximumHeight(92)
+    f.setMinimumHeight(74); f.setMaximumHeight(88)
 
     f.setMinimumWidth(0); f.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
 
-    l = QVBoxLayout(f); l.setContentsMargins(12,9,12,9); l.setSpacing(2)
+    l = QVBoxLayout(f); l.setContentsMargins(12,7,12,7); l.setSpacing(1)
 
     t = QLabel(title.upper()); t.setObjectName("Muted")
 
@@ -9308,6 +9392,8 @@ def card(title, value, subtitle):
     for label in (t,v,s):
 
         label.setMinimumWidth(0); label.setWordWrap(True); label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+
+    v.setMinimumHeight(36)
 
     l.addWidget(t); l.addWidget(v); l.addWidget(s)
 
@@ -10580,6 +10666,14 @@ class MainWindow(QMainWindow):
             page.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         self.stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        try:
+            for _tabs in self.findChildren(QTabWidget):
+                if getattr(_tabs, "_fit_hooked", False): continue
+                _tabs._fit_hooked = True
+                _tabs.currentChanged.connect(lambda _i=0, _w=self: QTimer.singleShot(0, _w.fit_career_scroll_area))
+        except Exception:
+            pass
 
     def _build_window_chrome(self):
         """Contrôles de fenêtre et poignées de redimensionnement sans cadre Windows."""
@@ -11987,7 +12081,7 @@ class MainWindow(QMainWindow):
 
                     if not pm.isNull():
 
-                        self.top_banner.setPixmap(pm.scaled(286,96,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+                        self.top_banner.setPixmap(pm.scaled(286,84,Qt.KeepAspectRatio,Qt.SmoothTransformation))
 
                         self.top_banner.setAlignment(Qt.AlignCenter)
 
@@ -12805,7 +12899,7 @@ class MainWindow(QMainWindow):
 
         sidebar = QFrame(); sidebar.setObjectName("Sidebar"); sidebar.setMinimumWidth(306); sidebar.setMaximumWidth(342)
 
-        side = QVBoxLayout(sidebar); side.setContentsMargins(10,20,10,16); side.setSpacing(6)
+        side = QVBoxLayout(sidebar); side.setContentsMargins(10,10,10,10); side.setSpacing(4)
 
         # BANNIERE au-dessus de la barre de recherche (retour « ajoute l'image
 
@@ -12821,7 +12915,7 @@ class MainWindow(QMainWindow):
 
         self._load_top_banner()
 
-        side.addSpacing(8)
+        side.addSpacing(4)
 
         # Barre de recherche globale (remplace le logo/nom du club)
 
@@ -12833,7 +12927,7 @@ class MainWindow(QMainWindow):
 
         self.search_input = QLineEdit(); self.search_input.setPlaceholderText("Rechercher un joueur, un club…")
 
-        self.search_input.setMinimumHeight(40)
+        self.search_input.setMinimumHeight(38)
 
         self.search_input.setStyleSheet("QLineEdit{background:#152030;border:1px solid #354352;border-radius:14px;color:#e9edf2;padding:8px 12px 8px 34px;font-size:10pt;} QLineEdit:focus{border-color:#5b4b8e;}")
 
@@ -12851,7 +12945,7 @@ class MainWindow(QMainWindow):
 
         side.addLayout(search_row)
 
-        side.addSpacing(20)
+        side.addSpacing(8)
 
         self.nav_buttons = []
 
@@ -12869,9 +12963,11 @@ class MainWindow(QMainWindow):
 
         ]
 
-        # Navigation is kept directly in the sidebar: no nested scroll area.
+        # Navigation dans une zone defilable : les entrees restent lisibles sur les petits ecrans.
 
-        nav_layout = QVBoxLayout(); nav_layout.setContentsMargins(2,4,2,4); nav_layout.setSpacing(3)
+        nav_container = QWidget(); nav_container.setStyleSheet("background:transparent;")
+
+        nav_layout = QVBoxLayout(nav_container); nav_layout.setContentsMargins(0,1,2,1); nav_layout.setSpacing(1)
 
         nav_colors={0:"#7258e8",6:"#e44879",1:"#29a889",2:"#4d88e8",3:"#e6a341",4:"#28a6b3",5:"#5270a8",7:"#ad54d8",8:"#4a9e78",9:"#a07a38",10:"#5b4b8e",11:"#8066d9",13:"#8a63d2"}
 
@@ -12883,13 +12979,13 @@ class MainWindow(QMainWindow):
 
             b.clicked.connect(lambda checked=False, idx=page_index: self.show_page(idx))
 
-            b.setMinimumHeight(48)
+            b.setMinimumHeight(40)
 
             b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
             b.setCursor(Qt.PointingHandCursor)
 
-            b.setStyleSheet("text-align:left;padding:10px 6px 10px 10px;font-size:9.5pt;font-weight:800;border-radius:10px;")
+            b.setStyleSheet("text-align:left;padding:6px 6px 6px 10px;font-size:9.5pt;font-weight:800;border-radius:9px;")
 
             self.nav_buttons.append(b); self.page_nav_buttons[page_index]=b
 
@@ -12900,8 +12996,8 @@ class MainWindow(QMainWindow):
             # ICÔNES VECTORIELLES STABLES : ne pas dépendre des emojis/polices
             # Windows (plusieurs glyphes disparaissaient ou devenaient tofu).
             icon_kind={0:0, 6:6, 1:1, 2:2, 3:3, 4:4, 5:5, 13:5, 7:7, 8:8, 11:11, 9:9, 10:10}.get(page_index,0)
-            icon_chip=QLabel(); icon_chip.setAlignment(Qt.AlignHCenter|Qt.AlignVCenter); icon_chip.setFixedSize(32,32)
-            icon_chip.setPixmap(self._make_icon(icon_kind,22,"#e8eef7"))
+            icon_chip=QLabel(); icon_chip.setAlignment(Qt.AlignHCenter|Qt.AlignVCenter); icon_chip.setFixedSize(28,28)
+            icon_chip.setPixmap(self._make_icon(icon_kind,18,"#e8eef7"))
             icon_chip.setStyleSheet("background:#20304d;border:0;border-radius:10px;padding:0;margin:0;")
             self.nav_icon_labels[page_index]=icon_chip
 
@@ -12933,7 +13029,19 @@ class MainWindow(QMainWindow):
 
         nav_layout.addStretch()
 
-        side.addLayout(nav_layout, 1)
+        nav_scroll = SmoothScrollArea(); nav_scroll.setObjectName("NavScroll")
+
+        nav_scroll.setFrameShape(QFrame.NoFrame); nav_scroll.setWidgetResizable(True)
+
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); nav_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+
+        nav_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollArea>QWidget>QWidget{background:transparent;}")
+
+        nav_scroll.setWidget(nav_container)
+
+        self._nav_scroll = nav_scroll
+
+        side.addWidget(nav_scroll, 1)
 
 
 
@@ -12945,9 +13053,9 @@ class MainWindow(QMainWindow):
 
         day_panel = QFrame(); day_panel.setObjectName("DayPanel")
 
-        day_panel.setMinimumHeight(198); day_panel.setMaximumHeight(232)
+        day_panel.setMinimumHeight(160); day_panel.setMaximumHeight(188)
 
-        dlay = QVBoxLayout(day_panel); dlay.setContentsMargins(12,9,12,9); dlay.setSpacing(5)
+        dlay = QVBoxLayout(day_panel); dlay.setContentsMargins(10,6,10,6); dlay.setSpacing(3)
 
         dtitle = QLabel("CARRIÈRE — AUJOURD'HUI")
 
@@ -13085,11 +13193,11 @@ class MainWindow(QMainWindow):
 
         root.addWidget(sidebar)
 
-        main = QWidget(); main_layout = QVBoxLayout(main); main_layout.setContentsMargins(14,12,14,12); main_layout.setSpacing(9)
+        main = QWidget(); main_layout = QVBoxLayout(main); main_layout.setContentsMargins(12,8,12,8); main_layout.setSpacing(7)
 
-        header=QFrame(); header.setObjectName("GlobalClubHeader"); header.setMinimumHeight(100); header.setMaximumHeight(132); header.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed); self.global_header=header
+        header=QFrame(); header.setObjectName("GlobalClubHeader"); header.setMinimumHeight(88); header.setMaximumHeight(118); header.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed); self.global_header=header
 
-        top=QHBoxLayout(header); top.setContentsMargins(16,10,152,10); top.setSpacing(12)
+        top=QHBoxLayout(header); top.setContentsMargins(16,7,152,7); top.setSpacing(12)
 
         self.header_accent=QFrame(); self.header_accent.setFixedWidth(5); self.header_accent.setStyleSheet("background:#1f8a4d;border-radius:3px;"); top.addWidget(self.header_accent)
 
@@ -13190,13 +13298,13 @@ class MainWindow(QMainWindow):
 
         self.stack = ResponsivePageStack(); self.stack.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding); self.stack.setMinimumWidth(0)
 
-        content=ResponsiveScrollContent(); content_layout=QVBoxLayout(content); content_layout.setContentsMargins(0,0,0,0); content_layout.setSpacing(10)
+        content=ResponsiveScrollContent(); content_layout=QVBoxLayout(content); content_layout.setContentsMargins(0,0,0,0); content_layout.setSpacing(8)
 
         content_layout.addWidget(self.stack,1)
 
         # Keep the identity/shortcut header fixed while the current page scrolls below.
 
-        scroll = QScrollArea()
+        scroll = SmoothScrollArea()
 
         scroll.setWidgetResizable(True); scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
@@ -15300,7 +15408,7 @@ class MainWindow(QMainWindow):
 
         """Bandeau d'identite commun a toutes les pages principales."""
 
-        w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(0,0,0,0); l.setSpacing(9)
+        w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(0,0,0,0); l.setSpacing(6)
 
         _kinds={"Direction sportive":0,"Messagerie":6,"Effectif":1,"Tactiques":2,"Centre de match":3,
                 "Entraînement":4,"Infrastructure":5,"Centre de formation":44,"Transferts":7,
@@ -15310,17 +15418,17 @@ class MainWindow(QMainWindow):
         hero.setStyleSheet("QFrame#PageHero{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
                            "stop:0 #1b2942,stop:0.58 #21344f,stop:1 #17243a);"
                            "border:1px solid #3a567f;border-radius:14px;}")
-        h=QHBoxLayout(hero); h.setContentsMargins(16,11,16,11); h.setSpacing(14)
-        mark=QLabel(); mark.setFixedSize(56,56); mark.setAlignment(Qt.AlignCenter)
-        try: mark.setPixmap(self._make_icon(kind,34,"#dbe9ff"))
+        h=QHBoxLayout(hero); h.setContentsMargins(14,8,14,8); h.setSpacing(12)
+        mark=QLabel(); mark.setFixedSize(50,50); mark.setAlignment(Qt.AlignCenter)
+        try: mark.setPixmap(self._make_icon(kind,31,"#dbe9ff"))
         except Exception: pass
         mark.setStyleSheet("background:qradialgradient(cx:0.5,cy:0.35,radius:0.85,stop:0 #37598f,stop:1 #1c2b45);"
-                           "border:1px solid #5f83bb;border-radius:15px;")
+                           "border:1px solid #5f83bb;border-radius:13px;")
         h.addWidget(mark)
         col=QVBoxLayout(); col.setSpacing(1)
         t=QLabel(str(title)); t.setMinimumWidth(0); t.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        t.setStyleSheet("font-size:14pt;font-weight:1000;color:#eef4ff;letter-spacing:.8px;")
-        sub=QLabel(str(subtitle)); sub.setObjectName("Muted"); sub.setWordWrap(True)
+        t.setStyleSheet("font-size:13.5pt;font-weight:1000;color:#eef4ff;letter-spacing:.8px;")
+        sub=QLabel(str(subtitle)); sub.setObjectName("Muted"); sub.setWordWrap(False); sub.setStyleSheet("font-size:8.5pt;")
         sub.setMinimumWidth(0); sub.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         col.addWidget(t); col.addWidget(sub); h.addLayout(col,1)
         if hero_widget is not None: h.addWidget(hero_widget)
@@ -15332,18 +15440,18 @@ class MainWindow(QMainWindow):
 
         w,l = self.page_shell("Direction sportive", "RÉSULTATS, CLASSEMENT, AMBIANCE ET DÉCISIONS DU BOARD", icon="📋")
 
-        l.setSpacing(6)
+        l.setSpacing(5)
 
         # --- Bandeau d'accueil : indicateurs faits-maison + climat du club ---
 
         hero_dash=QFrame(); hero_dash.setObjectName("HeroPanel"); hero_dash.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed)
-        hv=QVBoxLayout(hero_dash); hv.setContentsMargins(14,9,14,9); hv.setSpacing(6)
+        hv=QVBoxLayout(hero_dash); hv.setContentsMargins(12,6,12,6); hv.setSpacing(4)
 
         climate=QFrame(); climate.setObjectName("ClimatePanel")
         climate.setStyleSheet("QFrame#ClimatePanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
                               "stop:0 #102030,stop:0.55 #0e1c2b,stop:1 #0b1622);"
                               "border:1px solid #2b435c;border-radius:12px;}")
-        cl=QVBoxLayout(climate); cl.setContentsMargins(12,6,12,8); cl.setSpacing(5)
+        cl=QVBoxLayout(climate); cl.setContentsMargins(10,4,10,5); cl.setSpacing(4)
         climate_head=QHBoxLayout(); climate_head.setSpacing(8)
         climate_cap=QLabel("CLIMAT DU CLUB"); climate_cap.setStyleSheet("font-size:7pt;font-weight:900;color:#9fb4ca;letter-spacing:1.4px;")
         self.dashboard_welcome_line=QLabel("Bienvenue au siège du club — voici l'état de la maison.")
@@ -15384,9 +15492,9 @@ class MainWindow(QMainWindow):
 
         stats_row=QHBoxLayout(); stats_row.setSpacing(8)
         def dash_stat(title,value,subtitle,stretch=1):
-            f=QFrame(); f.setObjectName("KPI"); f.setMinimumHeight(54); f.setMaximumHeight(58)
+            f=QFrame(); f.setObjectName("KPI"); f.setMinimumHeight(52); f.setMaximumHeight(56)
             f.setMinimumWidth(0); f.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
-            box=QVBoxLayout(f); box.setContentsMargins(10,3,10,3); box.setSpacing(0)
+            box=QVBoxLayout(f); box.setContentsMargins(10,2,10,2); box.setSpacing(0)
             cap=QLabel(title.upper()); cap.setObjectName("StatCap")
             cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;")
             val=QLabel(value); val.setObjectName("BigNumber")
@@ -15407,7 +15515,7 @@ class MainWindow(QMainWindow):
 
 
         board_obj=QFrame(); board_obj.setObjectName("Panel")
-        bov=QVBoxLayout(board_obj); bov.setContentsMargins(12,6,12,6); bov.setSpacing(2)
+        bov=QVBoxLayout(board_obj); bov.setContentsMargins(12,4,12,4); bov.setSpacing(1)
         bol=QHBoxLayout(); bol.setSpacing(10)
         bt=QLabel("OBJECTIFS DU BOARD"); bt.setStyleSheet("font-weight:900;letter-spacing:.6px;color:#f2c46d;")
         self.board_obj_sub=QLabel("Saison • objectifs à définir")
@@ -15441,8 +15549,8 @@ class MainWindow(QMainWindow):
 
         row = QHBoxLayout(); row.setSpacing(10)
         nextf = QFrame(); nextf.setObjectName("FixtureCard"); nextf.setMinimumWidth(0); nextf.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        nl = QVBoxLayout(nextf); nl.setContentsMargins(11,8,11,8); nl.setSpacing(5)
-        nextf.setMaximumHeight(160)
+        nl = QVBoxLayout(nextf); nl.setContentsMargins(11,6,11,6); nl.setSpacing(4)
+        nextf.setMaximumHeight(146)
         fixture_head = QHBoxLayout(); fixture_head.setSpacing(6)
         fixture_title = QLabel("PROCHAIN MATCH"); fixture_title.setMinimumWidth(0)
         fixture_title.setStyleSheet("font-size:7.5pt;font-weight:900;letter-spacing:.5px;color:#9db0cc;")
@@ -15472,7 +15580,7 @@ class MainWindow(QMainWindow):
         btn.clicked.connect(lambda: self.show_page(3)); self.dashboard_open_match_btn = btn; btn.setVisible(False); nl.addWidget(btn)
 
         news = QFrame(); news.setObjectName("Panel"); news.setMinimumWidth(0); news.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        news.setMaximumHeight(160); rl = QVBoxLayout(news); rl.setContentsMargins(10,8,10,8); rl.setSpacing(4)
+        news.setMaximumHeight(146); rl = QVBoxLayout(news); rl.setContentsMargins(10,6,10,6); rl.setSpacing(3)
         news_title=QLabel("ACTUALITÉS DU CLUB"); news_title.setMinimumWidth(0)
         news_title.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:.6px;color:#9db0cc;"); rl.addWidget(news_title)
         self.news_feed = QTextEdit(); self.news_feed.setReadOnly(True); self.news_feed.setMinimumWidth(0)
@@ -15492,11 +15600,11 @@ class MainWindow(QMainWindow):
 
         heritage=QHBoxLayout(); heritage.setSpacing(10)
 
-        honours_panel=QFrame(); honours_panel.setObjectName("Panel"); honours_panel.setMaximumHeight(200)
+        honours_panel=QFrame(); honours_panel.setObjectName("Panel"); honours_panel.setMaximumHeight(176)
 
         honours_panel.setMinimumWidth(0); honours_panel.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
-        hon_l=QVBoxLayout(honours_panel); hon_l.setContentsMargins(12,8,12,8); hon_l.setSpacing(5)
+        hon_l=QVBoxLayout(honours_panel); hon_l.setContentsMargins(12,6,12,6); hon_l.setSpacing(4)
 
         hon_head=QHBoxLayout(); hon_head.setSpacing(8)
 
@@ -15552,7 +15660,7 @@ class MainWindow(QMainWindow):
 
         self.honours_list=QScrollArea(); self.honours_list.setWidgetResizable(True)
         self.honours_list.setFrameShape(QFrame.NoFrame); self.honours_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.honours_list.setMinimumHeight(72); self.honours_list.setMinimumWidth(0)
+        self.honours_list.setMinimumHeight(56); self.honours_list.setMinimumWidth(0)
         self.honours_list.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollArea>QWidget>QWidget{background:transparent;}"
                                         "QScrollBar:vertical{background:transparent;width:7px;margin:0;}"
                                         "QScrollBar::handle:vertical{background:#2b3c56;border-radius:3px;min-height:20px;}"
@@ -15566,11 +15674,11 @@ class MainWindow(QMainWindow):
 
         heritage.addWidget(honours_panel,1)
 
-        records_panel=QFrame(); records_panel.setObjectName("Panel"); records_panel.setMaximumHeight(200)
+        records_panel=QFrame(); records_panel.setObjectName("Panel"); records_panel.setMaximumHeight(176)
 
         records_panel.setMinimumWidth(0); records_panel.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
-        rec_l=QVBoxLayout(records_panel); rec_l.setContentsMargins(12,8,12,8); rec_l.setSpacing(5)
+        rec_l=QVBoxLayout(records_panel); rec_l.setContentsMargins(12,6,12,6); rec_l.setSpacing(4)
 
         rec_title=QLabel("🏅  RECORDS DE LA CARRIÈRE"); rec_title.setStyleSheet("font-weight:1000;letter-spacing:.6px;color:#7de0aa;")
 
@@ -15582,7 +15690,7 @@ class MainWindow(QMainWindow):
 
         def record_tile(title,key,icon):
 
-            tile=QFrame(); tile.setObjectName("KPI"); rtl=QVBoxLayout(tile); rtl.setContentsMargins(9,5,9,5); rtl.setSpacing(2)
+            tile=QFrame(); tile.setObjectName("KPI"); rtl=QVBoxLayout(tile); rtl.setContentsMargins(9,3,9,3); rtl.setSpacing(1)
 
             cap=QLabel(f"{icon}  {title}"); cap.setObjectName("Muted"); cap.setWordWrap(True); cap.setStyleSheet("font-size:7pt;font-weight:900;")
 
@@ -15618,14 +15726,14 @@ class MainWindow(QMainWindow):
 
         # --- Statistiques joueurs de la ligue ---
 
-        leaders=QFrame(); leaders.setObjectName("Panel"); leaders.setMaximumHeight(112)
-        ll=QVBoxLayout(leaders); ll.setContentsMargins(11,7,11,7); ll.setSpacing(5)
+        leaders=QFrame(); leaders.setObjectName("Panel"); leaders.setMaximumHeight(96)
+        ll=QVBoxLayout(leaders); ll.setContentsMargins(11,5,11,5); ll.setSpacing(3)
         lt=QHBoxLayout(); _lt_title=QLabel("JOUEURS EN VUE  •  SAISON")
         _lt_title.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:.6px;color:#9db0cc;")
         lt.addWidget(_lt_title); lt.addStretch(); ll.addLayout(lt)
         lrow=QHBoxLayout(); lrow.setSpacing(8)
         def leader_tile(title,key,sub,icon="⚽"):
-            tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(10,5,10,6); tl.setSpacing(2)
+            tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(10,4,10,4); tl.setSpacing(1)
             head=QHBoxLayout(); head.setSpacing(6)
             t=QLabel(f"{icon}  {title}" if icon else title); t.setObjectName("Muted"); t.setStyleSheet("font-size:7pt;font-weight:900;letter-spacing:.6px;color:#8fa4bf;")
             v=QLabel("—"); v.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
@@ -16460,7 +16568,7 @@ class MainWindow(QMainWindow):
             tl.addWidget(cap); tl.addWidget(val); metrics.addWidget(tile,1)
         root.addLayout(metrics)
 
-        club_tabs=QTabWidget(); club_tabs.setDocumentMode(True)
+        club_tabs=ResponsiveTabWidget(); club_tabs.setDocumentMode(True)
 
 
 
@@ -17105,11 +17213,11 @@ class MainWindow(QMainWindow):
 
             box=QFrame(); box.setObjectName("KPI"); box.setMinimumWidth(0); box.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
 
-            q=QVBoxLayout(box); q.setContentsMargins(10,6,10,6); q.setSpacing(1)
+            q=QVBoxLayout(box); q.setContentsMargins(8,5,8,5); q.setSpacing(1)
 
-            cap=QLabel(title); cap.setObjectName("Muted"); cap.setStyleSheet("font-size:7pt;font-weight:900;")
+            cap=QLabel(title); cap.setObjectName("Muted"); cap.setStyleSheet("font-size:6.5pt;font-weight:900;")
 
-            val=QLabel("—"); val.setStyleSheet("font-size:12pt;font-weight:900;color:#f2f4fb;")
+            val=QLabel("—"); val.setStyleSheet("font-size:10.8pt;font-weight:900;color:#f2f4fb;"); val.setMinimumWidth(0); val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
             q.addWidget(cap); q.addWidget(val); squad_kpis.addWidget(box,1); return val
 
@@ -17953,7 +18061,7 @@ class MainWindow(QMainWindow):
 
         right_panel = QFrame(); right_panel.setObjectName("Panel"); right_panel.setMinimumWidth(330); rc = QVBoxLayout(right_panel); rc.setContentsMargins(10,10,10,10); rc.setSpacing(6)
 
-        self.live_tab_box=QTabWidget(); self.live_tab_box.setDocumentMode(True)
+        self.live_tab_box=ResponsiveTabWidget(); self.live_tab_box.setDocumentMode(True)
 
         self.event_log = QTextEdit(); self.event_log.setReadOnly(True); self.event_log.setPlaceholderText("Les événements du match apparaîtront ici.")
 
@@ -17973,7 +18081,7 @@ class MainWindow(QMainWindow):
 
         self.live_bench_label = QLabel("Banc : —"); self.live_bench_label.hide()
 
-        self.live_teams_tabs = QTabWidget(); self.live_teams_tabs.setDocumentMode(True)
+        self.live_teams_tabs = ResponsiveTabWidget(); self.live_teams_tabs.setDocumentMode(True)
 
         self.live_team_lists = {"own": QListWidget(), "opponent": QListWidget()}
 
@@ -18149,7 +18257,7 @@ class MainWindow(QMainWindow):
 
 
 
-        self.championship_tabs=QTabWidget(); self.championship_tabs.setDocumentMode(True)
+        self.championship_tabs=ResponsiveTabWidget(); self.championship_tabs.setDocumentMode(True)
 
         # --- Onglet SAISON : calendrier du championnat et rapports ---
 
@@ -18475,7 +18583,7 @@ class MainWindow(QMainWindow):
         # --- Compétitions : Championnat, Coupe, Statistiques, Historique ---
         tab_standings=QWidget(); tl0=QVBoxLayout(tab_standings); tl0.setContentsMargins(0,0,0,0); tl0.setSpacing(8)
         tl0.addLayout(kpi_row); tl0.addWidget(panel,1)
-        self.classement_tabs=QTabWidget(); self.classement_tabs.setDocumentMode(True)
+        self.classement_tabs=ResponsiveTabWidget(); self.classement_tabs.setDocumentMode(True)
         self.classement_tabs.addTab(tab_standings,"CHAMPIONNAT")
         self.classement_tabs.addTab(self._cup_page(),"COUPE")
         self.classement_tabs.addTab(self._stats_page(),"STATISTIQUES")
@@ -18978,7 +19086,7 @@ class MainWindow(QMainWindow):
 
         self.stats_meta=QLabel("SAISON EN COURS  •  JOUEURS AYANT JOUÉ AU MOINS UN MATCH"); self.stats_meta.setObjectName("Muted"); pl.addWidget(self.stats_meta)
 
-        tabs=QTabWidget(); tabs.setDocumentMode(True); self.stats_tabs=tabs
+        tabs=ResponsiveTabWidget(); tabs.setDocumentMode(True); self.stats_tabs=tabs
 
         self.stats_leaders={}
 
@@ -20139,18 +20247,18 @@ class MainWindow(QMainWindow):
 
         w,l = self.page_shell("Entraînement", "PLAN COLLECTIF  •  FOCUS INDIVIDUELS  •  PROGRESSION", icon=" ")
 
-        l.setSpacing(8)
+        l.setSpacing(5)
 
         # ---------------- BANDEAU COLLECTIF (onglet 2 SEMAINES) ----------------
         self.training_group_panel=QWidget()
         group_layout=QVBoxLayout(self.training_group_panel)
-        group_layout.setContentsMargins(0,0,0,0); group_layout.setSpacing(8)
+        group_layout.setContentsMargins(0,0,0,0); group_layout.setSpacing(6)
 
         # ---------------- HERO ----------------
         hero=QFrame(); hero.setObjectName("TrainingHero")
         hero.setStyleSheet("QFrame#TrainingHero{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
                            "stop:0 #111c2a,stop:1 #0d1622);border:1px solid #283950;border-radius:14px;}")
-        hv=QHBoxLayout(hero); hv.setContentsMargins(14,8,14,8); hv.setSpacing(10)
+        hv=QHBoxLayout(hero); hv.setContentsMargins(12,5,12,5); hv.setSpacing(10)
         hero_text=QVBoxLayout(); hero_text.setSpacing(1)
         self.training_week_label=QLabel("14 jours à planifier"); self.training_week_label.setObjectName("Muted")
         hero_text.addWidget(self.training_week_label)
@@ -20250,7 +20358,7 @@ class MainWindow(QMainWindow):
         self.training_rest_auto.stateChanged.connect(self._training_option_changed)
 
         # ---------------- ONGLETS ----------------
-        self.training_tabs=QTabWidget(); self.training_tabs.setDocumentMode(True)
+        self.training_tabs=ResponsiveTabWidget(); self.training_tabs.setDocumentMode(True)
         self.training_tabs.setStyleSheet(
             "QTabWidget::pane{border:0;background:transparent;margin-top:6px;}"
             "QTabBar::tab{background:#101b2a;border:1px solid #26374d;border-radius:8px;"
@@ -20483,13 +20591,13 @@ class MainWindow(QMainWindow):
 
     def _facility_kpi_chip(self,label):
 
-        frame=QFrame(); frame.setObjectName("KPI"); frame.setMinimumWidth(96); frame.setMaximumWidth(168); frame.setSizePolicy(QSizePolicy.MinimumExpanding,QSizePolicy.Fixed)
+        frame=QFrame(); frame.setObjectName("KPI"); frame.setMinimumWidth(108); frame.setMaximumWidth(178); frame.setSizePolicy(QSizePolicy.MinimumExpanding,QSizePolicy.Fixed)
 
-        fl=QVBoxLayout(frame); fl.setContentsMargins(10,6,10,6); fl.setSpacing(1)
+        fl=QVBoxLayout(frame); fl.setContentsMargins(8,5,8,5); fl.setSpacing(1)
 
-        cap=QLabel(label); cap.setObjectName("Muted"); cap.setMinimumWidth(0); cap.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); cap.setStyleSheet("font-size:7pt;font-weight:800;")
+        cap=QLabel(label); cap.setObjectName("Muted"); cap.setMinimumWidth(0); cap.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); cap.setStyleSheet("font-size:6.6pt;font-weight:800;")
 
-        val=QLabel("—"); val.setMinimumWidth(0); val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); val.setStyleSheet("font-size:11pt;font-weight:900;color:#eef3f9;")
+        val=QLabel("—"); val.setMinimumWidth(0); val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); val.setStyleSheet("font-size:10.2pt;font-weight:900;color:#eef3f9;")
 
         fl.addWidget(cap); fl.addWidget(val); return frame,val
 
@@ -20497,7 +20605,7 @@ class MainWindow(QMainWindow):
 
     def _academy_page(self):
         w,l = self.page_shell("Centre de formation", "1 À 3 JEUNES PAR SAISON  •  FORMATION, DÉTECTION ET PROGRESSION", icon="🎓")
-        l.setSpacing(9)
+        l.setSpacing(7)
         l.setAlignment(Qt.AlignTop)
 
         # ---------------- BANDEAU CAMPUS (compact) ----------------
@@ -20507,7 +20615,7 @@ class MainWindow(QMainWindow):
             "QFrame#AcademyHero{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
             "stop:0 #101d2b,stop:0.58 #0d1825,stop:1 #0b1420);"
             "border:1px solid #2b3d55;border-radius:14px;}")
-        hh=QHBoxLayout(hero); hh.setContentsMargins(15,10,15,10); hh.setSpacing(14)
+        hh=QHBoxLayout(hero); hh.setContentsMargins(14,8,14,8); hh.setSpacing(14)
 
         note_col=QVBoxLayout(); note_col.setSpacing(1)
         note_cap=QLabel("NOTE DU CAMPUS"); note_cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:1.1px;")
@@ -21348,7 +21456,7 @@ class MainWindow(QMainWindow):
 
 
 
-        self.facility_tabs=QTabWidget(); self.facility_tabs.setDocumentMode(True)
+        self.facility_tabs=ResponsiveTabWidget(); self.facility_tabs.setDocumentMode(True)
 
 
 
@@ -21515,7 +21623,7 @@ class MainWindow(QMainWindow):
         for box in (_b,_s,_a): gh.addWidget(box)
         gl.addWidget(ghero)
 
-        self.facility_invest_tabs=QTabWidget(); self.facility_invest_tabs.setDocumentMode(True)
+        self.facility_invest_tabs=ResponsiveTabWidget(); self.facility_invest_tabs.setDocumentMode(True)
 
         def _invest_grid():
             widget=QWidget(); grid=QGridLayout(widget); grid.setContentsMargins(0,0,0,0)
@@ -23804,7 +23912,7 @@ class MainWindow(QMainWindow):
 
 
 
-        self.mercato_tabs=QTabWidget(); self.mercato_tabs.setDocumentMode(True)
+        self.mercato_tabs=ResponsiveTabWidget(); self.mercato_tabs.setDocumentMode(True)
         self.mercato_tabs.setStyleSheet(
             "QTabWidget::pane{border:0;background:transparent;margin-top:6px;}"
             "QTabBar::tab{background:#101b2a;border:1px solid #26374d;border-radius:8px;"
@@ -24488,7 +24596,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         w,l = self.page_shell("Finances", "TRÉSORERIE  •  INVESTISSEMENTS ET SANTÉ DU CLUB", icon="💶")
 
-        tabs=QTabWidget(); tabs.setDocumentMode(True); tabs.setObjectName("CenterTabs"); self.finance_tabs=tabs
+        tabs=ResponsiveTabWidget(); tabs.setDocumentMode(True); tabs.setObjectName("CenterTabs"); self.finance_tabs=tabs
         tabs.currentChanged.connect(self._finance_tab_changed)
 
         tabs.addTab(self._finances_overview(),"VUE D'ENSEMBLE")
@@ -24515,9 +24623,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def _finances_overview(self):
 
-        page=QWidget(); l=QVBoxLayout(page); l.setContentsMargins(2,8,2,2); l.setSpacing(8)
+        page=QWidget(); l=QVBoxLayout(page); l.setContentsMargins(2,4,2,0); l.setSpacing(4)
 
-        finance_hero=QFrame(); finance_hero.setObjectName("HeroPanel"); fh=QHBoxLayout(finance_hero); fh.setContentsMargins(16,12,16,12); fh.setSpacing(18)
+        finance_hero=QFrame(); finance_hero.setObjectName("HeroPanel"); fh=QHBoxLayout(finance_hero); fh.setContentsMargins(14,6,14,6); fh.setSpacing(16)
 
         finance_identity=QVBoxLayout()
 
@@ -24547,7 +24655,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
-        charts_row=QHBoxLayout(); charts_row.setSpacing(8)
+        charts_row=QHBoxLayout(); charts_row.setSpacing(6)
 
         self.finance_curve=FinanceChart("line","ÉVOLUTION DE LA TRÉSORERIE")
 
@@ -24563,9 +24671,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         # mouvements reste prioritaire : tableau au-dessus, panneau resserre) ---
 
-        futsal_balance=QFrame(); futsal_balance.setObjectName("Panel"); futsal_balance.setMaximumHeight(126)
+        futsal_balance=QFrame(); futsal_balance.setObjectName("Panel"); futsal_balance.setMaximumHeight(104)
 
-        fbal=QVBoxLayout(futsal_balance); fbal.setContentsMargins(10,6,10,6); fbal.setSpacing(4)
+        fbal=QVBoxLayout(futsal_balance); fbal.setContentsMargins(10,3,10,3); fbal.setSpacing(2)
 
         fbal_row=QHBoxLayout(); fbal_row.setSpacing(8)
 
@@ -25618,7 +25726,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         sl.addWidget(guide)
         sl.addStretch()
         staff_scroll.setWidget(staff_container)
-        self.staff_tabs=QTabWidget(); self.staff_tabs.setDocumentMode(True)
+        self.staff_tabs=ResponsiveTabWidget(); self.staff_tabs.setDocumentMode(True)
         effectif_page=QWidget(); ep=QVBoxLayout(effectif_page); ep.setContentsMargins(0,0,0,0)
         ep.addWidget(staff_scroll)
         self.staff_tabs.addTab(effectif_page,"EFFECTIF")
@@ -26417,6 +26525,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         for page_index,button in self.page_nav_buttons.items(): button.setChecked(page_index==index)
 
+        QTimer.singleShot(0, lambda idx=index: self._ensure_nav_visible(idx))
+
         self._refresh_nav_chips()
 
         self._refresh_quick_icons()
@@ -26613,6 +26723,23 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
+    def _ensure_nav_visible(self, index):
+        """Fait defiler doucement le menu lateral pour garder l'entree active visible."""
+        try:
+            scroll = getattr(self, "_nav_scroll", None)
+            entry = self.page_nav_entries.get(index) if hasattr(self, "page_nav_entries") else None
+            if scroll is None or entry is None or not entry.isVisible():
+                return
+            bar = scroll.verticalScrollBar()
+            vp = scroll.viewport().height()
+            top = entry.y(); bottom = top + entry.height()
+            if top < bar.value():
+                scroll.smooth_to(top - 4)
+            elif bottom > bar.value() + vp:
+                scroll.smooth_to(bottom - vp + 4)
+        except Exception:
+            pass
+
     def fit_career_scroll_area(self):
 
         if not hasattr(self,"main_scroll") or not hasattr(self,"stack"): return
@@ -26653,7 +26780,23 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             # Le sizeHint de la page courante contient les hauteurs naturelles
             # des cartes : sans lui, les panneaux sont comprimés et se chevauchent.
-            need=max(need,current_page.sizeHint().height())
+            page_need=current_page.sizeHint().height()
+
+            try:
+
+                _lay=current_page.layout()
+
+                if _lay is not None:
+
+                    _fallback=current_page.minimumSizeHint().height()
+
+                    page_need=min(page_need,max(_lay.sizeHint().height(),_fallback))
+
+            except Exception:
+
+                pass
+
+            need=max(need,page_need)
 
         target=max(available,need)
 
