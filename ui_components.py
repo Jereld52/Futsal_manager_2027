@@ -741,6 +741,81 @@ def _crest_lum(color):
     return (0.299*c.red()+0.587*c.green()+0.114*c.blue())/255.0
 
 
+def _crest_seed(initials="", bg1="", bg2=""):
+    text=f"{initials}|{bg1}|{bg2}"
+    return sum((i+1)*ord(ch) for i,ch in enumerate(text)) % 100000
+
+
+def _draw_crest_emblem(painter, cx, cy, radius, kind, color):
+    """Emblème distinct par club : ballon, étoile, tour, éclair, couronne,
+    montagne, aile ou losange. Dessiné en vectoriel, jamais une image externe."""
+    from PySide6.QtGui import QColor, QPen, QBrush, QPainterPath, QPolygonF
+    from PySide6.QtCore import Qt, QPointF
+    col=QColor(color)
+    painter.save()
+    painter.setPen(QPen(col, max(1.0, radius*0.12)))
+    painter.setBrush(Qt.NoBrush)
+    k=int(kind)%8
+    if k==0:  # ballon de futsal
+        painter.drawEllipse(QPointF(cx,cy),radius,radius)
+        path=QPainterPath()
+        for i in range(5):
+            a=-math.pi/2+i*2*math.pi/5
+            px=cx+math.cos(a)*radius*0.52; py=cy+math.sin(a)*radius*0.52
+            if i==0: path.moveTo(px,py)
+            else: path.lineTo(px,py)
+        path.closeSubpath(); painter.drawPath(path)
+        for i in range(5):
+            a=-math.pi/2+i*2*math.pi/5
+            painter.drawLine(QPointF(cx+math.cos(a)*radius*0.52,cy+math.sin(a)*radius*0.52),
+                             QPointF(cx+math.cos(a)*radius*0.94,cy+math.sin(a)*radius*0.94))
+    elif k==1:  # étoile
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
+        painter.drawPath(_star_path(cx,cy,radius))
+    elif k==2:  # tour / forteresse
+        w=radius*0.72; h=radius*0.90
+        points=[(cx-w,cy+h),(cx-w,cy-h*.45),(cx-w*.55,cy-h*.45),(cx-w*.55,cy-h*.70),
+                (cx-w*.20,cy-h*.70),(cx-w*.20,cy-h*.45),(cx+w*.20,cy-h*.45),
+                (cx+w*.20,cy-h*.70),(cx+w*.55,cy-h*.70),(cx+w*.55,cy-h*.45),
+                (cx+w,cy-h*.45),(cx+w,cy+h)]
+        poly=QPolygonF([QPointF(a,b) for a,b in points]); painter.drawPolygon(poly)
+        painter.drawRect(QRectF(cx-w*.16,cy+h*.24,w*.32,h*.62))
+    elif k==3:  # éclair
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
+        poly=QPolygonF([QPointF(cx+radius*.12,cy-radius),QPointF(cx-radius*.58,cy+radius*.05),
+                        QPointF(cx-radius*.05,cy+radius*.05),QPointF(cx-radius*.18,cy+radius),
+                        QPointF(cx+radius*.58,cy-radius*.12),QPointF(cx+radius*.05,cy-radius*.12)])
+        painter.drawPolygon(poly)
+    elif k==4:  # couronne
+        w=radius*.88; h=radius*.72
+        poly=QPolygonF([QPointF(cx-w,cy+h*.55),QPointF(cx-w,cy-h*.30),
+                        QPointF(cx-w*.48,cy+h*.10),QPointF(cx,cy-h*.62),
+                        QPointF(cx+w*.48,cy+h*.10),QPointF(cx+w,cy-h*.30),
+                        QPointF(cx+w,cy+h*.55)])
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen); painter.drawPolygon(poly)
+    elif k==5:  # montagne
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
+        painter.drawPolygon(QPolygonF([QPointF(cx-radius,cy+radius*.60),
+                                       QPointF(cx-radius*.18,cy-radius*.62),
+                                       QPointF(cx+radius*.20,cy+radius*.02),
+                                       QPointF(cx+radius*.52,cy-radius*.32),
+                                       QPointF(cx+radius,cy+radius*.60)]))
+    elif k==6:  # aile
+        for sign in (-1,1):
+            path=QPainterPath()
+            path.moveTo(cx,cy+radius*.30)
+            path.cubicTo(cx+sign*radius*.35,cy-radius*.55,cx+sign*radius*.95,cy-radius*.55,
+                         cx+sign*radius*.95,cy+radius*.05)
+            path.cubicTo(cx+sign*radius*.55,cy-radius*.08,cx+sign*radius*.30,cy+radius*.10,
+                         cx,cy+radius*.30)
+            painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen); painter.drawPath(path)
+    else:  # losange / diamant
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
+        painter.drawPolygon(QPolygonF([QPointF(cx,cy-radius),QPointF(cx+radius*.72,cy),
+                                       QPointF(cx,cy+radius),QPointF(cx-radius*.72,cy)]))
+    painter.restore()
+
+
 def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", pattern="shield", shadow=True):
     """Blason premium : ombre, émail en dégradé, reflet, médaillon central,
     anneau métallique et monogramme contrasté."""
@@ -748,6 +823,10 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
     from PySide6.QtCore import Qt, QPointF
     c1=QColor(bg1 if QColor(bg1).isValid() else "#2f6b4c")
     c2=QColor(bg2 if QColor(bg2).isValid() else c1.darker(165).name())
+    seed=_crest_seed(initials,bg1,bg2)
+    emblem=seed%8
+    star_count=1+seed%3
+    ornament=(seed//7)%3
     path=_crest_shape(rect,pattern)
     # Ombre portée
     if shadow:
@@ -772,6 +851,26 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
     halo=QRadialGradient(QPointF(rect.center().x(),rect.top()+rect.height()*0.08),rect.width()*0.62)
     halo.setColorAt(0.0,QColor(255,255,255,64)); halo.setColorAt(1.0,QColor(255,255,255,0))
     painter.setBrush(halo); painter.drawRect(rect)
+    # Motif de fond unique par club (rayures, chevrons ou diagonales).
+    if ornament==0:
+        for off in (0.2,0.38,0.56,0.74):
+            painter.setPen(QPen(QColor(255,255,255,26),max(1.0,rect.width()*0.035)))
+            painter.drawLine(QPointF(rect.left(),rect.top()+rect.height()*off),
+                             QPointF(rect.right(),rect.top()+rect.height()*(off-0.14)))
+    elif ornament==1:
+        for off in (0.18,0.34,0.50,0.66,0.82):
+            painter.setPen(QPen(QColor(0,0,0,32),max(1.0,rect.width()*0.045)))
+            painter.drawLine(QPointF(rect.left()+rect.width()*off,rect.top()),
+                             QPointF(rect.left()+rect.width()*off,rect.bottom()))
+    else:
+        for j in range(3):
+            yy=rect.top()+rect.height()*(0.20+0.22*j)
+            painter.setPen(QPen(QColor(255,255,255,30),max(1.0,rect.width()*0.040)))
+            painter.drawLine(QPointF(rect.left(),yy),QPointF(rect.center().x(),yy+rect.height()*0.10))
+            painter.drawLine(QPointF(rect.center().x(),yy+rect.height()*0.10),QPointF(rect.right(),yy))
+    # Emblème du club en filigrane derrière le monogramme.
+    _draw_crest_emblem(painter,rect.center().x(),rect.center().y()+rect.height()*0.02,
+                       min(rect.width(),rect.height())*0.37,emblem,QColor(255,255,255,44))
     painter.restore()
     # MÉDAILLON central derrière les initiales (clair sur écusson clair)
     _light=_crest_lum(c1)>0.60
@@ -829,6 +928,20 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
         painter.setBrush(Qt.NoBrush); painter.setPen(QPen(halo_c,max(1.0,rect.width()*0.026)))
         painter.drawPath(tp)
         painter.setPen(Qt.NoPen); painter.setBrush(txt); painter.drawPath(tp)
+    # Étoiles d'honneur (1 à 3) et petit emblème de club sous le monogramme.
+    try:
+        star_r=max(2.4,rect.height()*0.050)
+        center_x=rect.center().x()
+        total=star_count*star_r*2.4-star_r*0.7
+        sx=center_x-total/2.0+star_r*0.35
+        for i in range(star_count):
+            painter.setPen(QPen(QColor(0,0,0,90),max(0.8,star_r*0.12)))
+            painter.setBrush(QColor("#ffe08a"))
+            painter.drawPath(_star_path(sx+i*star_r*2.4,rect.top()+rect.height()*0.145,star_r))
+        _draw_crest_emblem(painter,center_x,rect.top()+rect.height()*0.815,
+                           max(3.0,min(rect.width(),rect.height())*0.075),emblem,QColor(255,255,255,215))
+    except Exception:
+        pass
 
 
 def kit_pixmap(primary="#1f8a4d", secondary="#0f3d27", pattern="vertical", size=64,

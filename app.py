@@ -6173,6 +6173,251 @@ def _floodlight(painter,x,y,size,glow=True):
 
 
 
+class Arena3DView(QWidget):
+    """Vue 3D stylisée de la salle : perspective, tribunes, foule, éclairage.
+
+    Rendu vectoriel en QPainter (aucune dépendance OpenGL ni image externe) :
+    il réagit au niveau des tribunes, à l'éclairage, à la vidéo, aux loges et
+    au taux de remplissage. Complète la vue de dessus historique."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setMinimumHeight(320)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.facility = {"arena_level": 1, "lighting_level": 1, "has_vip": 0, "video_level": 0}
+        self.club = {"name": "Futsal Club", "arena_name": "Arena Horizon",
+                     "color1": "#1f8a4d", "color2": "#0f3d27", "division": 6}
+        self.project = None
+        self.capacity = 600
+        self.attendance = 400
+
+    def set_arena_state(self, facility, club, project=None, capacity=None, attendance=None):
+        self.facility = dict(facility or {})
+        self.club = dict(club or {})
+        self.project = dict(project) if project else None
+        self.capacity = capacity
+        self.attendance = attendance
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        try:
+            p.setRenderHint(QPainter.Antialiasing, True)
+            w, h = float(self.width()), float(self.height())
+            if w < 10 or h < 10:
+                return
+            cx = w / 2.0
+            club = self.club or {}
+            fac = self.facility or {}
+            c1 = QColor(club.get("color1") or "#2f6fed")
+            if not c1.isValid(): c1 = QColor("#2f6fed")
+            c2 = QColor(club.get("color2") or "#14171f")
+            if not c2.isValid(): c2 = c1.darker(170)
+            arena = max(1, min(8, int(fac.get("arena_level", 1) or 1)))
+            lighting = max(0, min(5, int(fac.get("lighting_level", 1) or 1)))
+            video = max(0, min(3, int(fac.get("video_level", 0) or 0)))
+            has_vip = int(fac.get("has_vip", 0) or 0)
+            cap = int(self.capacity or 600)
+            att = int(self.attendance or 0)
+            fill = max(0.08, min(1.0, att / max(1, cap)))
+
+            # Fond sombre + halo de salle.
+            bg = QLinearGradient(0, 0, 0, h)
+            bg.setColorAt(0.0, QColor("#05080e")); bg.setColorAt(0.45, QColor("#0b1420"))
+            bg.setColorAt(1.0, QColor("#070b12"))
+            p.fillRect(self.rect(), bg)
+            hall = QRadialGradient(QPointF(cx, h * 0.42), w * 0.70)
+            hall.setColorAt(0.0, QColor(c1.red(), c1.green(), c1.blue(), 36))
+            hall.setColorAt(0.55, QColor(20, 38, 62, 60))
+            hall.setColorAt(1.0, QColor(0, 0, 0, 150))
+            p.fillRect(self.rect(), hall)
+
+            far_y = h * 0.44
+            near_y = h * 0.92
+
+            def P(u, v, z=0.0):
+                # u : largeur du terrain (-1..1), v : 0 = fond, 1 = premier plan
+                yy = far_y + (near_y - far_y) * v
+                half = w * (0.205 + 0.155 * v)
+                xx = cx + u * half
+                scale = 0.62 + 0.38 * v
+                yy -= z * h * 0.145 * scale
+                return QPointF(xx, yy)
+
+            # --- Tribunes du fond (derrière la cage) ---
+            tiers = 3 + min(5, arena)
+            far_top = h * 0.155
+            far_poly = QPolygonF([QPointF(cx - w * 0.395, far_y + 2),
+                                  QPointF(cx + w * 0.395, far_y + 2),
+                                  QPointF(cx + w * 0.345, far_top),
+                                  QPointF(cx - w * 0.345, far_top)])
+            p.setPen(Qt.NoPen); p.setBrush(QColor("#0d1623")); p.drawPolygon(far_poly)
+            for t in range(tiers):
+                y0 = far_y - (far_y - far_top) * (t / float(tiers))
+                y1 = far_y - (far_y - far_top) * ((t + 0.72) / float(tiers))
+                frac = t / max(1.0, float(tiers - 1))
+                half0 = w * (0.385 - 0.035 * frac)
+                half1 = w * (0.378 - 0.035 * frac)
+                seat = QColor(c1) if t % 2 == 0 else QColor(c2)
+                seat = seat.lighter(100 + int(18 * frac)) if t % 2 == 0 else seat.lighter(120)
+                seat.setAlpha(225)
+                p.setBrush(seat); p.setPen(Qt.NoPen)
+                p.drawPolygon(QPolygonF([QPointF(cx - half0, y0), QPointF(cx + half0, y0),
+                                         QPointF(cx + half1, y1), QPointF(cx - half1, y1)]))
+                # Spectateurs : petits points colorés, densité liée au remplissage.
+                rng = random.Random(4242 + t * 97 + int(arena * 13))
+                dots = int((26 + 16 * fill) * (1.0 - 0.25 * frac))
+                for _ in range(dots):
+                    u = rng.uniform(-1, 1)
+                    x = cx + u * half1 * 0.96
+                    y = y1 + (y0 - y1) * rng.uniform(0.15, 0.85)
+                    cc = QColor(rng.choice(["#e8eef7", "#ffd166", "#ff9b7a", "#8fd8ff", "#c8b6ff", "#9fe1b0"]))
+                    cc.setAlpha(rng.randint(120, 235))
+                    rad = max(1.1, w * 0.0032 * (1.0 - 0.35 * frac))
+                    p.setBrush(cc); p.setPen(Qt.NoPen); p.drawEllipse(QPointF(x, y), rad, rad)
+                # Rangée VIP éclairée si loges.
+                if has_vip and t == tiers - 1:
+                    p.setBrush(QColor(255, 224, 150, 120)); p.setPen(Qt.NoPen)
+                    p.drawRoundedRect(QRectF(cx - half1 * 0.95, y1 + 1, half1 * 1.9, max(2, (y0-y1)*0.20)), 2, 2)
+
+            # --- Tribunes latérales en perspective ---
+            for side in (-1, 1):
+                outer = [QPointF(cx + side * w * 0.47, far_y - 2),
+                         QPointF(cx + side * w * 0.44, near_y * 0.94),
+                         QPointF(cx + side * w * 0.24, near_y * 0.98),
+                         QPointF(cx + side * w * 0.30, far_y + 2)]
+                p.setPen(Qt.NoPen); p.setBrush(QColor("#0c1420")); p.drawPolygon(QPolygonF(outer))
+                for row in range(max(3, tiers - 1)):
+                    f0 = row / float(max(1, tiers - 1)); f1 = min(1.0, f0 + 0.13)
+                    def lerp(a, b, t): return a + (b - a) * t
+                    pts = []
+                    for a, b in ((outer[0], outer[1]), (outer[3], outer[2])):
+                        pts.append(QPointF(lerp(a.x(), b.x(), f0), lerp(a.y(), b.y(), f0)))
+                        pts.append(QPointF(lerp(a.x(), b.x(), f1), lerp(a.y(), b.y(), f1)))
+                    seat = QColor(c1 if row % 2 == 0 else c2); seat.setAlpha(190)
+                    p.setBrush(seat); p.setPen(Qt.NoPen)
+                    p.drawPolygon(QPolygonF([pts[0], pts[2], pts[3], pts[1]]))
+            # Couloirs lumineux latéraux
+            for side in (-1, 1):
+                p.setPen(QPen(QColor(c1.red(), c1.green(), c1.blue(), 80), max(1.0, w * 0.0025)))
+                p.drawLine(QPointF(cx + side * w * 0.46, far_y), QPointF(cx + side * w * 0.43, near_y * 0.94))
+
+            # --- Toit / charpente / projecteurs ---
+            roof_y = h * 0.07
+            p.setPen(QPen(QColor("#2b3a50"), max(1.0, h * 0.004)))
+            p.setBrush(QColor(10, 16, 26, 190))
+            p.drawPolygon(QPolygonF([QPointF(w * 0.06, roof_y), QPointF(w * 0.94, roof_y),
+                                     QPointF(cx + w * 0.40, far_top - 4), QPointF(cx - w * 0.40, far_top - 4)]))
+            p.setPen(QPen(QColor("#3b4e68"), max(1.0, h * 0.0035)))
+            for i in range(1, 8):
+                xx = w * 0.06 + (w * 0.88) * i / 8.0
+                p.drawLine(QPointF(xx, roof_y), QPointF(cx + (xx - cx) * 0.79, far_top - 4))
+            # Projecteurs et halos
+            glow = 90 + 32 * lighting
+            for lx in (w * 0.14, w * 0.86, w * 0.28, w * 0.72):
+                halo = QRadialGradient(QPointF(lx, roof_y + h * 0.03), h * 0.20)
+                halo.setColorAt(0.0, QColor(210, 235, 255, min(230, glow + 40)))
+                halo.setColorAt(0.18, QColor(150, 205, 255, glow // 2))
+                halo.setColorAt(1.0, QColor(80, 140, 220, 0))
+                p.setPen(Qt.NoPen); p.setBrush(halo)
+                p.drawEllipse(QPointF(lx, roof_y + h * 0.03), h * 0.20, h * 0.20)
+                p.setBrush(QColor("#eaf5ff")); p.setPen(Qt.NoPen)
+                p.drawRoundedRect(QRectF(lx - w * 0.025, roof_y + h * 0.012, w * 0.05, max(3.0, h * 0.018)), 2, 2)
+                beam = QPolygonF([QPointF(lx - w * 0.02, roof_y + h * 0.035),
+                                  QPointF(lx + w * 0.02, roof_y + h * 0.035),
+                                  QPointF(cx + (lx - cx) * 0.55 + w * 0.12, near_y),
+                                  QPointF(cx + (lx - cx) * 0.55 - w * 0.12, near_y)])
+                p.setBrush(QColor(170, 215, 255, 9 + 3 * lighting)); p.setPen(Qt.NoPen); p.drawPolygon(beam)
+
+            # --- Tableau d'affichage / scoreboard ---
+            sb_w, sb_h = w * 0.24, h * 0.115
+            sb = QRectF(cx - sb_w / 2, h * 0.055 + (0 if video else h * 0.045), sb_w, sb_h)
+            p.setPen(QPen(QColor(70, 110, 160), 1.2)); p.setBrush(QColor("#0b1524")); p.drawRoundedRect(sb, 5, 5)
+            inner = QColor("#101f34").lighter(100 + 18 * video) if video else QColor("#1a2436")
+            if video:
+                p.setPen(QPen(QColor("#58b8ff"), 1.0 + video * 0.5)); p.drawRoundedRect(sb.adjusted(1, 1, -1, -1), 4, 4)
+            p.setBrush(inner); p.setPen(Qt.NoPen); p.drawRoundedRect(sb.adjusted(3, 3, -3, -3), 4, 4)
+            p.setPen(QColor("#e8f2ff" if video else "#9fb2ca"))
+            f = QFont(self.font()); f.setPixelSize(max(8, int(sb_h * 0.32))); f.setBold(True); p.setFont(f)
+            p.drawText(sb.adjusted(4, 2, -4, -2), Qt.AlignHCenter | Qt.AlignVCenter, str(club.get("arena_name") or "ARENA")[:22])
+            f2 = QFont(self.font()); f2.setPixelSize(max(6, int(sb_h * 0.22))); p.setFont(f2)
+            p.setPen(QColor("#ffd166")); p.drawText(sb.adjusted(4, 2, -4, -2), Qt.AlignBottom | Qt.AlignHCenter,
+                                                     f"{att:,} / {cap:,}".replace(",", " "))
+
+            # --- Terrain de futsal en perspective ---
+            court = QPolygonF([P(-1, 0), P(1, 0), P(1, 1), P(-1, 1)])
+            court_grad = QLinearGradient(0, far_y, 0, near_y)
+            court_grad.setColorAt(0.0, QColor("#1c6f53")); court_grad.setColorAt(0.55, QColor("#23845f")); court_grad.setColorAt(1.0, QColor("#1b6a50"))
+            p.setPen(QPen(QColor("#dcefe6"), max(1.2, h * 0.004))); p.setBrush(court_grad); p.drawPolygon(court)
+            # Bandes de tonte / reflets
+            for i in range(1, 8):
+                v = i / 8.0
+                p.setPen(QPen(QColor(255, 255, 255, 18), max(1.0, h * 0.0025)))
+                p.drawLine(P(-1, v), P(1, v))
+            p.setPen(QPen(QColor("#eefbf5"), max(1.2, h * 0.004)))
+            p.drawLine(P(-1, 0.5), P(1, 0.5))
+            # rond central
+            circle = QPolygonF([P(math.cos(a) * 0.38, 0.5 + math.sin(a) * 0.19) for a in [i * math.pi / 18 for i in range(36)]])
+            p.drawPolygon(circle)
+            # surfaces
+            for v0, v1, sign in ((0.0, 0.16, 1), (0.84, 1.0, -1)):
+                p.drawPolygon(QPolygonF([P(-0.46, v0), P(0.46, v0), P(0.46, v1), P(-0.46, v1)]))
+                # arc
+                arc_v = v1 + 0.045 * sign
+                p.drawPolygon(QPolygonF([P(math.cos(a) * 0.30, max(0.0, min(1.0, arc_v + math.sin(a) * 0.045 * sign))) for a in [i * math.pi / 18 for i in range(0, 37, 2)]]))
+            # buts
+            for vgoal in (0.0, 1.0):
+                depth = -0.03 if vgoal == 0 else 0.035
+                p.setPen(QPen(QColor("#f4f8ff"), max(1.5, h * 0.005)))
+                p.drawLine(P(-0.18, vgoal, 0), P(-0.18, vgoal, 0.75))
+                p.drawLine(P(0.18, vgoal, 0), P(0.18, vgoal, 0.75))
+                p.drawLine(P(-0.18, vgoal, 0.75), P(0.18, vgoal, 0.75))
+                p.setPen(QPen(QColor(210, 230, 255, 70), max(0.8, h * 0.002)))
+                for i in range(-5, 6):
+                    p.drawLine(P(i * 0.03, vgoal, 0), P(i * 0.03, vgoal, 0.75))
+                # filet léger
+                p.setPen(QPen(QColor(230, 240, 255, 45), max(1.0, h * 0.0015)))
+                p.drawPolygon(QPolygonF([P(-0.18, vgoal, 0.75), P(0.18, vgoal, 0.75),
+                                         P(0.22, vgoal + depth, 0.55), P(-0.22, vgoal + depth, 0.55)]))
+            # reflet lumineux sur le parquet
+            refl = QRadialGradient(QPointF(cx, far_y + (near_y - far_y) * 0.55), w * 0.34)
+            refl.setColorAt(0.0, QColor(220, 255, 240, 30)); refl.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.setPen(Qt.NoPen); p.setBrush(refl); p.drawPolygon(court)
+
+            # --- Panneaux LED autour du terrain ---
+            led_colors = [c1, QColor("#0d2238"), QColor("#e8f2ff"), QColor("#ffd166"), c2]
+            for strip in range(11):
+                u0 = -1.0 + strip * (2.0 / 11.0); u1 = u0 + (2.0 / 11.0) * 0.86
+                col = QColor(led_colors[strip % len(led_colors)]); col.setAlpha(210)
+                p.setPen(Qt.NoPen); p.setBrush(col)
+                p.drawPolygon(QPolygonF([P(u0, -0.025, 0.12), P(u1, -0.025, 0.12),
+                                         P(u1, -0.025, 0.34), P(u0, -0.025, 0.34)]))
+                if strip % 2 == 0:
+                    p.setPen(QColor(10, 20, 34)); f3 = QFont(self.font()); f3.setPixelSize(max(5, int(h * 0.022))); f3.setBold(True); p.setFont(f3)
+                    p.drawText(QRectF(P(u0, -0.025, 0.34).x(), P(u0, -0.025, 0.34).y() - h * 0.035,
+                                      (P(u1, -0.025, 0.34).x() - P(u0, -0.025, 0.34).x()), h * 0.035), Qt.AlignCenter, "FUTSAL")
+
+            # --- Vignettage & reflet de caméra ---
+            vign = QRadialGradient(QPointF(cx, h * 0.50), max(w, h) * 0.72)
+            vign.setColorAt(0.0, QColor(0, 0, 0, 0)); vign.setColorAt(0.72, QColor(0, 0, 0, 20)); vign.setColorAt(1.0, QColor(0, 0, 0, 185))
+            p.setPen(Qt.NoPen); p.setBrush(vign); p.drawRect(self.rect())
+
+            # --- Habillage : titre, capacité, vue ---
+            p.setPen(QColor("#eef4ff")); f4 = QFont(self.font()); f4.setPixelSize(max(9, int(h * 0.034))); f4.setBold(True); p.setFont(f4)
+            p.drawText(QRectF(w * 0.025, h * 0.015, w * 0.45, h * 0.07), Qt.AlignVCenter | Qt.AlignLeft,
+                       str(club.get("name") or "CLUB"))
+            p.setPen(QColor("#9fc3ff")); f5 = QFont(self.font()); f5.setPixelSize(max(7, int(h * 0.022))); p.setFont(f5)
+            p.drawText(QRectF(w * 0.025, h * 0.075, w * 0.45, h * 0.055), Qt.AlignVCenter | Qt.AlignLeft,
+                       f"VUE 3D  •  {club.get('arena_name') or 'ARENA'}  •  LIGUE {club.get('division', '-')}")
+            p.setPen(QColor("#cfe0f5")); f6 = QFont(self.font()); f6.setPixelSize(max(7, int(h * 0.024))); f6.setBold(True); p.setFont(f6)
+            p.drawText(QRectF(w * 0.60, h * 0.015, w * 0.375, h * 0.06), Qt.AlignVCenter | Qt.AlignRight,
+                       f"{cap:,} PLACES  •  {int(fill*100)} % REMPLISSAGE".replace(",", " "))
+        except Exception as exc:
+            print("[arena3d] paint:", exc, file=sys.stderr)
+        finally:
+            p.end()
+
+
 class FacilityArenaView(QWidget):
 
     """Vue INTÉRIEURE vue de dessus : le terrain de futsal entouré de ses quatre tribunes."""
@@ -19582,9 +19827,11 @@ class MainWindow(QMainWindow):
 
         if not hasattr(self,"facility_views"): return
 
-        self.facility_views.setCurrentIndex(0 if index==0 else 1)
-
-        self.facility_view_interior_btn.setChecked(index==0); self.facility_view_campus_btn.setChecked(index!=0)
+        index=max(0,min(2,int(index)))
+        self.facility_views.setCurrentIndex(index)
+        self.facility_view_interior_btn.setChecked(index==0)
+        self.facility_view_campus_btn.setChecked(index==1)
+        if hasattr(self,"facility_view_3d_btn"): self.facility_view_3d_btn.setChecked(index==2)
 
 
 
@@ -20481,11 +20728,13 @@ class MainWindow(QMainWindow):
 
         self.facility_view_campus_btn=QPushButton("🧭  EXTÉRIEUR"); self.facility_view_campus_btn.setCheckable(True); self.facility_view_campus_btn.setAutoExclusive(True); self.facility_view_campus_btn.setMinimumHeight(32); self.facility_view_campus_btn.setStyleSheet(seg_style)
 
+        self.facility_view_3d_btn=QPushButton("VUE 3D"); self.facility_view_3d_btn.setCheckable(True); self.facility_view_3d_btn.setAutoExclusive(True); self.facility_view_3d_btn.setMinimumHeight(32); self.facility_view_3d_btn.setStyleSheet(seg_style)
+
         self.facility_view_interior_btn.setChecked(True)
 
-        self.facility_view_interior_btn.clicked.connect(lambda:self.set_facility_view(0)); self.facility_view_campus_btn.clicked.connect(lambda:self.set_facility_view(1))
+        self.facility_view_interior_btn.clicked.connect(lambda:self.set_facility_view(0)); self.facility_view_campus_btn.clicked.connect(lambda:self.set_facility_view(1)); self.facility_view_3d_btn.clicked.connect(lambda:self.set_facility_view(2))
 
-        view_head.addWidget(self.facility_view_interior_btn); view_head.addWidget(self.facility_view_campus_btn)
+        view_head.addWidget(self.facility_view_interior_btn); view_head.addWidget(self.facility_view_campus_btn); view_head.addWidget(self.facility_view_3d_btn)
 
         view_head.addStretch()
 
@@ -20497,7 +20746,9 @@ class MainWindow(QMainWindow):
 
         self.facility_campus=FacilityCampusView(); self.facility_campus.setMinimumHeight(300); self.facility_campus.setMaximumHeight(520)
 
-        self.facility_views.addWidget(self.facility_visual); self.facility_views.addWidget(self.facility_campus)
+        self.facility_3d=Arena3DView(); self.facility_3d.setMinimumHeight(360); self.facility_3d.setMaximumHeight(520)
+
+        self.facility_views.addWidget(self.facility_visual); self.facility_views.addWidget(self.facility_campus); self.facility_views.addWidget(self.facility_3d)
 
         views_row=QHBoxLayout(); views_row.setSpacing(10)
 
@@ -46074,6 +46325,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.facility_visual.set_arena_state(facility,club,project,capacity=capacity,attendance=attendance)
 
         if hasattr(self,"facility_campus"): self.facility_campus.set_arena_state(facility,club,project,capacity=capacity,attendance=attendance)
+
+        if hasattr(self,"facility_3d"): self.facility_3d.set_arena_state(facility,club,project,capacity=capacity,attendance=attendance)
 
         if hasattr(self,"facility_kpi_capacity"):
 

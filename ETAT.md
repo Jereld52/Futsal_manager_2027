@@ -10264,3 +10264,43 @@ Nouveau `tests/test_pitch_tactics.py` :
 - `data/error.log` : **0 octet**.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe HV - Identité des clubs, interface enrichie et vue 3D (26/12/2026)
+
+### 1) BLASONS DE CLUBS UNIQUES
+- Chaque club reçoit désormais un **emblème vectoriel distinct** dérivé de son
+  identité : ballon de futsal, étoile, tour, éclair, couronne, montagne, aile
+  ou losange.
+- Ajout d'**étoiles d'honneur** (1 à 3), d'un **motif de fond** (rayures,
+  chevrons ou diagonales) et d'un petit emblème de club sous le monogramme.
+- Le blason garde ses couleurs, initiales, forme (bouclier, rond, losange,
+  carré moderne, monogramme), reflets et anneau métallique.
+- Aucune image externe ni police d'icônes : tout est dessiné par `QPainter`,
+  donc identique sur toutes les machines et hors ligne.
+
+### 2) VUE 3D DE LA SALLE
+- Nouvelle vue **Arena3DView** dans Infrastructure, accessible via le bouton
+  **VUE 3D** à côté de INTÉRIEUR et EXTÉRIEUR.
+- Rendu en perspective : terrain de futsal, tribunes à étages, foule, toit et
+  charpente, projecteurs avec halos, tableau d'affichage, panneaux LED et
+  reflets sur le parquet.
+- La scène réagit aux infrastructures : niveau des tribunes (nombre d'étages),
+  éclairage (intensité des halos), laboratoire vidéo (écran et liseré),
+  loges VIP (rangée éclairée) et taux de remplissage.
+- 100 % vectoriel `QPainter`, sans OpenGL ni dépendance externe, compatible
+  avec le rendu hors écran des tests.
+
+### 3) INTERFACE
+- Bouton 3D intégré à la barre de vues de l'Infrastructure.
+- Les vues INTÉRIEUR et EXTÉRIEUR existantes sont conservées.
+- Les icônes vectorielles de navigation et de gestion restent utilisées.
+
+### 4) TESTS
+- Nouveau `tests/test_club_visuals.py` :
+  - blasons différents selon initiales/couleurs ;
+  - 5 formes historiques rendues sans erreur ;
+  - vue 3D modifiée par tribunes, éclairage, vidéo, loges et remplissage.
+- Suite complète : **103 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

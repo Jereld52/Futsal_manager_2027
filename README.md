@@ -114,10 +114,23 @@ bouton de sauvegarde crée un point de reprise compacté.
   passes réussies, tacles, interceptions, fautes, minutes, arrêts, clean sheets,
   pourcentages et note moyenne.
 
+## Interface, logos et vue 3D
+
+- **Blasons de clubs uniques** : chaque club reçoit un emblème vectoriel distinct
+  (ballon, étoile, tour, éclair, couronne, montagne, aile ou losange), des
+  étoiles d'honneur, un motif de fond et un anneau métallique, en plus de ses
+  couleurs et initiales.
+- **Vue 3D de la salle** : nouvel onglet **VUE 3D** dans Infrastructure, en plus
+  des vues INTÉRIEUR et EXTÉRIEUR. Perspective, tribunes, foule, projecteurs,
+  tableau d'affichage, panneaux LED et reflets réagissent au niveau des
+  tribunes, à l'éclairage, à la vidéo, aux loges et au remplissage.
+- Les icônes de navigation, de pages et de gestion restent dessinées en
+  vectoriel (aucune dépendance à une police d'icônes externe).
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (102 suites)
+python tests\run_tests.py            # suite complète (103 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
