@@ -73,6 +73,27 @@ bouton de sauvegarde crée un point de reprise compacté.
   et copie optionnelle de la sauvegarde active.
 - Les sons sont générés dans `data/audio` ; `FM2027_NO_AUDIO=1` les coupe.
 
+## Terrain 3D OpenGL du direct
+
+- **Vue 3D QOpenGLWidget** : salle de futsal en perspective avec terrain 40×20,
+  lignes et zones, buts et filets, panneaux LED, gradins colorés, foule stylisée,
+  bancs de touche, éclairage et ambiance.
+- **Joueurs stylisés low-poly** : maillots aux couleurs des clubs (et des kits),
+  gardiens dorés, shorts, têtes, animation de course, célébration, ombres,
+  numéros projetés au-dessus des joueurs, ballon et traînée de frappe.
+- **Trois caméras** : `TACTIQUE` (vue haute), `BORD DE SALLE` (immersion) et
+  `DERRIÈRE LE BUT`, avec bascule dans l'en-tête du direct. La caméra suit
+  légèrement le ballon.
+- **HUD 3D** : phase de construction, action en cours, popup de but et score
+  restent lisibles par-dessus la scène ; lecture seule stricte de `match_state`.
+- **Choix Texte / 2D / 3D** : dans **Options → Apparence → Affichage du match**
+  et via le sélecteur rapide du centre de match. Le mode **Texte uniquement**
+  masque le terrain et laisse toute la place au fil, commentaire et statistiques.
+- **Repli automatique 2D** : si OpenGL est indisponible, échoue ou en mode hors
+  écran, la vue bascule silencieusement sur le terrain 2D avec un repère discret.
+- Performances : scène statique en cache, maillage dynamique léger (~5 500
+  sommets) pour rester fluide à 60 fps.
+
 ## Terrain 2D du direct
 
 - Boucle de rendu **~60 fps** avec pas physique temporel : les joueurs courent,
@@ -188,7 +209,7 @@ bouton de sauvegarde crée un point de reprise compacté.
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (108 suites)
+python tests\run_tests.py            # suite complète (109 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde

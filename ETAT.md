@@ -10464,3 +10464,51 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_creation_club.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe HZ - Moteur de rendu 3D OpenGL du match et choix Texte / 2D / 3D (26/12/2026)
+
+### 1) VUE 3D QOPENGLWIDGET
+- Nouveau module `match_pitch3d.py` :
+  - `Pitch3DView` (QOpenGLWidget) : scène OpenGL 3.3 avec shaders (lumière
+    directionnelle + ambiance + rim), VBO statiques/dynamiques, blending des
+    ombres et traînées.
+  - `Pitch3DOverlay` : HUD transparent (numéros projetés, phase de construction,
+    action en cours, popup de but, phase de match, repère caméra, halos de
+    projecteurs et vignettage).
+  - `MatchPitchView` : façade commune Texte / 2D / 3D qui expose l'API
+    historique de `Pitch2DWidget` et partage le même modèle de simulation.
+- Scène : terrain 40×20 en bandes, lignes et zones, buts et filets, panneaux
+  LED aux couleurs du club, gradins et foule stylisée, bancs, projecteurs.
+- Joueurs low-poly : maillots et shorts issus des couleurs/kits, gardiens dorés,
+  animation de course, célébration, ombres, numéros en surimpression.
+- Ballon sphérique avec panneaux, hauteur de balle, traînée de frappe.
+- Trois caméras : **TACTIQUE**, **BORD DE SALLE**, **DERRIÈRE LE BUT**, avec
+  léger suivi du ballon et bouton **CAMÉRA** dans l'en-tête du match.
+
+### 2) CHOIX TEXTE / 2D / 3D ET REPLI 2D
+- Option `match_view_mode` (`"text"`, `"2d"`, `"3d"`, défaut **3d**).
+- **Options → Apparence → Affichage du match** + sélecteur rapide dans le
+  centre de match.
+- Mode **Texte uniquement** : le panneau terrain est masqué, le fil/commentaire
+  et les statistiques occupent toute la largeur.
+- **Repli automatique 2D** :
+  - hors écran / `QT_QPA_PLATFORM=offscreen` : bascule directe 2D ;
+  - contexte OpenGL invalide, shader en échec ou exception de rendu : bascule
+    2D sans boucle de retry, repère « REPLI AUTOMATIQUE » ;
+  - le modèle 2D continue à tourner en mode 3D (animation 60 fps déléguée).
+- Le mode 3D reste strictement en lecture seule : aucun test ni rendu n'écrit
+  dans `match_state`.
+
+### 3) PERFORMANCE ET TESTS
+- Scène statique ~11 300 sommets mise en cache ; maillage dynamique ~5 500
+  sommets (~4,3 ms de construction par frame en Python) pour rester fluide.
+- Nouveau `tests/test_pitch3d.py` : géométrie statique/dynamique, options,
+  modes texte/2D, rendu OpenGL réel (si disponible), changement de caméra par
+  projection, lecture seule de `match_state`, repli forcé.
+- Suite complète : **109 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures : `apercu_match_3d.png`, `apercu_match_3d_scene.png`,
+  `apercu_match_3d_bord.png`, `apercu_match_3d_but.png`, `apercu_match_2d.png`,
+  `apercu_match_texte.png`, `apercu_options_match.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

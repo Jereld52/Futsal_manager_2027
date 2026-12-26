@@ -2134,6 +2134,16 @@ class GameOptionsDialog(QDialog):
         option_row(al, "TAILLE DU TEXTE", "Confort de lecture : s'applique immédiatement à toute l'interface.", self.font_size)
         option_row(al, "MODE DE FENÊTRE", "Fenêtré, maximisé ou plein écran au lancement du jeu.", self.window_mode)
         option_row(al, "DIFFICULTÉ", "Difficile : board plus exigeant, IA plus agressive, revenus plus serrés.", self.difficulty)
+        self.match_view_mode = QComboBox(); self.match_view_mode.setMinimumHeight(34)
+        for label, key in (("Texte uniquement", "text"), ("2D — terrain tactique", "2d"),
+                           ("3D — salle immersive", "3d")):
+            self.match_view_mode.addItem(label, key)
+        current_match_view = str(options.get("match_view_mode", "3d") or "3d")
+        idx_match_view = self.match_view_mode.findData(current_match_view)
+        self.match_view_mode.setCurrentIndex(idx_match_view if idx_match_view >= 0 else 2)
+        option_row(al, "AFFICHAGE DU MATCH",
+                   "Texte seul, terrain 2D ou salle 3D (repli automatique en 2D si la 3D est indisponible).",
+                   self.match_view_mode)
         if kit_cb is not None:
             section(al, "IDENTITÉ DU CLUB")
             kit_box = QWidget(); kb = QHBoxLayout(kit_box); kb.setContentsMargins(0, 0, 0, 0); kb.setSpacing(5)
@@ -2365,6 +2375,8 @@ class GameOptionsDialog(QDialog):
             values["sound_crowd"] = bool(self.sound_crowd_box.isChecked())
             values["sound_goal"] = bool(self.sound_goal_box.isChecked())
             values["sound_effects"] = bool(self.sound_effects_box.isChecked())
+        if hasattr(self, "match_view_mode"):
+            values["match_view_mode"] = str(self.match_view_mode.currentData() or "3d")
         return values
 
 

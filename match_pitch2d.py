@@ -182,6 +182,9 @@ class Pitch2DWidget(QWidget):
         self._set_piece_until = 0.0
         self._action_actor = None
         self._action_until = 0.0
+        # Mode « modèle » : le terrain peut être caché (vue 3D) tout en continuant
+        # à faire vivre la simulation 60 fps pour le renderer 3D.
+        self._force_animate = False
 
     # ------------------------------------------------------------ construction
     @staticmethod
@@ -746,17 +749,28 @@ class Pitch2DWidget(QWidget):
     def reset_all(self):
         self.reset_teams(*self._names, self._colors["h"].name(), self._colors["a"].name())
 
+    def set_force_animate(self, enabled):
+        """Laisse la simulation tourner même si la vue 2D est masquée (vue 3D)."""
+        self._force_animate = bool(enabled)
+        if self._force_animate:
+            self._has_been_visible = True
+            if not self._timer.isActive():
+                self._timer.start()
+        elif not self.isVisible() and getattr(self, "_has_been_visible", False):
+            self._timer.stop()
+
     def showEvent(self, event):
         self._has_been_visible = True
         super().showEvent(event)
 
     def _wake(self):
-        if not self.isVisible():
+        if not self.isVisible() and not getattr(self, "_force_animate", False):
             self.update()
             return
         if not self._timer.isActive():
             self._timer.start()
-        self.repaint_soon()
+        if self.isVisible():
+            self.repaint_soon()
 
     def repaint_soon(self):
         self.update()
@@ -770,7 +784,8 @@ class Pitch2DWidget(QWidget):
         ballon s'invite dans la moitie adverse et les courses de soutien de la
         possession. Vitesse de course PLAFONNEE (MAX_STEP/frame) : plus de
         teleports, des deplacements reels et visibles."""
-        if not self.isVisible() and getattr(self, "_has_been_visible", False):
+        if (not self.isVisible() and getattr(self, "_has_been_visible", False)
+                and not getattr(self, "_force_animate", False)):
             self._timer.stop()
             return
         now = time.monotonic()
@@ -1255,6 +1270,11 @@ class Pitch2DWidget(QWidget):
     def _paint_action_chip(self, painter, rect):
         if not self._last_event:
             return
+        try:
+            if self._goal_flash and self._goal_flash[1] > time.monotonic():
+                return
+        except Exception:
+            pass
         now = time.monotonic()
         label, side, until = self._last_event[:3]
         remaining = until - now

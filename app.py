@@ -1195,6 +1195,8 @@ def load_game_options():
 
               "sound_enabled":True,"sound_volume":55,"sound_crowd":True,"sound_goal":True,"sound_effects":True,
 
+              "match_view_mode":"3d",
+
               "brief_cadence":"Hebdomadaire",
 
               "msg_anniversaire":False,"msg_perf":True,"msg_blessure":True,
@@ -10505,6 +10507,8 @@ class MainWindow(QMainWindow):
 
         self._build_window_chrome()
 
+        self.apply_match_view_mode()
+
         self._tactics_config_loaded=False
 
         self.load_tactics_settings()
@@ -14634,6 +14638,7 @@ class MainWindow(QMainWindow):
 
         self.game_options.update(dlg.values()); save_game_options(self.game_options)
         self.apply_sound_options()
+        self.apply_match_view_mode()
 
         app=QApplication.instance()
 
@@ -14684,6 +14689,7 @@ class MainWindow(QMainWindow):
 
         save_game_options(self.game_options)
         self.apply_sound_options()
+        self.apply_match_view_mode()
         try:
             _dc=db(); _dc.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('difficulty_mode',?)",(self.game_options.get("difficulty","Normale"),)); _dc.commit(); _dc.close()
             self._difficulty_mode_cache=None
@@ -17690,6 +17696,16 @@ class MainWindow(QMainWindow):
         self.matchday_meta_label = QLabel("CHAMPIONNAT • JOURNÉE —"); self.matchday_meta_label.setObjectName("Muted")
 
         top.addWidget(self.match_phase); top.addStretch()
+        self.match_view_combo=QComboBox(); self.match_view_combo.setMinimumHeight(28); self.match_view_combo.setFixedWidth(124)
+        self.match_view_combo.addItem("TEXTE","text"); self.match_view_combo.addItem("2D","2d"); self.match_view_combo.addItem("3D","3d")
+        self.match_view_combo.setToolTip("Affichage du match : texte, terrain 2D ou salle 3D.")
+        self.match_view_combo.currentIndexChanged.connect(lambda _i: self._change_match_view_mode())
+        top.addWidget(self.match_view_combo)
+        self.match_camera_btn=QPushButton("CAMÉRA : TACTIQUE")
+        self.match_camera_btn.setToolTip("Changer de caméra 3D : tactique, bord de salle ou derrière le but.")
+        self.match_camera_btn.setStyleSheet("font-size:8pt;font-weight:900;padding:4px 9px;")
+        self.match_camera_btn.clicked.connect(self._cycle_match_camera)
+        top.addWidget(self.match_camera_btn)
         self.match_sound_btn=QPushButton("SON : ON")
         self.match_sound_btn.setToolTip("Active/coupe l'ambiance sonore de la salle")
         self.match_sound_btn.setStyleSheet("font-size:8pt;font-weight:900;padding:4px 9px;")
@@ -17768,11 +17784,34 @@ class MainWindow(QMainWindow):
 
             from match_pitch2d import LiveMatchBanner, Pitch2DWidget, PossessionBar
 
-            self.match_pitch = Pitch2DWidget()
+            try:
+
+                from match_pitch3d import MatchPitchView
+
+                self.match_pitch = MatchPitchView()
+
+                self._match_pitch_has_3d = True
+
+            except Exception:
+
+                self.match_pitch = Pitch2DWidget()
+
+                self._match_pitch_has_3d = False
 
             self.match_banner = LiveMatchBanner(pitch=self.match_pitch)
 
             self.poss_bar = PossessionBar()
+
+            try:
+
+                if hasattr(self.match_pitch,"view_mode_changed"):
+
+                    self.match_pitch.view_mode_changed.connect(self._on_match_pitch_view_changed)
+
+                    self.match_pitch.fallback_occurred.connect(self._on_match_pitch_fallback)
+
+            except Exception:
+                pass
 
         except Exception:
 
@@ -17781,6 +17820,8 @@ class MainWindow(QMainWindow):
             self.match_banner = MatchActionBanner()
 
             self.poss_bar = None
+
+            self._match_pitch_has_3d = False
 
         self.match_banner.setVisible(False); l.addWidget(self.match_banner)
 
@@ -17901,6 +17942,8 @@ class MainWindow(QMainWindow):
         pitch_panel = QFrame(); pitch_panel.setObjectName("Panel"); pp = QVBoxLayout(pitch_panel); pp.setContentsMargins(10,10,10,10); pp.setSpacing(6)
 
         pitch_caption=QLabel("TERRAIN  •  VUE DU DIRECT"); pitch_caption.setObjectName("SectionTitle"); pp.addWidget(pitch_caption)
+        self.pitch_caption=pitch_caption
+        self.pitch_panel=pitch_panel
 
         if self.poss_bar is not None:
 
@@ -41273,6 +41316,100 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.show_game_message("Ambiance","Ce son est désactivé dans les options.","info")
             return
         sound.play(name)
+
+    def _change_match_view_mode(self,*_):
+        try:
+            mode=str(self.match_view_combo.currentData() or "3d")
+        except Exception:
+            mode=str(self.game_options.get("match_view_mode","3d") or "3d")
+        if mode not in ("text","2d","3d"): mode="3d"
+        self.game_options["match_view_mode"]=mode
+        try: save_game_options(self.game_options)
+        except Exception: pass
+        self.apply_match_view_mode()
+
+    def _cycle_match_camera(self):
+        pitch=getattr(self,"match_pitch",None)
+        if pitch is not None and hasattr(pitch,"cycle_camera"):
+            try:
+                label=pitch.cycle_camera()
+                if hasattr(self,"match_camera_btn"):
+                    self.match_camera_btn.setText(f"CAMÉRA : {label}")
+            except Exception:
+                pass
+
+    def _on_match_pitch_view_changed(self,effective=None,*_):
+        mode=str(self.game_options.get("match_view_mode","3d") or "3d")
+        pitch=getattr(self,"match_pitch",None)
+        eff=effective or getattr(pitch,"effective_mode",mode) or mode
+        self._sync_match_view_ui(mode,eff)
+
+    def _on_match_pitch_fallback(self,reason):
+        pitch=getattr(self,"match_pitch",None)
+        self._match_view_fallback_reason=str(reason or "OpenGL indisponible")
+        mode=str(self.game_options.get("match_view_mode","3d") or "3d")
+        eff=getattr(pitch,"effective_mode","2d") if pitch is not None else "2d"
+        self._sync_match_view_ui(mode,eff)
+
+    def _sync_match_view_ui(self,mode,effective):
+        try:
+            panel=getattr(self,"pitch_panel",None)
+            if panel is not None:
+                panel.setVisible(str(mode)!="text")
+            caption=getattr(self,"pitch_caption",None)
+            if caption is not None:
+                if mode=="text":
+                    caption.setText("TERRAIN  •  MODE TEXTE")
+                elif effective=="3d":
+                    caption.setText("TERRAIN  •  VUE 3D  •  SALLE IMMERSIVE")
+                elif mode=="3d":
+                    caption.setText("TERRAIN  •  VUE 2D  •  REPLI AUTOMATIQUE (3D INDISPONIBLE)")
+                else:
+                    caption.setText("TERRAIN  •  VUE 2D  •  VUE DU DIRECT")
+            combo=getattr(self,"match_view_combo",None)
+            if combo is not None:
+                combo.blockSignals(True)
+                idx=combo.findData(mode)
+                combo.setCurrentIndex(idx if idx>=0 else 1)
+                combo.blockSignals(False)
+                reason=getattr(self,"_match_view_fallback_reason","")
+                tip="Affichage du match : texte, terrain 2D ou salle 3D."
+                if mode=="3d" and effective=="2d" and reason:
+                    tip+=f" Repli 2D : {reason}"
+                combo.setToolTip(tip)
+            cam=getattr(self,"match_camera_btn",None)
+            if cam is not None:
+                cam.setVisible(effective=="3d" and mode!="text")
+                pitch=getattr(self,"match_pitch",None)
+                if pitch is not None and hasattr(pitch,"camera_label"):
+                    cam.setText(f"CAMÉRA : {pitch.camera_label()}")
+        except Exception:
+            pass
+
+    def apply_match_view_mode(self):
+        """Applique le mode d'affichage du match : texte, 2D ou 3D avec repli 2D."""
+        mode=str((self.game_options or {}).get("match_view_mode","3d") or "3d").lower()
+        if mode not in ("text","2d","3d"): mode="3d"
+        self._match_view_fallback_reason=""
+        pitch=getattr(self,"match_pitch",None)
+        effective=mode
+        if pitch is not None and hasattr(pitch,"set_view_mode"):
+            try:
+                effective=pitch.set_view_mode(mode)
+            except Exception as exc:
+                self._match_view_fallback_reason=str(exc)
+                effective="2d"
+            try:
+                if hasattr(pitch,"fallback_reason") and callable(pitch.fallback_reason):
+                    reason=pitch.fallback_reason()
+                    if reason:
+                        self._match_view_fallback_reason=reason
+            except Exception:
+                pass
+        elif mode=="3d":
+            effective="2d"
+            self._match_view_fallback_reason="module 3D indisponible"
+        self._sync_match_view_ui(mode,effective)
 
     def _append_commentary(self, line, category, elapsed):
         if not line or not hasattr(self, "commentary_label"):
