@@ -66,6 +66,19 @@ dyn, trans = m3._build_dynamic_mesh(model, time.monotonic(), palette_cache)
 assert dyn.vertex_count() > 500 and trans.vertex_count() > 50, (dyn.vertex_count(), trans.vertex_count())
 assert len(dyn.data()) % 40 == 0 and len(trans.data()) % 40 == 0
 print("1) géométrie :", static.vertex_count(), "sommets statiques |", dyn.vertex_count(), "dynamiques")
+# 1b) Caméra fluide : la transition ne saute pas instantanément sur la nouvelle vue.
+probe = m3.Pitch3DView(model); probe.resize(800, 450)
+base_t = time.monotonic()
+probe._cam_eye = None; probe._update_camera(base_t)
+e0 = (probe._cam_eye.x(), probe._cam_eye.y(), probe._cam_eye.z())
+probe.set_camera_mode("bord"); probe._update_camera(base_t + 0.02)
+e1 = (probe._cam_eye.x(), probe._cam_eye.y(), probe._cam_eye.z())
+assert e1 != e0, "la caméra doit interpoler au lieu de sauter"
+for _ in range(60):
+    base_t += 0.02; probe._update_camera(base_t)
+e2 = (probe._cam_eye.x(), probe._cam_eye.y(), probe._cam_eye.z())
+assert e2 != e1, "la caméra doit continuer à converger vers la cible"
+print("1b) caméra fluide : interpolation progressive entre les vues")
 
 # 2) Options : choix Texte / 2D / 3D présent dans le dialogue.
 defaults = app.load_game_options()
@@ -149,6 +162,8 @@ try:
     assert mp.effective_mode == "2d" and mp.fallback_reason(), (mp.effective_mode, mp.fallback_reason())
     assert "REPLI AUTOMATIQUE" in w.pitch_caption.text(), w.pitch_caption.text()
     assert w.match_camera_btn.isHidden()
+    assert w.pitch_panel.isAncestorOf(w.match_view_combo)
+    assert w.pitch_panel.isAncestorOf(w.match_camera_btn)
     w.game_options["match_view_mode"] = "2d"; w.apply_match_view_mode(); q.processEvents()
     assert mp.effective_mode == "2d" and not w.pitch_panel.isHidden()
     assert "VUE 2D" in w.pitch_caption.text()

@@ -183,10 +183,15 @@ class _MeshBuilder:
             p1 = (cx + math.cos(a1) * radius, cy + math.sin(a1) * radius, z)
             self.add_tri(center, p0, p1, color, (0, 0, 1), alpha)
 
-    def add_ring(self, cx, cy, z, r_in, r_out, color, segments=24, alpha=1.0):
+    def add_ring(self, cx, cy, z, r_in, r_out, color, segments=24, alpha=1.0,
+                 start_angle=0.0, end_angle=None):
+        if end_angle is None:
+            end_angle = start_angle + 2.0 * math.pi
         for i in range(segments):
-            a0 = 2.0 * math.pi * i / segments
-            a1 = 2.0 * math.pi * (i + 1) / segments
+            t0 = i / float(segments)
+            t1 = (i + 1) / float(segments)
+            a0 = start_angle + (end_angle - start_angle) * t0
+            a1 = start_angle + (end_angle - start_angle) * t1
             c0, s0 = math.cos(a0), math.sin(a0)
             c1, s1 = math.cos(a1), math.sin(a1)
             self.add_quad((cx + c0 * r_in, cy + s0 * r_in, z),
@@ -290,13 +295,24 @@ def _build_static_mesh(model):
                QColor("#05080f"), (0, 0, 1))
     b.add_quad((-25, -15, -0.06), (25, -15, -0.06), (25, 15, -0.06), (-25, 15, -0.06),
                QColor("#0a1727"), (0, 0, 1))
-    # Parquet de futsal : bandes alternées
+    # Parquet de futsal : bandes alternées + pool de lumière central
     strips = 12
+    rows = 6
     for i in range(strips):
         x0 = -20.0 + 40.0 * i / strips
         x1 = -20.0 + 40.0 * (i + 1) / strips
-        col = QColor("#176a4d") if i % 2 == 0 else QColor("#1c7657")
-        b.add_quad((x0, -10, 0.0), (x1, -10, 0.0), (x1, 10, 0.0), (x0, 10, 0.0), col, (0, 0, 1))
+        for j in range(rows):
+            y0 = -10.0 + 20.0 * j / rows
+            y1 = -10.0 + 20.0 * (j + 1) / rows
+            base = QColor("#176a4d") if i % 2 == 0 else QColor("#1c7657")
+            ny = abs(((j + 0.5) / rows) - 0.5) * 2.0
+            nx = abs(((i + 0.5) / strips) - 0.5) * 2.0
+            light_pool = max(0.0, 1.0 - math.hypot(nx * 0.72, ny * 0.95))
+            factor = 0.80 + 0.26 * light_pool
+            col = QColor(min(255, int(base.red() * factor)),
+                         min(255, int(base.green() * factor)),
+                         min(255, int(base.blue() * factor)))
+            b.add_quad((x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 0.0), (x0, y1, 0.0), col, (0, 0, 1))
     # Lignes de terrain
     zl = 0.028
     width = 0.13
@@ -314,9 +330,14 @@ def _build_static_mesh(model):
         b.add_line_2d(x_zone, -5, x_zone, 5, width, zl, line)
         b.add_disc(x_zone, 0, zl, 0.14, line, segments=8)
         b.add_disc(sign * 10, 0, zl, 0.12, line, segments=8)
-        # arcs de corner discrets
-        for cy in (-10, 10):
-            b.add_ring(sign * 20, cy, zl, 0.75, 0.75 + width, line, segments=8)
+        # arcs de corner : vrais quarts de cercle tournés vers l'intérieur du terrain
+        corner_arcs = {(-20, -10): (0.0, math.pi / 2.0),
+                       (20, -10): (math.pi / 2.0, math.pi),
+                       (20, 10): (math.pi, 3.0 * math.pi / 2.0),
+                       (-20, 10): (3.0 * math.pi / 2.0, 2.0 * math.pi)}
+        for (cx, cy), (a0, a1) in corner_arcs.items():
+            b.add_ring(cx, cy, zl, 0.72, 0.72 + width, line, segments=8,
+                       start_angle=a0, end_angle=a1)
     # Buts et filets
     net_col = QColor("#aebdce")
     for sign in (-1, 1):
@@ -364,10 +385,13 @@ def _build_static_mesh(model):
         b.add_box(0, y0 + 0.08, z_top - 0.06, 45.0, 0.16, 0.12, seat)
         for i in range(24):
             xx = -21.5 + i * 1.85 + rng.uniform(-0.25, 0.25)
-            if rng.random() < 0.12:
+            if rng.random() < 0.10:
                 continue
-            cc = rng.choice(crowd_cols)
-            b.add_box(xx, y0 + 0.42, z_top + 0.26, 0.34, 0.34, 0.52, cc.darker(120), top_color=cc)
+            cc = QColor(rng.choice(crowd_cols)).darker(135)
+            body = _mix(cc, "#0a1220", 0.55)
+            b.add_box(xx, y0 + 0.42, z_top + 0.26, 0.34, 0.34, 0.52, body, top_color=cc)
+            head = _mix(rng.choice(("#f2c48d", "#d79b62", "#a86b3d", "#f6d7bd")), "#0a1220", 0.45)
+            b.add_box(xx, y0 + 0.42, z_top + 0.62, 0.20, 0.20, 0.18, head, top_color=head)
     # Gradins latéraux
     for sign in (-1, 1):
         for t in range(4):
@@ -381,20 +405,49 @@ def _build_static_mesh(model):
                 yy = -14.0 + i * 2.55 + rng.uniform(-0.3, 0.3)
                 if rng.random() < 0.15:
                     continue
-                cc = rng.choice(crowd_cols)
-                b.add_box(x0 + sign * 0.45, yy, z_top + 0.26, 0.34, 0.34, 0.52,
-                          cc.darker(120), top_color=cc)
-    # Mur du fond, projecteurs et texture d'ambiance
+                cc = QColor(rng.choice(crowd_cols)).darker(135)
+                body = _mix(cc, "#0a1220", 0.55)
+                b.add_box(x0 + sign * 0.45, yy, z_top + 0.26, 0.34, 0.34, 0.52, body, top_color=cc)
+                head = _mix(rng.choice(("#f2c48d", "#d79b62", "#a86b3d", "#f6d7bd")), "#0a1220", 0.45)
+                b.add_box(x0 + sign * 0.45, yy, z_top + 0.62, 0.20, 0.20, 0.18, head, top_color=head)
+    # Gradins côté caméra (3 rangées basses) : premier plan immersif
+    for t in range(3):
+        y0 = -14.8 - t * 1.45
+        z_top = 0.72 + t * 0.56
+        seat = _mix(away if t % 2 == 0 else home, "#0b1626", 0.22)
+        b.add_box(0, y0 - 0.72, z_top / 2.0, 42.0, 1.45, z_top,
+                  QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
+        b.add_box(0, y0 - 0.06, z_top - 0.06, 42.0, 0.16, 0.12, seat)
+        for i in range(19):
+            xx = -18.5 + i * 2.05 + rng.uniform(-0.25, 0.25)
+            if rng.random() < 0.18:
+                continue
+            cc = QColor(rng.choice(crowd_cols)).darker(140)
+            body = _mix(cc, "#0a1220", 0.58)
+            b.add_box(xx, y0 - 0.38, z_top + 0.26, 0.34, 0.34, 0.52, body, top_color=cc)
+            head = _mix(rng.choice(("#f2c48d", "#d79b62", "#a86b3d", "#f6d7bd")), "#0a1220", 0.45)
+            b.add_box(xx, y0 - 0.38, z_top + 0.62, 0.20, 0.20, 0.18, head, top_color=head)
+    # Murs d'enceinte : la salle reste fermée sous tous les angles de caméra
     b.add_box(0, 22.2, 4.0, 48.0, 0.45, 8.0, QColor("#060d17"),
               top_color=QColor("#0a1320"), side_color=QColor("#050a12"))
+    b.add_box(0, -22.8, 2.6, 48.0, 0.45, 5.2, QColor("#060d17"),
+              top_color=QColor("#0a1320"), side_color=QColor("#050a12"))
+    for sign in (-1, 1):
+        b.add_box(sign * 31.8, 0, 4.0, 0.45, 46.0, 8.0, QColor("#060d17"),
+                  top_color=QColor("#0a1320"), side_color=QColor("#050a12"))
+        # coins sombres entre les tribunes
+        b.add_box(sign * 27.0, 17.2, 2.3, 9.0, 9.0, 4.6, QColor("#070e18"),
+                  top_color=QColor("#0b1524"), side_color=QColor("#050a12"))
     for i in range(-3, 4):
         b.add_box(i * 6.2, 21.95, 7.25, 2.5, 0.18, 0.55,
                   QColor("#f6fbff"), top_color=QColor("#ffffff"))
+    # Ruban de club sur le mur du fond
+    b.add_box(0, 21.90, 5.4, 41.0, 0.10, 0.30, _mix(home, "#0a1220", 0.55))
     # Bancs de touche côté caméra (discrets)
     for xbench in (-7.5, 7.5):
         b.add_box(xbench, -12.9, 0.36, 6.5, 0.75, 0.55, QColor("#0d1a2b"),
                   top_color=_mix(home, "#15243a", 0.35))
-        b.add_box(xbench, -12.9, 0.72, 6.5, 0.85, 0.10, _mix(home, "#ffffff", 0.25))
+        b.add_box(xbench, -12.9, 0.72, 6.5, 0.85, 0.10, _mix(home, "#0b1524", 0.38))
     return b
 
 
@@ -453,6 +506,9 @@ def _add_player(builder, shadow_builder, model, side, ent, index, now, palette, 
     # torse (maillot)
     builder.add_cylinder(x, y, base + 0.68 + bob, base + 1.24 + bob, 0.25, 0.30,
                          jersey, segments=6, top_color=trim)
+    # bande de poitrine / contraste club
+    builder.add_cylinder(x, y, base + 1.02 + bob, base + 1.10 + bob, 0.283, 0.289,
+                         trim if not gk else QColor("#fff0c2"), segments=6, top_color=trim)
     # bras
     for sign in (-1.0, 1.0):
         shoulder = P(sign * 0.30, 0.0, 1.18)
@@ -568,6 +624,10 @@ class Pitch3DView(QOpenGLWidget):
         self._view = QMatrix4x4()
         self._proj = QMatrix4x4()
         self._eye = QVector3D(0, -27, 24)
+        self._cam_eye = None
+        self._cam_center = None
+        self._cam_fov = None
+        self._cam_last = time.monotonic()
         self._aspect = 1.6
         self._clock = time.monotonic()
         self._timer = QTimer(self)
@@ -738,11 +798,31 @@ class Pitch3DView(QOpenGLWidget):
             eye = (bwx * 0.05 + sway * 0.6, -27.5, 24.0)
             center = (bwx * 0.035, bwy * 0.025 + 0.8, 0.0)
             fov = 38.0
-        self._eye = QVector3D(*eye)
+        target_eye = QVector3D(*eye)
+        target_center = QVector3D(*center)
+        dt = max(0.001, min(0.08, now - getattr(self, "_cam_last", now)))
+        self._cam_last = now
+        if (self._cam_eye is None or self._cam_center is None or self._cam_fov is None
+                or (target_eye - self._cam_eye).length() > 65.0):
+            self._cam_eye = target_eye
+            self._cam_center = target_center
+            self._cam_fov = float(fov)
+        else:
+            k = 1.0 - math.exp(-6.0 * dt)
+            self._cam_eye = QVector3D(
+                self._cam_eye.x() + (target_eye.x() - self._cam_eye.x()) * k,
+                self._cam_eye.y() + (target_eye.y() - self._cam_eye.y()) * k,
+                self._cam_eye.z() + (target_eye.z() - self._cam_eye.z()) * k)
+            self._cam_center = QVector3D(
+                self._cam_center.x() + (target_center.x() - self._cam_center.x()) * k,
+                self._cam_center.y() + (target_center.y() - self._cam_center.y()) * k,
+                self._cam_center.z() + (target_center.z() - self._cam_center.z()) * k)
+            self._cam_fov = self._cam_fov + (float(fov) - self._cam_fov) * k
+        self._eye = QVector3D(self._cam_eye)
         self._view.setToIdentity()
-        self._view.lookAt(self._eye, QVector3D(*center), QVector3D(0.0, 0.0, 1.0))
+        self._view.lookAt(self._eye, QVector3D(self._cam_center), QVector3D(0.0, 0.0, 1.0))
         self._proj.setToIdentity()
-        self._proj.perspective(fov, self._aspect, 0.5, 140.0)
+        self._proj.perspective(self._cam_fov, self._aspect, 0.5, 140.0)
         self._mvp = self._proj * self._view
 
     def project(self, x, y, z):
@@ -911,6 +991,14 @@ class Pitch3DOverlay(QWidget):
         radius = max(8.0, h * 0.018)
         font = QFont(self.font()); font.setPixelSize(max(7, int(radius * 1.15))); font.setBold(True)
         p.setFont(font); fm = QFontMetrics(font)
+        focus_ent = None
+        try:
+            if getattr(model, "_action_actor", None) and now < getattr(model, "_action_until", 0.0):
+                focus_ent = model._action_actor[1]
+            if focus_ent is None and getattr(model, "_possession", None) in ("h", "a"):
+                focus_ent = model._carrier_entity(model._possession)
+        except Exception:
+            focus_ent = None
         for side in ("h", "a"):
             col = QColor(model._colors.get(side, "#ffffff"))
             if not col.isValid(): col = QColor("#ffffff")
@@ -936,7 +1024,25 @@ class Pitch3DOverlay(QWidget):
                     p.drawPolygon(QPolygonF([QPointF(sx, sy - r), QPointF(sx + r, sy),
                                              QPointF(sx, sy + r), QPointF(sx - r, sy)]))
                 p.setPen(QColor("#ffffff"))
+                p.setFont(font)
                 p.drawText(QRectF(sx - r - 2, sy - r, r * 2 + 4, r * 2), Qt.AlignCenter, txt)
+                if ent is focus_ent:
+                    try:
+                        full_name = str(ent.get("name") or "").strip()
+                        short = full_name.split()[-1].upper() if full_name else ""
+                    except Exception:
+                        short = ""
+                    if short:
+                        fn = QFont(self.font()); fn.setPixelSize(max(7, int(radius * 0.92))); fn.setBold(True)
+                        fmn = QFontMetrics(fn); tw = fmn.horizontalAdvance(short)
+                        pill = QRectF(sx - tw / 2.0 - 7, sy - r - radius * 1.65, tw + 14, radius * 2.25)
+                        if pill.top() < 3:
+                            pill.moveTop(sy + r + radius * 0.45)
+                        p.setFont(fn)
+                        p.setPen(QPen(col.lighter(145), 1.0))
+                        p.setBrush(QColor(6, 12, 22, 210))
+                        p.drawRoundedRect(pill, pill.height() / 2.0, pill.height() / 2.0)
+                        p.setPen(QColor("#ffffff")); p.drawText(pill, Qt.AlignCenter, short)
 
     def _paint_action_chip(self, p, w, h, now):
         model = self.model

@@ -17696,16 +17696,6 @@ class MainWindow(QMainWindow):
         self.matchday_meta_label = QLabel("CHAMPIONNAT • JOURNÉE —"); self.matchday_meta_label.setObjectName("Muted")
 
         top.addWidget(self.match_phase); top.addStretch()
-        self.match_view_combo=QComboBox(); self.match_view_combo.setMinimumHeight(28); self.match_view_combo.setFixedWidth(124)
-        self.match_view_combo.addItem("TEXTE","text"); self.match_view_combo.addItem("2D","2d"); self.match_view_combo.addItem("3D","3d")
-        self.match_view_combo.setToolTip("Affichage du match : texte, terrain 2D ou salle 3D.")
-        self.match_view_combo.currentIndexChanged.connect(lambda _i: self._change_match_view_mode())
-        top.addWidget(self.match_view_combo)
-        self.match_camera_btn=QPushButton("CAMÉRA : TACTIQUE")
-        self.match_camera_btn.setToolTip("Changer de caméra 3D : tactique, bord de salle ou derrière le but.")
-        self.match_camera_btn.setStyleSheet("font-size:8pt;font-weight:900;padding:4px 9px;")
-        self.match_camera_btn.clicked.connect(self._cycle_match_camera)
-        top.addWidget(self.match_camera_btn)
         self.match_sound_btn=QPushButton("SON : ON")
         self.match_sound_btn.setToolTip("Active/coupe l'ambiance sonore de la salle")
         self.match_sound_btn.setStyleSheet("font-size:8pt;font-weight:900;padding:4px 9px;")
@@ -17841,96 +17831,59 @@ class MainWindow(QMainWindow):
 
 
 
-        # CONDUITE DU MATCH : un seul panneau, trois groupes titres (flux, vitesse, coach).
-
+        # CONDUITE DU MATCH : barre compacte sur deux rangées (flux+vitesse / coach).
         control_bar=QFrame(); control_bar.setObjectName("Panel")
-
-        cc=QHBoxLayout(control_bar); cc.setContentsMargins(12,8,12,8); cc.setSpacing(12)
+        cbv=QVBoxLayout(control_bar); cbv.setContentsMargins(10,6,10,6); cbv.setSpacing(5)
 
         def _vsep():
-
             sep=QFrame(); sep.setFrameShape(QFrame.VLine); sep.setStyleSheet("color:#2b3550;"); sep.setFixedWidth(1)
-
             return sep
 
-        def _group(caption,accent="#8fa2b8"):
+        def _group_title(text,accent="#8fa2b8"):
+            lab=QLabel(text)
+            lab.setStyleSheet(f"font-size:7pt;font-weight:900;letter-spacing:.8px;color:{accent};")
+            return lab
 
-            box=QVBoxLayout(); box.setSpacing(3)
-
-            title=QLabel(caption); title.setStyleSheet(f"font-size:7.5pt;font-weight:900;letter-spacing:1px;color:{accent};")
-
-            row=QHBoxLayout(); row.setSpacing(5)
-
-            box.addWidget(title); box.addLayout(row)
-
-            return box,row
-
-        grp_flux,row_flux=_group("FLUX DU MATCH","#7de0aa")
-
-        self.start_btn = QPushButton("✓  VALIDER"); self.start_btn.setObjectName("Primary"); self.start_btn.setMinimumHeight(42); self.start_btn.setToolTip("Vérifier le cinq de départ avant le coup d'envoi, puis lancer le match."); self.start_btn.clicked.connect(self.start_match)
-
+        row1=QHBoxLayout(); row1.setSpacing(6)
+        row1.addWidget(_group_title("FLUX DU MATCH","#7de0aa"))
+        self.start_btn = QPushButton("✓  VALIDER"); self.start_btn.setObjectName("Primary"); self.start_btn.setMinimumHeight(34); self.start_btn.setMinimumWidth(96); self.start_btn.setMaximumWidth(142); self.start_btn.setToolTip("Vérifier le cinq de départ avant le coup d'envoi, puis lancer le match."); self.start_btn.clicked.connect(self.start_match)
         try:
-
             from match_pitch2d import MatchPlayButton
-
             self.auto_btn = MatchPlayButton("▶  REPRENDRE")
-
         except Exception:
-
             self.auto_btn = QPushButton("▶  REPRENDRE")
-
-        self.auto_btn.setMinimumHeight(42); self.auto_btn.setToolTip("Pause / reprise du direct (à la mi-temps : lance la seconde période)."); self.auto_btn.clicked.connect(self.toggle_auto); self.auto_btn.setEnabled(False); self.auto_btn.setMaximumWidth(180)
-
-        self.next_btn = QPushButton("+ 20 SECONDES"); self.next_btn.setMinimumHeight(36); self.next_btn.setToolTip("Met en pause puis simule une séquence de 20 secondes."); self.next_btn.clicked.connect(self.step_match_minute); self.next_btn.setEnabled(False); self.next_btn.setMaximumWidth(140)
-
-        self.finish_match_btn=QPushButton(" FINIR"); self.finish_match_btn.setObjectName("Primary"); self.finish_match_btn.setMinimumHeight(36); self.finish_match_btn.setToolTip("Simule instantanément le temps restant et ouvre le rapport final."); self.finish_match_btn.clicked.connect(self.finish_match_now); self.finish_match_btn.setEnabled(False)
-
-        self.match_report_btn = QPushButton("RAPPORT DU MATCH →"); self.match_report_btn.setMinimumHeight(36); self.match_report_btn.setVisible(False); self.match_report_btn.clicked.connect(self.reopen_last_match_report)
-
-        row_flux.addWidget(self.start_btn); row_flux.addWidget(self.auto_btn); row_flux.addWidget(self.next_btn); row_flux.addWidget(self.finish_match_btn); row_flux.addWidget(self.match_report_btn)
-
-        grp_speed,row_speed=_group("VITESSE","#c4b5fd")
-
+        self.auto_btn.setMinimumHeight(34); self.auto_btn.setToolTip("Pause / reprise du direct (à la mi-temps : lance la seconde période)."); self.auto_btn.clicked.connect(self.toggle_auto); self.auto_btn.setEnabled(False); self.auto_btn.setMinimumWidth(110); self.auto_btn.setMaximumWidth(156)
+        self.next_btn = QPushButton("+ 20 s"); self.next_btn.setMinimumHeight(34); self.next_btn.setToolTip("Met en pause puis simule une séquence de 20 secondes."); self.next_btn.clicked.connect(self.step_match_minute); self.next_btn.setEnabled(False); self.next_btn.setMaximumWidth(66)
+        self.finish_match_btn=QPushButton("FINIR"); self.finish_match_btn.setObjectName("Primary"); self.finish_match_btn.setMinimumHeight(34); self.finish_match_btn.setToolTip("Simule instantanément le temps restant et ouvre le rapport final."); self.finish_match_btn.clicked.connect(self.finish_match_now); self.finish_match_btn.setEnabled(False); self.finish_match_btn.setMaximumWidth(70)
+        self.match_report_btn = QPushButton("RAPPORT →"); self.match_report_btn.setMinimumHeight(34); self.match_report_btn.setMaximumWidth(108); self.match_report_btn.setVisible(False); self.match_report_btn.clicked.connect(self.reopen_last_match_report)
+        for _btn in (self.start_btn,self.auto_btn,self.next_btn,self.finish_match_btn,self.match_report_btn):
+            row1.addWidget(_btn)
+        row1.addWidget(_vsep())
+        row1.addWidget(_group_title("VITESSE","#c4b5fd"))
         self.match_speed_slider=QSlider(Qt.Horizontal); self.match_speed_slider.setRange(1,8); self.match_speed_slider.setValue(1); self.match_speed_slider.setVisible(False); self.match_speed_slider.setEnabled(False)
-
         self.match_speed_buttons=QButtonGroup(self); self.match_speed_buttons.setExclusive(True)
-
         for _v in range(1,9):
-
-            _b=QToolButton(); _b.setText("%d\u00d7"%_v); _b.setCheckable(True); _b.setChecked(_v==1); _b.setEnabled(False); _b.setObjectName("SegSpeed")
-
-            _b.setStyleSheet("QToolButton{background:#141a29;color:#aab6cf;border:1px solid #2b3550;border-radius:8px;padding:5px 10px;font-weight:900;font-size:10pt;}"
-
+            _b=QToolButton(); _b.setText("%d\u00d7"%_v); _b.setCheckable(True); _b.setChecked(_v==1); _b.setEnabled(False); _b.setObjectName("SegSpeed"); _b.setFixedWidth(31)
+            _b.setStyleSheet("QToolButton{background:#141a29;color:#aab6cf;border:1px solid #2b3550;border-radius:7px;padding:4px 4px;font-weight:900;font-size:8.5pt;}"
                              "QToolButton:hover{border-color:#7a5cf0;color:#d8ccff;}"
-
                              "QToolButton:checked{background:#3a2a6e;color:#cdb8ff;border-color:#9d7ff0;}"
-
                              "QToolButton:disabled{color:#54607a;border-color:#232a3d;background:#10141f;}")
-
             _b.clicked.connect(lambda checked=False,v=_v: self._set_match_speed(v))
-
-            self.match_speed_buttons.addButton(_b,_v); row_speed.addWidget(_b)
-
-        self.match_speed_label=QLabel("1×  •  TEMPS RÉEL"); self.match_speed_label.setMinimumWidth(100); self.match_speed_label.setStyleSheet("font-weight:900;color:#cdb8ff;")
-
+            self.match_speed_buttons.addButton(_b,_v); row1.addWidget(_b)
+        self.match_speed_label=QLabel("1×  •  TEMPS RÉEL"); self.match_speed_label.setMinimumWidth(84); self.match_speed_label.setStyleSheet("font-size:8pt;font-weight:900;color:#cdb8ff;")
         self.match_speed_slider.valueChanged.connect(self.update_simulation_speed)
+        row1.addWidget(self.match_speed_label)
+        row1.addStretch(1)
+        cbv.addLayout(row1)
 
-        row_speed.addWidget(self.match_speed_label)
-
-        grp_coach,row_coach=_group("COACH  •  CONSIGNES ET REMPLACEMENTS","#cdb8ff")
-
-        self.coach_instruction_combo=QComboBox(); self.coach_instruction_combo.addItem("Pressing haut • 5 min","pressing"); self.coach_instruction_combo.addItem("Bloc bas & contre • 5 min","counter"); self.coach_instruction_combo.addItem("Conserver le ballon • 5 min","possession"); self.coach_instruction_combo.addItem("Attaquer les ailes • 5 min","wings"); self.coach_instruction_combo.addItem("Gardien volant • 5 min","powerplay"); self.coach_instruction_combo.setMinimumWidth(190); self.coach_instruction_combo.setMaximumWidth(250); self.coach_instruction_combo.setEnabled(False)
-
-        self.coach_instruction_btn=QPushButton("APPLIQUER"); self.coach_instruction_btn.setObjectName("TileButton"); self.coach_instruction_btn.setMaximumWidth(120); self.coach_instruction_btn.clicked.connect(lambda:self.apply_match_instruction()); self.coach_instruction_btn.setEnabled(False)
-
-        self.coach_sub_btn=QPushButton("⇄  REMPLACEMENT"); self.coach_sub_btn.setMaximumWidth(170); self.coach_sub_btn.clicked.connect(lambda:self.open_live_substitution_dialog()); self.coach_sub_btn.setEnabled(False)
-
-        self.coach_status_label=QLabel("COACH PRÊT"); self.coach_status_label.setObjectName("Muted"); self.coach_status_label.setWordWrap(True); self.coach_status_label.setMaximumWidth(240)
-
-        row_coach.addWidget(self.coach_instruction_combo); row_coach.addWidget(self.coach_instruction_btn); row_coach.addWidget(self.coach_sub_btn); row_coach.addWidget(self.coach_status_label); row_coach.addStretch()
-
-        cc.addLayout(grp_flux,0); cc.addWidget(_vsep()); cc.addLayout(grp_speed,0); cc.addWidget(_vsep()); cc.addLayout(grp_coach,1)
-
+        row2=QHBoxLayout(); row2.setSpacing(6)
+        row2.addWidget(_group_title("COACH","#cdb8ff"))
+        self.coach_instruction_combo=QComboBox(); self.coach_instruction_combo.addItem("Pressing haut (5 min)","pressing"); self.coach_instruction_combo.addItem("Bloc bas & contre (5 min)","counter"); self.coach_instruction_combo.addItem("Conserver le ballon (5 min)","possession"); self.coach_instruction_combo.addItem("Attaquer les ailes (5 min)","wings"); self.coach_instruction_combo.addItem("Gardien volant (5 min)","powerplay"); self.coach_instruction_combo.setMinimumWidth(214); self.coach_instruction_combo.setMaximumWidth(236); self.coach_instruction_combo.setEnabled(False)
+        self.coach_instruction_btn=QPushButton("OK"); self.coach_instruction_btn.setObjectName("TileButton"); self.coach_instruction_btn.setMaximumWidth(48); self.coach_instruction_btn.setToolTip("Appliquer la consigne au direct."); self.coach_instruction_btn.clicked.connect(lambda:self.apply_match_instruction()); self.coach_instruction_btn.setEnabled(False)
+        self.coach_sub_btn=QPushButton("REMPLACER"); self.coach_sub_btn.setMaximumWidth(106); self.coach_sub_btn.setToolTip("Ouvrir le remplacement en direct."); self.coach_sub_btn.clicked.connect(lambda:self.open_live_substitution_dialog()); self.coach_sub_btn.setEnabled(False)
+        self.coach_status_label=QLabel("COACH PRÊT"); self.coach_status_label.setObjectName("Muted"); self.coach_status_label.setWordWrap(True); self.coach_status_label.setMaximumWidth(300); self.coach_status_label.setStyleSheet("font-size:8pt;font-weight:800;color:#8fa4bf;")
+        row2.addWidget(self.coach_instruction_combo); row2.addWidget(self.coach_instruction_btn); row2.addWidget(self.coach_sub_btn); row2.addWidget(self.coach_status_label); row2.addStretch(1)
+        cbv.addLayout(row2)
         l.addWidget(control_bar)
 
 
@@ -17941,7 +17894,21 @@ class MainWindow(QMainWindow):
 
         pitch_panel = QFrame(); pitch_panel.setObjectName("Panel"); pp = QVBoxLayout(pitch_panel); pp.setContentsMargins(10,10,10,10); pp.setSpacing(6)
 
-        pitch_caption=QLabel("TERRAIN  •  VUE DU DIRECT"); pitch_caption.setObjectName("SectionTitle"); pp.addWidget(pitch_caption)
+        pitch_head=QHBoxLayout(); pitch_head.setSpacing(6)
+        pitch_caption=QLabel("TERRAIN  •  VUE DU DIRECT"); pitch_caption.setObjectName("SectionTitle")
+        pitch_head.addWidget(pitch_caption); pitch_head.addStretch()
+        self.match_view_combo=QComboBox(); self.match_view_combo.setMinimumHeight(26); self.match_view_combo.setFixedWidth(124)
+        self.match_view_combo.addItem("TEXTE","text"); self.match_view_combo.addItem("2D","2d"); self.match_view_combo.addItem("3D","3d")
+        self.match_view_combo.setToolTip("Affichage du match : texte, terrain 2D ou salle 3D.")
+        self.match_view_combo.currentIndexChanged.connect(lambda _i: self._change_match_view_mode())
+        pitch_head.addWidget(self.match_view_combo)
+        self.match_camera_btn=QPushButton("CAMÉRA : TACTIQUE")
+        self.match_camera_btn.setToolTip("Changer de caméra 3D : tactique, bord de salle ou derrière le but.")
+        self.match_camera_btn.setMinimumHeight(26)
+        self.match_camera_btn.setStyleSheet("font-size:8pt;font-weight:900;padding:3px 9px;")
+        self.match_camera_btn.clicked.connect(self._cycle_match_camera)
+        pitch_head.addWidget(self.match_camera_btn)
+        pp.addLayout(pitch_head)
         self.pitch_caption=pitch_caption
         self.pitch_panel=pitch_panel
 

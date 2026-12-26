@@ -10512,3 +10512,44 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_match_texte.png`, `apercu_options_match.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe IA - Perfectionnement du rendu 3D et de l'interface match (26/12/2026)
+
+### 1) RENDU 3D PERFECTIONNÉ
+- **Parquet éclairé** : 12 bandes × 6 rangées avec pool de lumière central
+  (plus de vert uniforme), lignes, zones, marques et arcs de corner en vrais
+  quarts de cercle.
+- **Arène fermée** : murs d'enceinte sur les quatre côtés, coins sombres,
+  ruban de club sur le mur du fond, tribune basse côté caméra pour un premier
+  plan immersif, bancs de touche assombris.
+- **Foule améliorée** : spectateurs avec corps et têtes, couleurs adoucies et
+  moins saturées, répartition plus naturelle sur les gradins.
+- **Joueurs** : bande de poitrine contrastée sur le maillot, gardiens dorés,
+  shorts, chaussettes, crampons, course animée, célébration et ombres.
+- **Repère de porteur** : pastille avec le nom du joueur au ballon ou de
+  l'acteur de l'action au-dessus de son numéro.
+- **Caméras fluides** : interpolation exponentielle de l'œil, de la cible et
+  du FOV lors d'un changement de caméra (plus de téléportation visuelle).
+
+### 2) INTERFACE MATCH
+- Sélecteur **Texte / 2D / 3D** et bouton **CAMÉRA** déplacés dans l'en-tête du
+  terrain : la ligne de score est plus aérée (phase, son, compétition).
+- Barre de commande réorganisée sur **deux rangées compactes** :
+  - rangée 1 : flux du match (Valider / Reprendre / +20 s / Finir) + vitesse ;
+  - rangée 2 : coach (consigne, OK, Remplacer, état).
+- Libellés raccourcis et largeurs réajustées pour éviter toute troncature en
+  1360×900 comme en 1600×1000 ; combo coach élargi pour les consignes.
+- Mode Texte : le terrain disparaît, le fil/commentaire et les statistiques
+  occupent toute la largeur.
+
+### 3) TESTS ET LIVRAISON
+- `tests/test_pitch3d.py` enrichi : géométrie, interpolation de caméra
+  progressive, position des contrôles dans l'en-tête du terrain, rendu OpenGL,
+  repli 2D et lecture seule.
+- Suite complète : **109 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour : `apercu_match_3d.png`, `apercu_match_3d_scene.png`,
+  `apercu_match_3d_bord.png`, `apercu_match_3d_but.png`, `apercu_match_2d.png`,
+  `apercu_match_texte.png`, `apercu_options_match.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

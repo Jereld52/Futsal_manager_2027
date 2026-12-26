@@ -82,8 +82,16 @@ bouton de sauvegarde crée un point de reprise compacté.
   gardiens dorés, shorts, têtes, animation de course, célébration, ombres,
   numéros projetés au-dessus des joueurs, ballon et traînée de frappe.
 - **Trois caméras** : `TACTIQUE` (vue haute), `BORD DE SALLE` (immersion) et
-  `DERRIÈRE LE BUT`, avec bascule dans l'en-tête du direct. La caméra suit
-  légèrement le ballon.
+  `DERRIÈRE LE BUT`, avec bascule dans l'en-tête du terrain. Les transitions
+  sont interpolées en douceur et la caméra suit légèrement le ballon.
+- **Arène enrichie** : pool de lumière sur le parquet, arcs de corner réalistes,
+  gradins avec spectateurs (corps + têtes), tribune côté caméra, murs d'enceinte,
+  bancs sombres et ruban de club sur le mur du fond.
+- **Repère du porteur** : le nom du joueur au ballon ou de l'acteur de l'action
+  s'affiche au-dessus de son numéro.
+- **Barre de match lisible** : commandes sur deux rangées compactes (flux +
+  vitesse, puis coach), sélecteur Texte/2D/3D et caméra déplacés dans l'en-tête
+  du terrain ; aucun texte tronqué en 1360×900 comme en 1600×1000.
 - **HUD 3D** : phase de construction, action en cours, popup de but et score
   restent lisibles par-dessus la scène ; lecture seule stricte de `match_state`.
 - **Choix Texte / 2D / 3D** : dans **Options → Apparence → Affichage du match**
