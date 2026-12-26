@@ -10304,3 +10304,60 @@ Nouveau `tests/test_pitch_tactics.py` :
 - `data/error.log` : **0 octet**.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe HW - Entraînement visuel, homogénéité des pages et temps pour évoluer (26/12/2026)
+
+### 1) ENTRAÎNEMENT SIMPLE ET VISUEL
+- **Calendrier compact** : les 14 cases ne sont plus de grands blocs vides.
+  Chaque jour affiche un atelier coloré, une barre d'intensité, le match
+  éventuel et un état lisible (FAIT / Légère / Normale / Intense / Libre).
+- **Bandeau de charge** : 14 barres sur une quinzaine (couleur = atelier,
+  hauteur = intensité, or = match) pour lire la semaine d'un seul coup d'œil.
+- **Aperçu du jour** : avant de programmer, l'éditeur affiche qualité estimée,
+  fatigue, risque de blessure et niveau du centre d'entraînement.
+- **Centre d'entraînement visible** : niveau /8, qualité des séances, vitesse
+  de base, effet du préparateur et bonus U18 sont rappelés dans l'en-tête et
+  sur les onglets INDIVIDUEL et PROGRESSION.
+- **Cartes joueurs** : barre niveau / potentiel, étoiles vectorielles, marge
+  restante et estimation `≈ X sem. pour +1 pt` / `≈ X mois pour +1 niveau`.
+- Plus de doublon de dates entre l'en-tête et le calendrier, plus de
+  « plafond atteint » répété deux fois sur une même carte.
+
+### 2) COHÉRENCE CENTRE / POTENTIEL / TEMPS
+- Nouveaux helpers `training_center_profile`, `estimate_player_development`
+  et `format_development_eta` : ils reprennent les MÊMES facteurs que le
+  moteur (`process_player_development` et `apply_training_schedule`) :
+  âge, marge avant potentiel, moral, temps de jeu, centre de formation,
+  préparateur, focus individuel et séances programmées de la semaine.
+- Le niveau du centre accélère réellement l'estimation (niv. 1 → 0 %,
+  niv. 8 → +69 % de vitesse de base) et la qualité des séances (≈ 70 → 85).
+- Un joueur proche du plafond affiche « plafond atteint » sans fausse promesse.
+- **Correction** : une nouvelle carrière ne pénalise plus les joueurs pour
+  « inactivité » dès le jour 1. Le compteur d'inactivité démarre au premier
+  contrôle ; les pertes n'arrivent qu'après 14 jours sans entraînement.
+
+### 3) TOUTES LES PAGES : HOMOGÈNES ET SANS DOUBLONS
+- Feuille de style dédoublonnée (HeroPanel / Panel / KPI / listes) et états
+  hover / focus / pressed cohérents sur boutons, tableaux et listes.
+- Transitions de page adoucies (130 ms) et immédiates hors écran pour des
+  tests/captures déterministes.
+- **Finances** : plus de « -0 € » ni de « +0 € » dans les cartes et catégories.
+- **Mercato** : largeurs de colonnes encadrées (lisibilité des noms, postes et
+  en-têtes) sans barre horizontale, même avec un ancien en-tête mémorisé ;
+  joueurs libres affichés « GRATUIT ».
+- **Calendrier** : l'affiche avant-match est plus visuelle (affiche centrale
+  DOM / VS / EXT, date et compétition).
+
+### 4) TESTS ET LIVRAISON
+- Nouveau `tests/test_training_visuals.py` : centre, potentiel, âge, focus,
+  séances, plafond, calendrier compact, ETA sur les cartes, absence de
+  pénalité d'inactivité au jour 1.
+- Nouveau `tests/test_interface_polish.py` : CSS sans doublon, finances,
+  colonnes du mercato, transitions et aperçu calendrier.
+- Suite complète : **105 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures : `apercu_training_page.png`, `apercu_entrainement_individuel.png`,
+  `apercu_entrainement_progression.png`, `apercu_interface_transferts.png`,
+  `apercu_interface_finances.png`, `apercu_interface_direction.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

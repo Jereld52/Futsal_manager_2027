@@ -703,13 +703,13 @@ QDialog { background: #0b111b; }
 
 QLabel { background-color: transparent; }
 
-QFrame#HeroPanel, QFrame#Panel, QFrame#KPI, QFrame#PlayerSection { border-radius: 14px; }
+QFrame#HeroPanel, QFrame#Panel, QFrame#KPI, QFrame#PlayerSection, QFrame#DayPanel, QFrame#FixtureCard, QFrame#MatchBanner, QFrame#NegotiationPanel, QFrame#LaunchPanel { border-radius: 12px; }
 
 QFrame#HeroPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #172538,stop:1 #101923); border: 1px solid #38506a; }
 
-QFrame#Panel { background: #101a26; border: 1px solid #25384c; }
+QFrame#Panel { background:#121a23; border:1px solid #263442; }
 
-QFrame#KPI { background: #142233; border: 1px solid #2b4258; }
+QFrame#KPI { background:#141d27; border:1px solid #2a3744; }
 
 QFrame#PlayerSection { background: #0e1925; border: 1px solid #294158; }
 
@@ -725,23 +725,17 @@ QScrollArea { background:transparent; border:0; }
 
 QFrame#Sidebar { background:#0e141c; border-right:1px solid #26313d; }
 
-QFrame#Panel { background:#121a23; border:1px solid #263442; border-radius:10px; }
+QFrame#DayPanel { background:#121b22; border:1px solid #2a4a40; }
 
-QFrame#DayPanel { background:#121b22; border:1px solid #2a4a40; border-radius:10px; }
+QFrame#FixtureCard { background:#151e29; border:1px solid #354352; }
 
-QFrame#HeroPanel { background:#171e29; border:1px solid #34394b; border-radius:11px; }
+QFrame#MatchBanner { background:#101825; border:1px solid #2b3a52; }
 
-QFrame#FixtureCard { background:#151e29; border:1px solid #354352; border-radius:11px; }
+QFrame#MatchBannerSlot { background:#111a2b; border:1px dashed #253247; }
 
-QFrame#MatchBanner { background:#101825; border:1px solid #2b3a52; border-radius:12px; }
+QFrame#NegotiationPanel { background:#141c26; border:1px solid #2b3947; }
 
-QFrame#MatchBannerSlot { background:#111a2b; border:1px dashed #253247; border-radius:8px; }
-
-QFrame#NegotiationPanel { background:#141c26; border:1px solid #2b3947; border-radius:9px; }
-
-QFrame#LaunchPanel { background:#121923; border:1px solid #35404c; border-radius:14px; }
-
-QFrame#KPI { background:#141d27; border:1px solid #2a3744; border-radius:9px; }
+QFrame#LaunchPanel { background:#121923; border:1px solid #35404c; }
 
 QLabel#BadgeBig { font-size:30pt; color:#b4cbbd; }
 
@@ -769,6 +763,10 @@ QPushButton { background:#19232d; color:#e5ebf2; border:1px solid #30404d; borde
 
 QPushButton:hover { background:#212e3a; border-color:#5a7194; }
 
+QPushButton:pressed { background:#18232d; }
+
+QPushButton:focus { border-color:#6d88ad; }
+
 QPushButton#NavButton { background:transparent; border:0; padding:9px 8px; color:#aeb9c5; min-height:30px; }
 
 QPushButton#NavButton:checked { background:#202a34; border-left:3px solid #8497b4; color:#f0eefb; }
@@ -779,11 +777,19 @@ QPushButton#Primary { background:#3d4f6b; color:#eef3fa; border:1px solid #5a719
 
 QPushButton#Primary:hover { background:#4a5f7d; border-color:#6d88ad; }
 
+QPushButton#Primary:pressed { background:#33445d; }
+
+QPushButton#TileButton:pressed { background:#141d27; }
+
+QPushButton#ContinueMain:pressed { background:#35465f; }
+
 QPushButton:disabled { color:#74808c; background:#151c24; border-color:#252f39; }
 
 QTableWidget { background:transparent; alternate-background-color:#141d26; gridline-color:transparent; border:0; selection-background-color:#293446; outline:0; }
 
 QTableWidget::item { padding:7px 6px; border-bottom:1px solid #202a34; }
+
+QTableWidget::item:hover { background:#1b2838; }
 
 QTableWidget::item:selected { background:#293446; color:#ffffff; }
 
@@ -796,6 +802,8 @@ QTableWidget#SquadTable::item:selected { background:#293446; color:#ffffff; }
 QListWidget { background:#111922; color:#e5ebf2; border:1px solid #293542; border-radius:8px; outline:0; }
 
 QListWidget::item { padding:8px 7px; border-bottom:1px solid #202a34; }
+
+QListWidget::item:hover { background:#1a2432; }
 
 QListWidget::item:selected { background:#202a35; border-left:3px solid #8497b4; }
 
@@ -819,7 +827,7 @@ QTabWidget::tab-bar { background:transparent; }
 
 QComboBox:on { background:#151e28; }
 
-QComboBox QAbstractItemView { background:#101a26; alternate-background-color:#101a26; }
+QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled { color:#74808c; background:#121922; border-color:#252f39; }
 
 QComboBox QAbstractItemView::item { background:transparent; }
 
@@ -4536,6 +4544,139 @@ def row_get(row,key,default=None):
 
 
 
+def training_center_profile(conn):
+    """Niveau et effets réels du centre d'entraînement (miroir du moteur).
+
+    Les mêmes facteurs que `process_player_development` et
+    `apply_training_schedule` sont exposés ici pour que l'interface reste
+    cohérente avec ce qui est réellement appliqué en jeu."""
+    try:
+        fac=conn.execute("SELECT youth_level,medical_level FROM facility WHERE id=1").fetchone()
+    except Exception:
+        fac=None
+    youth=max(1,min(8,int((fac["youth_level"] if fac else 1) or 1)))
+    medical=max(1,min(8,int((fac["medical_level"] if fac else 1) or 1)))
+    try:
+        acad_open=bool(academy_unlocked(conn))
+    except Exception:
+        acad_open=False
+    try:
+        dev_bonus=float(academy_dev_bonus(conn).get("growth",0.0) or 0.0)
+    except Exception:
+        dev_bonus=0.0
+    prep_hired=False; prep_level=1
+    try:
+        row=conn.execute("SELECT value FROM meta WHERE key='preparateur_physique_hired'").fetchone()
+        prep_hired=bool(row and str(row["value"])=="1")
+        rows=conn.execute("SELECT value FROM meta WHERE key IN ('preparateur_physique_hired_level','preparateur_physique_level')").fetchall()
+        vals=[int(r["value"] or 1) for r in rows if str(r["value"] or "").strip()]
+        if vals: prep_level=max(1,min(5,max(vals)))
+    except Exception:
+        pass
+    academy_factor=0.55+0.06*youth
+    u18_factor=min(2.4,1.0+0.10*max(0,youth-1)+dev_bonus) if acad_open else 0.0
+    prep_factor=(1.0+0.10*prep_level) if prep_hired else 0.85
+    quality_expected=max(40.0,min(100.0,68.5+2.0*youth+medical))
+    base_speed_pct=int(round((academy_factor/0.61-1.0)*100))
+    return {"youth_level":youth,"medical_level":medical,"academy_open":acad_open,
+            "dev_bonus":dev_bonus,"prep_hired":prep_hired,"prep_level":prep_level,
+            "academy_factor":academy_factor,"u18_factor":u18_factor,
+            "prep_factor":prep_factor,"quality_expected":quality_expected,
+            "base_speed_pct":base_speed_pct}
+
+
+def _training_session_plan(activity,focus=""):
+    """Plan d'attributs d'une séance, identique à `apply_training_schedule`."""
+    plans={"Technique":(("technique",.62),("passing",.38)),
+           "Finition":(("finishing",.64),("technique",.36)),
+           "Défense":(("defense",.62),("stamina",.38)),
+           "Physique":(("stamina",.72),("defense",.28)),
+           "Tactique":(("passing",.58),("defense",.42))}
+    plan=list(plans.get(str(activity or ""),(("passing",.58),("defense",.42))))
+    focus=str(focus or "").strip()
+    if focus:
+        plan=[(a,w*(2.2 if a==focus else 1.0)) for a,w in plan]
+        if focus not in [a for a,_w in plan]:
+            plan.append((focus,.40))
+    return plan
+
+
+def estimate_player_development(player,center,points=0.0,trained=True,mentor=False,sessions=None,focus=""):
+    """Estime la progression réelle d'un joueur avec les facteurs du moteur.
+
+    Combine le développement hebdomadaire continu et les séances programmées.
+    Retourne la marge restante, les points attendus par semaine et le temps
+    estimé avant le prochain point d'attribut et le prochain niveau."""
+    age=int(row_get(player,"age",24) or 24)
+    level=float(player_level_from_row(player))
+    potential=float(player_potential_from_row(player))
+    room=max(0.0,potential-level)
+    capped=room<=0.4
+    youth=int(center.get("youth_level",1) or 1)
+    age_growth=1.45 if age<=18 else 1.15 if age<=21 else 0.85 if age<=25 else 0.50 if age<=28 else 0.20 if age<=31 else 0.0
+    room_factor=max(0.30,min(1.9,0.35+0.32*room))
+    matches=int(row_get(player,"season_matches",0) or 0)
+    play_factor=0.72+0.28*min(1.0,matches/10.0)
+    train_factor=1.15 if trained else 0.80
+    morale_factor=0.82+0.30*(int(row_get(player,"morale",60) or 60)/100.0)
+    academy_factor=float(center.get("academy_factor",0.55+0.06*youth))
+    if age<18:
+        academy_factor*=1.0+0.10*max(0,youth-1)
+    weekly=0.95*age_growth*room_factor*play_factor*train_factor*morale_factor*academy_factor
+    if age<=21 and mentor:
+        weekly*=1.06
+    if age<=20 and room>=4:
+        weekly*=1.30
+    if age_growth<=0:
+        weekly=0.0
+    focus_key=str(focus or row_get(player,"training_focus","") or "").strip()
+    if focus_key:
+        weekly*=1.04
+    session_points=0.0
+    if sessions and not capped:
+        headroom=min(1.0,0.35+0.65*max(1,int(round(potential-level)))/4.0)
+        quality=float(center.get("quality_expected",68.5))
+        cap=int(round(potential))*5
+        for activity,intensity in sessions:
+            if str(activity or "") in ("Repos","Récupération",""):
+                continue
+            plan=_training_session_plan(activity,focus_key)
+            growth_factor=float(center.get("prep_factor",0.85))
+            if age<18 and center.get("u18_factor"):
+                growth_factor=max(growth_factor,float(center["u18_factor"]))
+            for attr,weight in plan:
+                if int(row_get(player,attr,0) or 0)>=cap:
+                    continue
+                session_points+=training_growth_probability(quality,intensity,weight,age,headroom,growth_factor)
+    total_weekly=max(0.0,weekly+session_points)
+    weeks_point=None
+    if total_weekly>0 and not capped:
+        need=max(0.05,1.0-float(points or 0.0))
+        weeks_point=max(1,int(math.ceil(need/total_weekly)))
+    weeks_star=None
+    if total_weekly>0 and room>=1.0:
+        n_attrs=6 if str(row_get(player,"position",""))=="Gardien" else 5
+        weeks_star=max(1,int(math.ceil((5.0*n_attrs)/total_weekly)))
+    return {"level":level,"potential":potential,"room":room,"capped":capped,
+            "weekly_points":weekly,"session_points":session_points,
+            "total_weekly":total_weekly,"weeks_to_point":weeks_point,
+            "weeks_to_star":weeks_star,"age":age,"focus":focus_key}
+
+
+def format_development_eta(weeks):
+    """Texte lisible et honnête pour un nombre de semaines estimé."""
+    if weeks is None:
+        return "—"
+    weeks=int(weeks)
+    if weeks<=1:
+        return "cette semaine"
+    if weeks<=8:
+        return f"≈ {weeks} sem."
+    months=weeks/4.33
+    if months<12:
+        return f"≈ {months:.0f} mois" if months>=2 else "≈ 1 mois"
+    years=months/12.0
+    return f"≈ {years:.1f} an" + ("s" if years>=2 else "")
 
 
 def compute_fair_salary(level,division,age=25,potential=None):
@@ -4665,10 +4806,10 @@ POSTMATCH_ANSWERS={
 }
 
 MARKET_COLUMN_SPECS=(
-    ("state","ÉTAT",48),("number","N°",28),("name","JOUEUR",150),("club","CLUB",120),
-    ("position","POSTE",60),("age","ÂGE",36),("nationality","NAT.",50),("level","NIV.",72),
-    ("potential","POT.",80),("form","FORME",48),("contract","CONTRAT",56),
-    ("value","VALEUR",86),("league","LIGUE",48),("salary","SALAIRE",68),("scout","SCOUT",46),("moral","MORAL",44),
+    ("state","ÉTAT",62),("number","N°",34),("name","JOUEUR",154),("club","CLUB",126),
+    ("position","POSTE",92),("age","ÂGE",42),("nationality","NAT.",56),("level","NIV.",80),
+    ("potential","POT.",88),("form","FORME",60),("contract","CONTRAT",70),
+    ("value","VALEUR",90),("league","LIGUE",60),("salary","SALAIRE",76),("scout","SCOUT",58),("moral","MORAL",58),
 )
 
 MARKET_POSITION_FACTOR={"Gardien":0.85,"Défenseur":0.95,"Universel":1.0,"Pivot":1.08,"Ailier":1.12}
@@ -8219,7 +8360,7 @@ class TicketDemandView(QWidget):
 
 
 class TrainingDayCell(QFrame):
-    """Case du calendrier mensuel : jour, match et séance."""
+    """Case compacte du calendrier : jour, atelier coloré, match et intensité."""
 
     clicked=Signal(str)
 
@@ -8230,28 +8371,33 @@ class TrainingDayCell(QFrame):
         super().__init__(parent)
         self.date_iso=str(date_iso or ""); self.day_number=int(day_number or 0)
         self.setObjectName("TrainingDayCell")
-        self.setMinimumHeight(96); self.setMinimumWidth(0); self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        self.setMinimumHeight(86); self.setMaximumHeight(104)
+        self.setMinimumWidth(0); self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor if self.date_iso else Qt.ArrowCursor)
-        root=QVBoxLayout(self); root.setContentsMargins(8,5,8,5); root.setSpacing(2)
+        root=QVBoxLayout(self); root.setContentsMargins(8,6,8,6); root.setSpacing(3)
         head=QHBoxLayout(); head.setSpacing(4)
         self.day_label=QLabel(str(self.day_number) if self.day_number else "")
-        self.day_label.setStyleSheet("font-size:12.5pt;font-weight:1000;color:#e2eaf4;")
+        self.day_label.setStyleSheet("font-size:13pt;font-weight:1000;color:#e8f0f9;")
         head.addWidget(self.day_label); head.addStretch()
         self.match_label=QLabel(""); self.match_label.setMinimumWidth(0)
-        self.match_label.setStyleSheet("font-size:6.5pt;font-weight:900;color:#d9b46a;letter-spacing:.5px;")
+        self.match_label.setStyleSheet("font-size:6pt;font-weight:900;color:#ffd98a;background:#2a2114;"
+                                       "border:1px solid #5a4526;border-radius:5px;padding:1px 5px;")
         head.addWidget(self.match_label); root.addLayout(head)
-        self.match_text=QLabel(""); self.match_text.setWordWrap(True); self.match_text.setMinimumWidth(0)
-        self.match_text.setStyleSheet("font-size:8.5pt;font-weight:700;color:#d9b46a;")
-        root.addWidget(self.match_text)
-        self.session_label=QLabel(""); self.session_label.setWordWrap(True); self.session_label.setMinimumWidth(0)
-        self.session_label.setStyleSheet("font-size:9.5pt;font-weight:900;color:#dbe7f4;")
-        root.addStretch(1)
+        self.session_label=QLabel(""); self.session_label.setMinimumWidth(0)
+        self.session_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.session_label.setAlignment(Qt.AlignLeft|Qt.AlignVCenter)
         root.addWidget(self.session_label)
+        self.match_text=QLabel(""); self.match_text.setWordWrap(True); self.match_text.setMinimumWidth(0)
+        self.match_text.setStyleSheet("font-size:7.5pt;font-weight:800;color:#e6c27a;")
+        root.addWidget(self.match_text)
         root.addStretch(1)
         foot=QHBoxLayout(); foot.setSpacing(4)
         self.status_label=QLabel(""); self.status_label.setMinimumWidth(0)
         self.status_label.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;")
         foot.addWidget(self.status_label); foot.addStretch()
+        self.intensity_bar=QFrame(); self.intensity_bar.setFixedHeight(3); self.intensity_bar.setFixedWidth(0)
+        self.intensity_bar.setStyleSheet("background:#6f8fb5;border-radius:2px;")
+        foot.addWidget(self.intensity_bar)
         root.addLayout(foot)
         self._style("","",False)
 
@@ -8261,41 +8407,104 @@ class TrainingDayCell(QFrame):
             return
         accent=self.ACTIVITY_COLORS.get(activity,"#2b3d55")
         if state=="selected":
-            self.setStyleSheet(f"QFrame#TrainingDayCell{{background:#172639;border:1px solid #6f8fb5;border-left:3px solid {accent};border-radius:9px;}}")
+            self.setStyleSheet(f"QFrame#TrainingDayCell{{background:#172639;border:1px solid #6f8fb5;border-left:3px solid {accent};border-radius:10px;}}")
         elif state=="today":
-            self.setStyleSheet(f"QFrame#TrainingDayCell{{background:#121f30;border:1px solid #46617f;border-left:3px solid #7fa4c9;border-radius:9px;}}")
+            self.setStyleSheet(f"QFrame#TrainingDayCell{{background:#121f30;border:1px solid #46617f;border-left:3px solid #7fa4c9;border-radius:10px;}}")
         elif match:
-            self.setStyleSheet("QFrame#TrainingDayCell{background:#171b1c;border:1px solid #4a3d28;border-left:3px solid #a8865a;border-radius:9px;}")
+            self.setStyleSheet("QFrame#TrainingDayCell{background:#171b1c;border:1px solid #4a3d28;border-left:3px solid #a8865a;border-radius:10px;}")
         elif activity:
-            self.setStyleSheet(f"QFrame#TrainingDayCell{{background:#0f1926;border:1px solid #24344a;border-left:3px solid {accent};border-radius:9px;}}")
+            self.setStyleSheet(f"QFrame#TrainingDayCell{{background:#0f1926;border:1px solid #24344a;border-left:3px solid {accent};border-radius:10px;}}")
         else:
-            self.setStyleSheet("QFrame#TrainingDayCell{background:#0e1724;border:1px solid #22324a;border-radius:9px;}")
+            self.setStyleSheet("QFrame#TrainingDayCell{background:#0d1622;border:1px dashed #22324a;border-radius:10px;}")
 
     def set_data(self,match_text="",match_tag="",session="",intensity="",completed=False,selected=False,is_today=False,readonly=False):
         self.match_label.setText(match_tag); self.match_label.setVisible(bool(match_tag))
         self.match_text.setText(match_text); self.match_text.setVisible(bool(match_text))
+        _ilabel={"Faible":"Légère","Normale":"Normale","Élevée":"Intense"}.get(intensity,intensity or "")
         if session:
-            self.session_label.setText(session)
-            self.session_label.setStyleSheet(f"font-size:8.5pt;font-weight:900;color:{'#8fc4a8' if completed else '#dbe7f4'};")
-            _ilabel={"Faible":"Légère","Normale":"Normale","Élevée":"Intense"}.get(intensity,intensity or "")
+            accent=self.ACTIVITY_COLORS.get(session,"#6f8fb5")
+            if completed:
+                fg="#b9f0d0"; bg="#12251c"; border="#2f6b4c"
+            else:
+                fg="#eaf2fb"; bg=QColor(accent).darker(300).name(); border=accent
+            self.session_label.setText(str(session).upper())
+            self.session_label.setStyleSheet(f"font-size:7.5pt;font-weight:900;color:{fg};background:{bg};"
+                                             f"border:1px solid {border};border-radius:6px;padding:2px 6px;")
             if completed:
                 self.status_label.setText("FAIT")
                 self.status_label.setStyleSheet("font-size:6.5pt;font-weight:900;color:#8fc4a8;")
+                self.intensity_bar.setStyleSheet("background:#7de0aa;border-radius:2px;")
+                self.intensity_bar.setFixedWidth(42)
             else:
                 self.status_label.setText(_ilabel)
-                self.status_label.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;")
+                self.status_label.setStyleSheet("font-size:6.5pt;font-weight:900;color:#8fa4bf;")
+                self.intensity_bar.setStyleSheet(f"background:{accent};border-radius:2px;")
+                self.intensity_bar.setFixedWidth({"Faible":14,"Normale":28,"Élevée":42}.get(intensity,28))
+            self.intensity_bar.setVisible(True)
         else:
-            self.session_label.setText("Aucune séance")
-            self.session_label.setStyleSheet("font-size:8.5pt;font-weight:700;color:#8b9cb5;")
-            self.session_label.setStyleSheet("font-size:8.5pt;font-weight:700;color:#5f7088;")
+            self.session_label.setText("Libre")
+            self.session_label.setStyleSheet("font-size:7.5pt;font-weight:700;color:#5f7088;background:transparent;border:0;padding:2px 0;")
             self.status_label.setText("")
+            self.intensity_bar.setVisible(False)
         state="selected" if selected else ("today" if is_today else "")
         self._style(state,session,bool(match_text))
+        tip=[]
+        if self.date_iso: tip.append(fmt_date_fr(self.date_iso))
+        if match_text: tip.append(f"{match_tag or 'MATCH'} : {match_text}")
+        if session: tip.append(f"{session} ({_ilabel or 'Normale'})" + (" — terminé" if completed else ""))
+        elif not match_text: tip.append("Aucune séance planifiée")
+        self.setToolTip(" • ".join(tip))
 
     def mousePressEvent(self,event):
         if self.date_iso:
             self.clicked.emit(self.date_iso)
         super().mousePressEvent(event)
+
+
+class TrainingLoadStrip(QWidget):
+    """Bandeau visuel : charge des 14 jours (couleur = atelier, hauteur = intensité)."""
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.days=[]
+        self.setFixedHeight(46)
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+
+    def set_days(self,days):
+        self.days=list(days or []); self.update()
+
+    def paintEvent(self,event):
+        p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        try:
+            w=self.width(); h=self.height()
+            if w<20 or h<10 or not self.days: return
+            n=len(self.days); gap=4.0; bar_w=max(4.0,(w-gap*(n-1))/n)
+            base_y=h-14.0
+            p.setPen(Qt.NoPen)
+            for i,d in enumerate(self.days):
+                x=i*(bar_w+gap)
+                activity=str(d.get("activity") or "")
+                intensity=str(d.get("intensity") or "Normale")
+                completed=bool(d.get("completed")); match=bool(d.get("match"))
+                if activity in ("Repos","Récupération"):
+                    load=0.18 if activity=="Repos" else 0.32
+                elif activity:
+                    load={"Faible":0.48,"Normale":0.72,"Élevée":1.0}.get(intensity,0.72)
+                else:
+                    load=0.0
+                p.setBrush(QColor("#162233")); p.drawRoundedRect(QRectF(x,6,bar_w,base_y-6),3,3)
+                if match:
+                    p.setBrush(QColor("#d9b46a")); p.drawRoundedRect(QRectF(x,6,bar_w,base_y-6),3,3)
+                elif activity:
+                    col=QColor(TrainingDayCell.ACTIVITY_COLORS.get(activity,"#6f8fb5"))
+                    if completed: col=QColor("#7de0aa")
+                    p.setBrush(col)
+                    bh=max(4.0,(base_y-6)*load)
+                    p.drawRoundedRect(QRectF(x,base_y-bh,bar_w,bh),3,3)
+                p.setPen(QColor("#8fa4bf")); f=QFont(self.font()); f.setPixelSize(8); f.setBold(True); p.setFont(f)
+                p.drawText(QRectF(x,base_y+2,bar_w,12),Qt.AlignHCenter|Qt.AlignTop,str(d.get("day") or ""))
+        finally:
+            p.end()
 
 
 class TrainingFortnightCalendar(QWidget):
@@ -8309,15 +8518,19 @@ class TrainingFortnightCalendar(QWidget):
 
     def __init__(self,parent=None):
         super().__init__(parent)
-        root=QVBoxLayout(self); root.setContentsMargins(0,0,0,0); root.setSpacing(8)
-        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+        root=QVBoxLayout(self); root.setContentsMargins(0,0,0,0); root.setSpacing(6)
+        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Preferred)
         self.setMaximumWidth(1500)
         self.window_start=None
         head=QHBoxLayout(); head.setSpacing(6)
-        self.month_label=QLabel("—"); self.month_label.setStyleSheet("font-size:13pt;font-weight:1000;color:#eef4fb;letter-spacing:.6px;")
+        self.month_label=QLabel("2 SEMAINES"); self.month_label.setStyleSheet("font-size:12pt;font-weight:1000;color:#eef4fb;letter-spacing:.6px;")
         head.addWidget(self.month_label)
-        legend=QLabel("● MATCH    ● SÉANCE    ● FAIT")
-        legend.setStyleSheet("font-size:7pt;font-weight:800;color:#8b9cb5;letter-spacing:.5px;")
+        legend=QLabel('<span style="color:#d9b46a">●</span> MATCH &nbsp; '
+                      '<span style="color:#6f8fb5">●</span> SÉANCE &nbsp; '
+                      '<span style="color:#7de0aa">●</span> FAIT &nbsp; '
+                      '<span style="color:#647084">●</span> REPOS')
+        legend.setTextFormat(Qt.RichText)
+        legend.setStyleSheet("font-size:7pt;font-weight:800;color:#8b9cb5;letter-spacing:.4px;")
         head.addWidget(legend); head.addStretch()
         self.prev_btn=QPushButton("‹"); self.prev_btn.setObjectName("TileButton"); self.prev_btn.setFixedSize(34,30)
         self.today_btn=QPushButton("AUJOURD'HUI"); self.today_btn.setObjectName("TileButton"); self.today_btn.setMinimumHeight(30)
@@ -8328,11 +8541,13 @@ class TrainingFortnightCalendar(QWidget):
         self.day_labels=[]
         for _ in range(7):
             lab=QLabel(""); lab.setAlignment(Qt.AlignCenter)
-            lab.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;padding:4px 2px;")
+            lab.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;padding:2px 2px;")
             days.addWidget(lab,1); self.day_labels.append(lab)
         root.addLayout(days)
         self.grid=QGridLayout(); self.grid.setSpacing(5); self.grid.setContentsMargins(0,0,0,0)
         root.addLayout(self.grid)
+        self.load_strip=TrainingLoadStrip()
+        root.addWidget(self.load_strip)
         self.cells=[]
 
     def build(self,sessions,fixtures,pending,selected_date,current_date,window_start=None):
@@ -8362,8 +8577,8 @@ class TrainingFortnightCalendar(QWidget):
         for col,label in enumerate(self.day_labels):
             label.setText(self.WEEKDAYS_FR[(start.weekday()+col)%7])
         self.prev_btn.setEnabled(start>today)
-        self.month_label.setText("2 SEMAINES  •  %02d %s → %02d %s %d" % (
-            start.day,self.MONTHS_FR[start.month-1],end.day,self.MONTHS_FR[end.month-1],end.year))
+        self.month_label.setText("2 SEMAINES")
+        strip_days=[]
         for row in range(2):
             for col in range(7):
                 day=start+timedelta(days=row*7+col)
@@ -8394,8 +8609,11 @@ class TrainingFortnightCalendar(QWidget):
                 cell.clicked.connect(self.day_selected.emit)
                 self.grid.addWidget(cell,row,col)
                 self.cells.append(cell)
-            self.grid.setRowStretch(row,1)
+                strip_days.append({"day":day.day,"activity":activity,"intensity":intensity,
+                                   "completed":completed,"match":bool(fixture)})
+            self.grid.setRowStretch(row,0)
         for col in range(7): self.grid.setColumnStretch(col,1)
+        self.load_strip.set_days(strip_days)
 
 
 class TrainingWorkshopList(QListWidget):
@@ -19376,7 +19594,19 @@ class MainWindow(QMainWindow):
 
             self.calendar_report_score.setText("À VENIR")
 
-            self.calendar_report_browser.setHtml(f"<div style='font-family:Segoe UI;color:#bac6d9;padding:20px'><h2 style='color:#e7dcff'>Prochain rendez-vous</h2><p>{html.escape(fixture['home_name'])} reçoit {html.escape(fixture['away_name'])}.</p><p>Prépare ton cinq, ajuste la tactique et consulte le rapport après le coup de sifflet final.</p></div>")
+            _ftype=str(fixture["fixture_type"] or "championship") if "fixture_type" in fixture.keys() else "championship"
+            _comp="AMICAL" if _ftype=="friendly" else "COUPE" if _ftype=="cup" else "CHAMPIONNAT"
+            _fdate=fmt_date_fr(str(fixture["fixture_date"] or ""))
+            self.calendar_report_browser.setHtml(
+                f"<div style='font-family:Segoe UI;padding:18px;color:#bac6d9'>"
+                f"<div style='text-align:center;color:#8fa4bf;font-size:9pt;font-weight:900;letter-spacing:1.2px'>PROCHAIN RENDEZ-VOUS</div>"
+                f"<table width='100%' cellspacing='0' cellpadding='12' style='margin-top:10px;background:#101b2a;border:1px solid #2b4258'>"
+                f"<tr><td align='right' style='font-size:15pt;font-weight:800;color:#eef4ff'>{html.escape(str(fixture['home_name']))}</td>"
+                f"<td align='center' style='font-size:11pt;font-weight:900;color:#ffd166'>VS</td>"
+                f"<td align='left' style='font-size:15pt;font-weight:800;color:#eef4ff'>{html.escape(str(fixture['away_name']))}</td></tr>"
+                f"</table>"
+                f"<p align='center' style='color:#8fa4bf;margin-top:10px'>{html.escape(_fdate)}  •  {_comp}</p>"
+                f"<p style='margin-top:14px'>Prépare ton cinq, ajuste la tactique et consulte le rapport après le coup de sifflet final.</p></div>")
 
 
 
@@ -19565,6 +19795,23 @@ class MainWindow(QMainWindow):
         self.training_hero_hint.setStyleSheet("font-size:7pt;color:#7f93ad;")
         hero_text.addWidget(self.training_hero_hint); hv.addLayout(hero_text,1)
 
+        center_chip=QFrame(); center_chip.setObjectName("TrainingCenterChip"); center_chip.setFixedWidth(196)
+        center_chip.setStyleSheet("QFrame#TrainingCenterChip{background:#0e1a28;border:1px solid #2b4258;border-radius:10px;}")
+        cc=QVBoxLayout(center_chip); cc.setContentsMargins(10,4,10,4); cc.setSpacing(2)
+        cc_top=QHBoxLayout(); cc_top.setSpacing(6)
+        self.training_center_label=QLabel("CENTRE D'ENTRAÎNEMENT")
+        self.training_center_label.setStyleSheet("font-size:6.2pt;font-weight:900;color:#9fb4ca;letter-spacing:.6px;")
+        self.training_center_value=QLabel("NIV. 1/8")
+        self.training_center_value.setStyleSheet("font-size:7.5pt;font-weight:1000;color:#e8f0f9;")
+        cc_top.addWidget(self.training_center_label); cc_top.addStretch(); cc_top.addWidget(self.training_center_value)
+        cc.addLayout(cc_top)
+        self.training_center_bar=LevelBar(1,8,"#8d83a8"); self.training_center_bar.setFixedWidth(132)
+        cc.addWidget(self.training_center_bar)
+        self.training_center_effect=QLabel("+0 % vitesse de base")
+        self.training_center_effect.setStyleSheet("font-size:6.5pt;color:#8fa4bf;")
+        cc.addWidget(self.training_center_effect)
+        hv.addWidget(center_chip)
+
         actions=QHBoxLayout(); actions.setSpacing(7)
         self.training_preset_combo=QComboBox(); self.training_preset_combo.setMinimumHeight(34); self.training_preset_combo.setMinimumWidth(178)
         self.training_preset_combo.addItem("Semaine de match","match")
@@ -19584,9 +19831,9 @@ class MainWindow(QMainWindow):
         # ---------------- CONTEXTE : STAFF, MATCH, CHARGE, FORME ----------------
         context_row=QHBoxLayout(); context_row.setSpacing(7)
 
-        def context_card(caption, value_color="#e7eef7"):
+        def context_card(caption, value_color="#e7eef7", accent="#3d5a7a"):
             card=QFrame(); card.setObjectName("TrainingContext")
-            card.setStyleSheet("QFrame#TrainingContext{background:#0f1926;border:1px solid #24344a;border-radius:9px;}")
+            card.setStyleSheet(f"QFrame#TrainingContext{{background:#0f1926;border:1px solid #24344a;border-left:3px solid {accent};border-radius:9px;}}")
             card.setMinimumHeight(54); card.setMaximumHeight(62)
             box=QVBoxLayout(card); box.setContentsMargins(9,4,9,4); box.setSpacing(0)
             cap=QLabel(caption); cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;")
@@ -19600,13 +19847,13 @@ class MainWindow(QMainWindow):
             context_row.addWidget(card,1)
             return card,value,detail
 
-        _prep_card,self.training_prep_name,self.training_prep_effect=context_card("PRÉPARATEUR PHYSIQUE","#dce7f4")
+        _prep_card,self.training_prep_name,self.training_prep_effect=context_card("PRÉPARATEUR PHYSIQUE","#dce7f4","#8d83a8")
         self.training_trainer_btn=QPushButton("STAFF"); self.training_trainer_btn.setObjectName("TileButton")
         self.training_trainer_btn.setMaximumHeight(26); self.training_trainer_btn.setMaximumWidth(100)
         self.training_trainer_btn.clicked.connect(lambda:self.show_page(10))
-        _match_card,self.training_next_match,self.training_next_match_detail=context_card("PROCHAIN MATCH","#c3d4e8")
-        _load_card,self.training_kpi_load,self.training_kpi_gain=context_card("CHARGE DE LA SEMAINE","#d9c08a")
-        _form_card,self.training_kpi_form,self.training_kpi_risk=context_card("FORME ET RISQUE","#8fc4a8")
+        _match_card,self.training_next_match,self.training_next_match_detail=context_card("PROCHAIN MATCH","#c3d4e8","#d9b46a")
+        _load_card,self.training_kpi_load,self.training_kpi_gain=context_card("CHARGE DE LA SEMAINE","#d9c08a","#d9c08a")
+        _form_card,self.training_kpi_form,self.training_kpi_risk=context_card("FORME ET RISQUE","#8fc4a8","#8fc4a8")
         self.training_context_panel=QWidget(); self.training_context_panel.setLayout(context_row)
         group_layout.addWidget(self.training_context_panel)
 
@@ -19678,7 +19925,10 @@ class MainWindow(QMainWindow):
         self.training_day_title=QLabel("Sélectionne un jour"); self.training_day_title.setStyleSheet("font-size:10pt;font-weight:1000;color:#e9f0f8;")
         self.training_day_match=QLabel(""); self.training_day_match.setObjectName("Muted"); self.training_day_match.setWordWrap(True)
         self.training_day_status=QLabel(""); self.training_day_status.setObjectName("Muted"); self.training_day_status.setWordWrap(True)
-        info.addWidget(self.training_day_title); info.addWidget(self.training_day_match); info.addWidget(self.training_day_status)
+        self.training_day_preview=QLabel(""); self.training_day_preview.setWordWrap(True)
+        self.training_day_preview.setStyleSheet("font-size:7pt;font-weight:800;color:#9fc3ff;")
+        info.addWidget(self.training_day_title); info.addWidget(self.training_day_match)
+        info.addWidget(self.training_day_status); info.addWidget(self.training_day_preview)
         ed.addLayout(info,2)
         self.training_activity_combo=QComboBox(); self.training_activity_combo.setMinimumHeight(32); self.training_activity_combo.setMinimumWidth(140)
         self.training_activity_combo.addItem("Aucune séance","")
@@ -19687,6 +19937,7 @@ class MainWindow(QMainWindow):
         self.training_intensity_combo=QComboBox(); self.training_intensity_combo.setMinimumHeight(32); self.training_intensity_combo.setMinimumWidth(118)
         self.training_intensity_combo.addItem("Légère","Faible"); self.training_intensity_combo.addItem("Normale","Normale"); self.training_intensity_combo.addItem("Intense","Élevée")
         self.training_activity_combo.currentIndexChanged.connect(self._training_editor_activity_changed)
+        self.training_intensity_combo.currentIndexChanged.connect(self._training_editor_activity_changed)
         def _editor_field(label,widget):
             box=QVBoxLayout(); box.setSpacing(1)
             cap=QLabel(label); cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;")
@@ -19707,6 +19958,20 @@ class MainWindow(QMainWindow):
 
         # -------- INDIVIDUEL --------
         indiv_page=QWidget(); indiv_layout=QVBoxLayout(indiv_page); indiv_layout.setContentsMargins(0,0,0,0); indiv_layout.setSpacing(8)
+
+        self.training_indiv_center_banner=QFrame(); self.training_indiv_center_banner.setObjectName("TrainingCenterBanner")
+        self.training_indiv_center_banner.setStyleSheet("QFrame#TrainingCenterBanner{background:#0f1926;border:1px solid #24344a;border-left:3px solid #8d83a8;border-radius:10px;}")
+        icb=QHBoxLayout(self.training_indiv_center_banner); icb.setContentsMargins(12,6,12,6); icb.setSpacing(10)
+        self.training_indiv_center_title=QLabel("CENTRE D'ENTRAÎNEMENT")
+        self.training_indiv_center_title.setStyleSheet("font-size:7pt;font-weight:900;color:#cbb6ff;letter-spacing:.7px;")
+        self.training_indiv_center_bar=LevelBar(1,8,"#8d83a8"); self.training_indiv_center_bar.setFixedWidth(150)
+        self.training_indiv_center_value=QLabel("NIV. 1/8")
+        self.training_indiv_center_value.setStyleSheet("font-size:8pt;font-weight:1000;color:#e8f0f9;")
+        self.training_indiv_center_hint=QLabel("Plus le centre est haut, plus les points arrivent vite ; le potentiel reste le plafond.")
+        self.training_indiv_center_hint.setStyleSheet("font-size:7pt;color:#8fa4bf;"); self.training_indiv_center_hint.setWordWrap(True)
+        icb.addWidget(self.training_indiv_center_title); icb.addWidget(self.training_indiv_center_bar)
+        icb.addWidget(self.training_indiv_center_value); icb.addWidget(self.training_indiv_center_hint,1)
+        indiv_layout.addWidget(self.training_indiv_center_banner)
 
         def _stat_chip(text,color="#9fb2c8"):
             lab=QLabel(text)
@@ -19752,8 +20017,9 @@ class MainWindow(QMainWindow):
         self.training_indiv_auto=_stat_chip("— AUTO","#8fc4a8")
         self.training_indiv_cap=_stat_chip("— PLAFOND","#e0a07a")
         self.training_indiv_gain=_stat_chip("30 J : +0 PT","#d9b46a")
+        self.training_indiv_eta=_stat_chip("TEMPS MOYEN : —","#8fb7d9")
         for _chip in (self.training_indiv_count,self.training_indiv_manual,self.training_indiv_auto,
-                      self.training_indiv_cap,self.training_indiv_gain):
+                      self.training_indiv_cap,self.training_indiv_gain,self.training_indiv_eta):
             bottom.addWidget(_chip)
         bottom.addStretch(1)
         ib.addLayout(bottom)
@@ -19776,6 +20042,21 @@ class MainWindow(QMainWindow):
 
         # -------- PROGRESSION --------
         prog_page=QWidget(); prog_layout=QVBoxLayout(prog_page); prog_layout.setContentsMargins(0,0,0,0); prog_layout.setSpacing(8)
+
+        self.training_evo_center_banner=QFrame(); self.training_evo_center_banner.setObjectName("TrainingCenterBanner")
+        self.training_evo_center_banner.setStyleSheet("QFrame#TrainingCenterBanner{background:#0f1926;border:1px solid #24344a;border-left:3px solid #8d83a8;border-radius:10px;}")
+        ecb=QHBoxLayout(self.training_evo_center_banner); ecb.setContentsMargins(12,6,12,6); ecb.setSpacing(10)
+        self.training_evo_center_title=QLabel("CENTRE D'ENTRAÎNEMENT")
+        self.training_evo_center_title.setStyleSheet("font-size:7pt;font-weight:900;color:#cbb6ff;letter-spacing:.7px;")
+        self.training_evo_center_bar=LevelBar(1,8,"#8d83a8"); self.training_evo_center_bar.setFixedWidth(150)
+        self.training_evo_center_value=QLabel("NIV. 1/8")
+        self.training_evo_center_value.setStyleSheet("font-size:8pt;font-weight:1000;color:#e8f0f9;")
+        self.training_evo_center_hint=QLabel("Projection : niveau actuel, potentiel et temps estimé avec le centre actuel.")
+        self.training_evo_center_hint.setStyleSheet("font-size:7pt;color:#8fa4bf;"); self.training_evo_center_hint.setWordWrap(True)
+        ecb.addWidget(self.training_evo_center_title); ecb.addWidget(self.training_evo_center_bar)
+        ecb.addWidget(self.training_evo_center_value); ecb.addWidget(self.training_evo_center_hint,1)
+        prog_layout.addWidget(self.training_evo_center_banner)
+
         evo_bar=QFrame(); evo_bar.setObjectName("TrainingToolbar")
         evo_bar.setStyleSheet("QFrame#TrainingToolbar{background:#0f1926;border:1px solid #24344a;border-radius:10px;}")
         eb=QVBoxLayout(evo_bar); eb.setContentsMargins(13,8,13,8); eb.setSpacing(4)
@@ -19800,7 +20081,8 @@ class MainWindow(QMainWindow):
         self.training_evo_kpi_total=self._facility_kpi_chip("POINTS GAGNÉS")
         self.training_evo_kpi_active=self._facility_kpi_chip("EN PROGRESSION")
         self.training_evo_kpi_best=self._facility_kpi_chip("MEILLEURE MONTÉE")
-        for _kpi in (self.training_evo_kpi_total,self.training_evo_kpi_active,self.training_evo_kpi_best):
+        self.training_evo_kpi_eta=self._facility_kpi_chip("TEMPS MOYEN")
+        for _kpi in (self.training_evo_kpi_total,self.training_evo_kpi_active,self.training_evo_kpi_best,self.training_evo_kpi_eta):
             _kpi[0].setMinimumWidth(118); _kpi[0].setMaximumWidth(184); ekpi.addWidget(_kpi[0])
         ekpi.addStretch(1)
         eb.addLayout(ekpi)
@@ -23290,10 +23572,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         mh.setSectionResizeMode(QHeaderView.Interactive)
         for _col,(_key,_label,_w) in enumerate(MARKET_COLUMN_SPECS):
             if _key!="name": mh.resizeSection(_col,_w)
-        mh.resizeSection(2,150)
+        mh.resizeSection(2,154)
+        mh.setMinimumSectionSize(34)
         mh.setSectionResizeMode(2,QHeaderView.Stretch)
         self._market_header_ready=False
         self._restore_market_header_state()
+        QTimer.singleShot(0,self._fit_market_columns)
         self._market_header_ready=True
         self._market_user_resize=False
         mh.sectionPressed.connect(lambda *_: setattr(self,"_market_user_resize",True))
@@ -25926,11 +26210,25 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             return
 
+        # Hors écran (tests, captures) : pas de fondu, la page est lisible immédiatement.
+        try:
+            if QApplication.platformName()=="offscreen": return
+        except Exception:
+            pass
+
         page=self.stack.widget(index)
+
+        try:
+            old=getattr(page,"_reveal_animation",None)
+            if old is not None:
+                try: old.stop()
+                except Exception: pass
+        except Exception:
+            pass
 
         effect=QGraphicsOpacityEffect(page); effect.setOpacity(0.0); page.setGraphicsEffect(effect)
 
-        animation=QPropertyAnimation(effect,b"opacity",page); animation.setDuration(180); animation.setStartValue(0.0); animation.setEndValue(1.0); animation.setEasingCurve(QEasingCurve.OutCubic)
+        animation=QPropertyAnimation(effect,b"opacity",page); animation.setDuration(130); animation.setStartValue(0.0); animation.setEndValue(1.0); animation.setEasingCurve(QEasingCurve.OutCubic)
 
         page._reveal_animation=animation
 
@@ -30164,8 +30462,72 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
     def _restore_market_header_state(self):
         state=(getattr(self,"game_options",{}) or {}).get("market_header_state")
         if not state: return
+        header=self.market_table.horizontalHeader()
         try:
-            self.market_table.horizontalHeader().restoreState(QByteArray.fromHex(str(state).encode("ascii")))
+            header.restoreState(QByteArray.fromHex(str(state).encode("ascii")))
+        except Exception:
+            pass
+        # Lisibilité : les anciennes sauvegardes d'en-tête peuvent avoir des
+        # colonnes trop étroites (noms tronqués) ou trop larges (barre
+        # horizontale). On encadre chaque colonne sans toucher à l'ordre ni
+        # aux colonnes masquées ; l'ajustement à la largeur réelle se fait
+        # après la mise en page (voir `_fit_market_columns`).
+        header.setMinimumSectionSize(34)
+        for index in range(header.count()):
+            item=self.market_table.horizontalHeaderItem(index)
+            label=str(item.text()).strip() if item else ""
+            default_w=MARKET_COLUMN_SPECS[index][2] if index<len(MARKET_COLUMN_SPECS) else 80
+            min_w=self._market_min_width(label,default_w)
+            max_w=max(min_w,int(default_w*1.35))
+            try: current=int(header.sectionSize(index))
+            except Exception: current=default_w
+            header.resizeSection(index,max(min_w,min(max_w,current)))
+        try:
+            header.setSectionResizeMode(2,QHeaderView.Stretch)
+        except Exception:
+            pass
+
+    def _market_min_width(self,label,default_w=80):
+        minimums={"ÉTAT":62,"JOUEUR":134,"CLUB":104,"POSTE":92,"ÂGE":42,"NAT.":56,"NIV.":70,
+                  "POTENTIEL":88,"FORME":60,"CONTRAT":70,"VALEUR":90,"LIGUE":60,"SALAIRE":76,
+                  "SCOUT":58,"MORAL":58}
+        return minimums.get(str(label or "").strip(),max(34,int(default_w*0.8)))
+
+    def _fit_market_columns(self):
+        """Ajuste les largeurs à la largeur réelle du tableau (sans scroll horizontal)."""
+        table=getattr(self,"market_table",None)
+        if table is None: return
+        try:
+            header=table.horizontalHeader()
+            viewport=int(table.viewport().width())-4
+            if viewport<420: return
+            for index in range(header.count()):
+                item=table.horizontalHeaderItem(index)
+                label=str(item.text()).strip() if item else ""
+                default_w=MARKET_COLUMN_SPECS[index][2] if index<len(MARKET_COLUMN_SPECS) else 80
+                min_w=self._market_min_width(label,default_w)
+                max_w=max(min_w,int(default_w*1.35))
+                w=max(min_w,min(max_w,int(header.sectionSize(index))))
+                header.resizeSection(index,w)
+            visible=[i for i in range(header.count()) if not header.isSectionHidden(i)]
+            total=sum(header.sectionSize(i) for i in visible)
+            excess=total-viewport
+            if excess>0:
+                # On réduit d'abord les colonnes les plus larges au-dessus de
+                # leur largeur par défaut, puis les autres jusqu'au minimum.
+                for index in sorted(visible,key=lambda i:header.sectionSize(i),reverse=True):
+                    if index==2: continue
+                    item=table.horizontalHeaderItem(index)
+                    label=str(item.text()).strip() if item else ""
+                    default_w=MARKET_COLUMN_SPECS[index][2] if index<len(MARKET_COLUMN_SPECS) else 80
+                    min_w=self._market_min_width(label,default_w)
+                    w=header.sectionSize(index)
+                    if w<=min_w: continue
+                    cut=min(excess,w-min_w)
+                    if cut>0:
+                        header.resizeSection(index,w-cut); excess-=cut
+                    if excess<=0: break
+            header.setSectionResizeMode(2,QHeaderView.Stretch)
         except Exception:
             pass
 
@@ -30686,7 +31048,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if p["is_free_agent"]:
 
-                value_label = "SANS INDEMNITÉ"; value=0
+                value_label = "GRATUIT"; value=0
 
             else:
 
@@ -33183,7 +33545,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 if p["is_free_agent"]:
 
-                    value_label = "SANS INDEMNITÉ"
+                    value_label = "GRATUIT"
 
                 else:
 
@@ -33927,7 +34289,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.finance_category_table.setItem(r,0,QTableWidgetItem(cat))
 
-                it = QTableWidgetItem(f"{total:+,} €".replace(",", " "))
+                it = QTableWidgetItem((f"{total:+,} €".replace(",", " ")) if total else "0 €")
 
                 it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
@@ -33941,11 +34303,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             net=incomes-expenses
 
-            self.finance_income_card.findChild(QLabel,"BigNumber").setText(f"+{incomes:,} €".replace(","," "))
+            self.finance_income_card.findChild(QLabel,"BigNumber").setText((f"+{incomes:,} €".replace(","," ")) if incomes else "0 €")
 
-            self.finance_expense_card.findChild(QLabel,"BigNumber").setText(f"-{expenses:,} €".replace(","," "))
+            self.finance_expense_card.findChild(QLabel,"BigNumber").setText((f"-{expenses:,} €".replace(","," ")) if expenses else "0 €")
 
-            self.finance_net_card.findChild(QLabel,"BigNumber").setText(f"{net:+,} €".replace(","," "))
+            self.finance_net_card.findChild(QLabel,"BigNumber").setText((f"{net:+,} €".replace(","," ")) if net else "0 €")
 
             if tx:
 
@@ -44047,6 +44409,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.refresh_market_only(reset_page=False)
             self.refresh_scouting_tracker()
             self.refresh_shortlist_tab()
+            QTimer.singleShot(0,self._fit_market_columns)
         except Exception as exc:
             self.log_error("market_page",exc)
 
@@ -44498,6 +44861,102 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         """Attribut principal du développement automatique pour ce poste."""
         return TRAINING_AUTO_ATTRIBUTE.get(str(position or ""),"technique")
 
+    def _training_development_context(self):
+        """Centre, séances de la semaine, points en cours et mentor : une seule lecture."""
+        center={"youth_level":1,"medical_level":1,"academy_open":False,"dev_bonus":0.0,
+                "prep_hired":False,"prep_level":1,"academy_factor":0.61,"u18_factor":0.0,
+                "prep_factor":0.85,"quality_expected":70.5,"base_speed_pct":0}
+        sessions=[]; points={}; mentor=False
+        try:
+            conn=db()
+            center=training_center_profile(conn)
+            try:
+                today=parse_iso(self._career_day()); end=today+timedelta(days=6)
+                plan={}
+                for r in conn.execute("SELECT planned_date,activity_key,focus,intensity FROM training_session "
+                                      "WHERE planned_date BETWEEN ? AND ? AND completed=0 ORDER BY planned_date",
+                                      (today.isoformat(),end.isoformat())).fetchall():
+                    plan[str(r["planned_date"])]=(str(r["activity_key"] or r["focus"] or ""),str(r["intensity"] or "Normale"))
+                for iso,val in (getattr(self,"training_pending",{}) or {}).items():
+                    try:
+                        d=parse_iso(iso)
+                        if today<=d<=end:
+                            act,inten=val
+                            plan[iso]=(str(act or ""),str(inten or "Normale"))
+                    except Exception:
+                        pass
+                sessions=[v for _k,v in sorted(plan.items()) if v[0]]
+            except Exception:
+                sessions=[]
+            try:
+                points={int(r["player_id"]):float(r["points"] or 0.0)
+                        for r in conn.execute("SELECT player_id,points FROM player_dev_progress").fetchall()}
+            except Exception:
+                points={}
+            try:
+                mentor=conn.execute("SELECT 1 FROM player WHERE club_id=1 AND age>=30 "
+                                    "AND (technique+passing+defense+finishing)/4>=65 LIMIT 1").fetchone() is not None
+            except Exception:
+                mentor=False
+            conn.close()
+        except Exception:
+            pass
+        return center,sessions,points,mentor
+
+    def _update_training_center_widgets(self,center):
+        youth=int(center.get("youth_level",1) or 1)
+        pct=int(center.get("base_speed_pct",0) or 0)
+        extra=""
+        if center.get("academy_open") and center.get("u18_factor"):
+            extra+=f" • U18 ×{float(center['u18_factor']):.2f}"
+        if center.get("prep_hired"):
+            extra+=f" • prépa +{int(round((float(center.get('prep_factor',1.0))-1)*100))} %"
+        else:
+            extra+=" • sans prépa -15 %"
+        extra_long=extra.replace("sans prépa","sans préparateur")
+        for attr in ("training_center_value","training_indiv_center_value","training_evo_center_value"):
+            lab=getattr(self,attr,None)
+            if lab is not None: lab.setText(f"NIV. {youth}/8")
+        for attr in ("training_center_bar","training_indiv_center_bar","training_evo_center_bar"):
+            bar=getattr(self,attr,None)
+            if bar is not None: bar.set_state(youth,"#8d83a8" if youth<6 else "#cbb6ff")
+        eff=getattr(self,"training_center_effect",None)
+        if eff is not None:
+            eff.setText(f"{'+' if pct>=0 else ''}{pct} % vitesse{extra}")
+        for attr in ("training_indiv_center_hint","training_evo_center_hint"):
+            lab=getattr(self,attr,None)
+            if lab is not None:
+                lab.setText(f"Qualité des séances ≈ {float(center.get('quality_expected',70)):.0f}/100 • "
+                            f"{'+' if pct>=0 else ''}{pct} % de vitesse de base{extra_long}. "
+                            "Le potentiel reste le plafond ; le temps estimé en tient compte.")
+
+    def _training_update_day_preview(self):
+        lab=getattr(self,"training_day_preview",None)
+        if lab is None: return
+        activity=str(self.training_activity_combo.currentData() or "")
+        intensity=str(self.training_intensity_combo.currentData() or "Normale")
+        try:
+            conn=db(); center=training_center_profile(conn); conn.close()
+        except Exception:
+            center={"youth_level":1,"medical_level":1,"prep_hired":False,"prep_level":1,
+                    "quality_expected":70.5,"base_speed_pct":0,"prep_factor":0.85,
+                    "academy_open":False,"u18_factor":0.0}
+        if activity in ("","Repos","Récupération"):
+            if activity=="Repos": txt="Repos complet : forme +12, moral +1."
+            elif activity=="Récupération": txt="Récupération : forme +8, blessure raccourcie d'un jour."
+            else: txt="Aucune séance : jour libre."
+            lab.setText(txt); lab.setStyleSheet("font-size:7pt;font-weight:800;color:#8fa4bf;")
+            return
+        fatigue={"Faible":1,"Normale":1,"Élevée":3}.get(intensity,1)
+        med=int(center.get("medical_level",1) or 1)
+        prep_cut=(0.0009*(int(center.get("prep_level",1) or 1)-1)) if center.get("prep_hired") else 0.0
+        base={"Faible":.002,"Normale":.006,"Élevée":.015}.get(intensity,.006)
+        risk=max(.001,base-med*.001-prep_cut)
+        quality=float(center.get("quality_expected",70))
+        lab.setText(f"{activity} ({intensity}) • qualité ≈ {quality:.0f}/100 • fatigue -{fatigue} • "
+                    f"risque ≈ {risk*100:.1f} % • centre niv. {int(center.get('youth_level',1))}/8")
+        lab.setStyleSheet("font-size:7pt;font-weight:800;color:#9fc3ff;")
+
     def _training_target_info(self,player,focus):
         """(texte, infobulle, manuel) pour la cible d'entraînement affichée."""
         manual=bool(str(focus or "").strip())
@@ -44564,6 +45023,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         if hasattr(self,"training_evo_hint"):
             self.training_evo_hint.setText(f"Depuis le {fmt_date_fr(window_date)}  •  barre = niveau / potentiel  •  "
                                            f"pastilles = gains de la saison")
+        center,sessions,points_map,mentor=self._training_development_context()
+        self._update_training_center_widgets(center)
         conn=db()
         rows=conn.execute("""SELECT p.*,c.name club_name,
                                   (SELECT SUM(t.delta) FROM player_training_log t WHERE t.player_id=p.id AND t.attribute_key='technique'  AND t.created_at>=?) tech30,
@@ -44592,6 +45053,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             grid.removeWidget(card); card.setParent(None); card.deleteLater()
         self.training_evo_cards=[]
         total_pts=0; active=0; best_name="—"; best_pts=0
+        eta_values=[]
         attrs=(("TEC","technique","tech30","#7f9db8"),("PAS","passing","pas30","#8fc4a8"),
                ("FIN","finishing","fin30","#d9b46a"),("DEF","defense","def30","#c99a9a"),
                ("ENDU","stamina","end30","#9fb0c8"))
@@ -44610,6 +45072,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             total=int(p["tot30"] or 0)
             level=float(player_level_from_row(p)); pot=float(player_potential_from_row(p))
             room=max(0.0,pot-level); capped=room<=0.4
+            cur=str(p["training_focus"] or "") if "training_focus" in p.keys() else ""
+            est=estimate_player_development(p,center,points=points_map.get(int(p["id"]),0.0),
+                                            trained=True,mentor=mentor,sessions=sessions,focus=cur)
+            eta_point=("plafond atteint" if est["capped"] else
+                       f"{format_development_eta(est['weeks_to_point'])} pour +1 pt")
+            eta_star=("" if est["capped"] else
+                      f"{format_development_eta(est['weeks_to_star'])} pour +1 niveau")
+            if not est["capped"] and est["weeks_to_point"]:
+                eta_values.append(int(est["weeks_to_point"]))
             if _filter=="En progression" and total<=0: continue
             if _filter=="Plafond atteint" and not capped: continue
             if _filter=="Sans évolution" and total!=0: continue
@@ -44726,7 +45197,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                        else "dernière progression hier" if _last_days==1
                        else f"dernière progression il y a {_last_days} j")
             _room_txt="plafond atteint" if capped else f"reste {pot-level:.1f} pt avant le plafond"
-            info=QLabel(f"{_last_txt}  •  {_room_txt}")
+            if capped:
+                _info_txt=f"{_last_txt}  •  plafond atteint"
+            else:
+                _info_txt=f"{_last_txt}  •  {_room_txt}  •  {eta_point}" + (f"  •  {eta_star}" if eta_star else "")
+            info=QLabel(_info_txt)
             info.setStyleSheet("font-size:6.9pt;color:#8fa4bf;")
             info_row.addWidget(info_cap); info_row.addWidget(info,1)
             col.addLayout(info_row)
@@ -44744,6 +45219,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.training_evo_kpi_active[1].setText(f"{active}/{len(rows)}")
             self.training_evo_kpi_best[1].setText(f"+{best_pts} PTS" if best_pts>0 else "—")
             self.training_evo_kpi_best[0].setToolTip(best_name if best_pts>0 else "Aucune progression depuis le début de saison.")
+        if hasattr(self,"training_evo_kpi_eta"):
+            if eta_values:
+                avg=max(1,int(round(sum(eta_values)/len(eta_values))))
+                self.training_evo_kpi_eta[1].setText(format_development_eta(avg))
+                self.training_evo_kpi_eta[0].setToolTip("Temps moyen estimé pour gagner +1 point d'attribut "
+                                                        "avec le centre d'entraînement actuel.")
+            else:
+                self.training_evo_kpi_eta[1].setText("—")
 
     def training_settings(self):
         c=db()
@@ -44808,6 +45291,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             gains={int(r["player_id"]):int(r["g"] or 0) for r in conn.execute(
                 "SELECT player_id,SUM(delta) g FROM player_training_log WHERE delta>0 AND created_at>=? GROUP BY player_id",(since,)).fetchall()}
             conn.close()
+            center,sessions,points_map,mentor=self._training_development_context()
+            self._update_training_center_widgets(center)
             manual=sum(1 for pl in players if str(pl["training_focus"] or "").strip())
             total_gain=sum(gains.values())
             if hasattr(self,"training_indiv_count"):
@@ -44828,6 +45313,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             except Exception:
                 _today=date.today()
             _cap_count=0
+            eta_values=[]
             for pl in players:
                 pid=int(pl["id"]); level=player_level_from_row(pl); pot=player_potential_from_row(pl)
                 room=float(pot)-float(level)
@@ -44845,7 +45331,16 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     last_gain=(_today-parse_iso(_lg)).days if _lg else None
                 except Exception:
                     last_gain=None
-                card=QFrame(); card.setObjectName("IndivCard"); card.setMinimumHeight(124)
+                cur=str(pl["training_focus"] or "") if "training_focus" in pl.keys() else ""
+                est=estimate_player_development(pl,center,points=points_map.get(pid,0.0),
+                                                trained=True,mentor=mentor,sessions=sessions,focus=cur)
+                eta_point=("plafond atteint" if est["capped"] else
+                           f"{format_development_eta(est['weeks_to_point'])} pour +1 pt")
+                eta_star=("" if est["capped"] else
+                          f"{format_development_eta(est['weeks_to_star'])} pour +1 niveau")
+                if not est["capped"] and est["weeks_to_point"]:
+                    eta_values.append(int(est["weeks_to_point"]))
+                card=QFrame(); card.setObjectName("IndivCard"); card.setMinimumHeight(136)
                 card.setStyleSheet("QFrame#IndivCard{background:#101b2a;border:1px solid #24344a;border-radius:11px;}")
                 h=QHBoxLayout(card); h.setContentsMargins(12,9,12,9); h.setSpacing(10)
                 avatar=QLabel(); avatar.setFixedSize(46,46); avatar.setAlignment(Qt.AlignCenter)
@@ -44878,6 +45373,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                                  else "Aucun gain sur 30 jours : vérifie la charge, le focus et le temps de jeu.")
                 state.setStyleSheet("font-size:6.5pt;font-weight:900;color:%s;background:%s;border:1px solid %s;border-radius:6px;padding:1px 6px;"
                                     % (_state_col,_state_bg,_state_bd))
+                _accent="#e0a07a" if capped else "#7de0aa" if gain>0 else "#3d5a7a"
+                card.setStyleSheet(f"QFrame#IndivCard{{background:#101b2a;border:1px solid #24344a;border-left:3px solid {_accent};border-radius:11px;}}")
                 top.addWidget(state)
                 more=QPushButton("FICHE →"); more.setObjectName("TileButton"); more.setMinimumHeight(24)
                 more.setMaximumWidth(60); more.setMinimumWidth(56)
@@ -44885,7 +45382,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 top.addWidget(more)
                 col.addLayout(top)
                 _room_txt=("plafond atteint" if capped else f"reste {room:.1f} pt avant le plafond")
-                meta=QLabel(f"{int(pl['age'] or 0)} ans  •  {_room_txt}")
+                if est["capped"]:
+                    _meta_txt=f"{int(pl['age'] or 0)} ans  •  plafond atteint"
+                else:
+                    _meta_txt=f"{int(pl['age'] or 0)} ans  •  {_room_txt}  •  {eta_point}"
+                meta=QLabel(_meta_txt)
                 meta.setMinimumWidth(0); meta.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
                 meta.setStyleSheet("font-size:7pt;color:#7f93ad;"); col.addWidget(meta)
                 _star_row=QHBoxLayout(); _star_row.setSpacing(5)
@@ -44893,8 +45394,21 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 _s1=StarRatingWidget(star_value(level),9,"#7de0aa" if level>=15 else "#ffd166","#35425c")
                 _c2=QLabel("POT."); _c2.setStyleSheet("color:#9fb4ca;font-size:6.5pt;font-weight:900;")
                 _s2=StarRatingWidget(star_value(pot),9,"#c89aff" if pot>=17 else "#ffd166","#35425c")
-                _star_row.addWidget(_c1); _star_row.addWidget(_s1); _star_row.addWidget(_c2); _star_row.addWidget(_s2); _star_row.addStretch()
+                _star_row.addWidget(_c1); _star_row.addWidget(_s1); _star_row.addWidget(_c2); _star_row.addWidget(_s2)
+                _star_row.addStretch()
+                if eta_star:
+                    _eta_star_lbl=QLabel(eta_star)
+                    _eta_star_lbl.setStyleSheet("font-size:6.8pt;font-weight:800;color:#8fb7d9;")
+                    _eta_star_lbl.setToolTip("Estimation avec le centre d'entraînement actuel et les séances programmées cette semaine.")
+                    _star_row.addWidget(_eta_star_lbl)
                 col.addLayout(_star_row)
+                _bar_row=QHBoxLayout(); _bar_row.setSpacing(6)
+                _bar_cap=QLabel("NIV./POT."); _bar_cap.setFixedWidth(58)
+                _bar_cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.5px;")
+                _pot_bar=LevelBar(max(0,min(20,int(round(level)))),max(1,min(20,int(round(pot)))),
+                                  "#7de0aa" if level>=15 else "#d9b46a" if level>=10 else "#e0838f")
+                _pot_bar.setToolTip(f"Niveau {level:.1f}/20 sur un potentiel de {pot:.1f}/20.")
+                _bar_row.addWidget(_bar_cap); _bar_row.addWidget(_pot_bar,1); col.addLayout(_bar_row)
                 focus_row=QHBoxLayout(); focus_row.setSpacing(6)
                 focus_cap=QLabel("FOCUS"); focus_cap.setFixedWidth(42)
                 focus_cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;")
@@ -44902,7 +45416,6 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 combo.setMinimumWidth(110); combo.setMaximumWidth(176)
                 combo.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
                 for label,key in options: combo.addItem(label,key)
-                cur=str(pl["training_focus"] or "") if "training_focus" in pl.keys() else ""
                 idx=combo.findData(cur); combo.setCurrentIndex(idx if idx>=0 else 0)
                 target=QLabel()
                 self._apply_training_target_label(target,pl,cur)
@@ -44934,6 +45447,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 self.training_indiv_empty.setVisible(not self.training_indiv_cards)
             if hasattr(self,"training_indiv_cap"):
                 self.training_indiv_cap.setText(f"{_cap_count} PLAFOND")
+            if hasattr(self,"training_indiv_eta"):
+                if eta_values:
+                    avg=max(1,int(round(sum(eta_values)/len(eta_values))))
+                    self.training_indiv_eta.setText(f"TEMPS MOYEN : {format_development_eta(avg)}")
+                    self.training_indiv_eta.setToolTip("Temps moyen estimé pour gagner +1 point d'attribut, "
+                                                       "avec le centre d'entraînement et les séances de la semaine.")
+                else:
+                    self.training_indiv_eta.setText("TEMPS MOYEN : —")
             if hasattr(self,"training_indiv_count"):
                 if _filter!="Tous les joueurs":
                     self.training_indiv_count.setText(f"{len(self.training_indiv_cards)} / {len(players)} JOUEURS")
@@ -45107,10 +45628,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             status="Aucune séance planifiée."
         if past: status="Jour passé — lecture seule."
         self.training_day_status.setText(status)
+        self._training_update_day_preview()
 
     def _training_editor_activity_changed(self,*_):
         activity=str(self.training_activity_combo.currentData() or "")
         self.training_intensity_combo.setEnabled(activity not in ("","Repos","Récupération"))
+        self._training_update_day_preview()
 
     def _training_select_day(self,iso):
         self.training_selected_date=str(iso)
@@ -45178,6 +45701,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
     def refresh_training_schedule(self,current_date=None):
         self._training_indiv_dirty=True
         self._training_evo_dirty=True
+        try:
+            _c=db(); _center=training_center_profile(_c); _c.close()
+            self._update_training_center_widgets(_center)
+        except Exception:
+            pass
         if not hasattr(self,"training_calendar"): return
         current_date=current_date or self._career_day()
         try:
@@ -45584,13 +46112,19 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             meta=conn.execute("SELECT value FROM meta WHERE key='atrophy_last_check'").fetchone()
 
-            if meta and meta["value"]:
+            if not meta or not meta["value"]:
+                # Nouvelle carrière : on démarre le compteur maintenant au lieu
+                # de pénaliser des joueurs « inactifs » avant le premier jour.
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('atrophy_last_check',?)",(scheduled_date,))
+                return
 
-                try:
+            try:
 
-                    if (parse_iso(scheduled_date)-parse_iso(meta["value"])).days<14: return
+                if (parse_iso(scheduled_date)-parse_iso(meta["value"])).days<14: return
 
-                except (ValueError,TypeError): pass
+            except (ValueError,TypeError):
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('atrophy_last_check',?)",(scheduled_date,))
+                return
 
             threshold=(parse_iso(scheduled_date)-timedelta(days=30)).isoformat()
 

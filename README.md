@@ -127,10 +127,30 @@ bouton de sauvegarde crée un point de reprise compacté.
 - Les icônes de navigation, de pages et de gestion restent dessinées en
   vectoriel (aucune dépendance à une police d'icônes externe).
 
+## Entraînement : simple, visuel et cohérent
+
+- **Calendrier compact** : 14 cases lisibles avec un atelier coloré, l'intensité
+  en barre, les matchs et un bandeau de charge sur la quinzaine. Les journées
+  libres ne répètent plus « Aucune séance ».
+- **Aperçu du jour** : activité, qualité estimée, fatigue et risque sont
+  affichés avant de programmer, avec la mention du niveau du centre.
+- **Centre d'entraînement visible** : niveau /8, qualité des séances et vitesse
+  de base sont rappelés dans l'en-tête et sur les onglets INDIVIDUEL et
+  PROGRESSION.
+- **Temps pour évoluer** : chaque joueur affiche une estimation réaliste
+  (`≈ X sem. pour +1 pt`, `≈ X mois pour +1 niveau`) calculée avec les mêmes
+  facteurs que le moteur : âge, marge avant potentiel, moral, temps de jeu,
+  centre de formation, préparateur, focus individuel et séances programmées.
+- **Plafond respecté** : un joueur proche de son potentiel affiche « plafond
+  atteint » et ne promet plus de progression artificielle.
+- **Interface homogène** : feuille de style dédoublonnée, états hover/focus/
+  pressed cohérents, transitions de page adoucies et colonnes du mercato
+  lisibles même avec un ancien en-tête mémorisé.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (103 suites)
+python tests\run_tests.py            # suite complète (105 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
