@@ -17687,11 +17687,19 @@ class MainWindow(QMainWindow):
 
     def _match_page(self):
 
+        try:
+            from match_pitch2d import MomentumBar, MatchStatBars
+        except Exception:
+            class MomentumBar(QWidget):
+                def set_values(self, *a, **k): pass
+            class MatchStatBars(QWidget):
+                def set_stats(self, *a, **k): pass
+
         w,l = self.page_shell("Centre de match", "MATCHDAY  •  FUTSAL 5v5  •  2 × 20 MINUTES EFFECTIVES", icon="⚽")
 
         fixture = QFrame(); fixture.setObjectName("FixtureCard")
 
-        fl = QVBoxLayout(fixture); fl.setContentsMargins(16,10,16,12); fl.setSpacing(8)
+        fl = QVBoxLayout(fixture); fl.setContentsMargins(16,7,16,8); fl.setSpacing(5)
 
         top = QHBoxLayout()
 
@@ -17753,6 +17761,20 @@ class MainWindow(QMainWindow):
 
         fl.addWidget(self.match_progress)
 
+        atmo_row = QHBoxLayout(); atmo_row.setSpacing(8)
+
+        self.match_attendance_label = QLabel("SALLE  •  AFFLUENCE —"); self.match_attendance_label.setObjectName("Muted"); self.match_attendance_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#a9bcd4;"); self.match_attendance_label.setMinimumWidth(0); self.match_attendance_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+        self.match_momentum_caption = QLabel("DYNAMIQUE"); self.match_momentum_caption.setStyleSheet("font-size:6.8pt;font-weight:900;letter-spacing:.8px;color:#8fa2bf;")
+
+        self.match_momentum_bar = MomentumBar(); self.match_momentum_bar.setFixedWidth(150)
+
+        self.match_sponsor_label = QLabel("PARTENAIRES  •  —"); self.match_sponsor_label.setObjectName("Muted"); self.match_sponsor_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#b9cbe2;"); self.match_sponsor_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter); self.match_sponsor_label.setMinimumWidth(0); self.match_sponsor_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
+        atmo_row.addWidget(self.match_attendance_label,1); atmo_row.addWidget(self.match_momentum_caption,0); atmo_row.addWidget(self.match_momentum_bar,0); atmo_row.addWidget(self.match_sponsor_label,1)
+
+        fl.addLayout(atmo_row)
+
         self.match_clock_context = QLabel("Coup d'envoi en attente • calendrier de carrière"); self.match_clock_context.setObjectName("Muted"); self.match_clock_context.setAlignment(Qt.AlignCenter)
 
         fl.addWidget(self.match_clock_context)
@@ -17776,7 +17798,7 @@ class MainWindow(QMainWindow):
 
         try:
 
-            from match_pitch2d import LiveMatchBanner, Pitch2DWidget, PossessionBar
+            from match_pitch2d import LiveMatchBanner, Pitch2DWidget, PossessionBar, MomentumBar, MatchStatBars
 
             try:
 
@@ -17837,7 +17859,7 @@ class MainWindow(QMainWindow):
 
         # CONDUITE DU MATCH : barre compacte sur deux rangées (flux+vitesse / coach).
         control_bar=QFrame(); control_bar.setObjectName("Panel")
-        cbv=QVBoxLayout(control_bar); cbv.setContentsMargins(10,6,10,6); cbv.setSpacing(5)
+        cbv=QVBoxLayout(control_bar); cbv.setContentsMargins(10,4,10,4); cbv.setSpacing(4)
 
         def _vsep():
             sep=QFrame(); sep.setFrameShape(QFrame.VLine); sep.setStyleSheet("color:#2b3550;"); sep.setFixedWidth(1)
@@ -17886,7 +17908,8 @@ class MainWindow(QMainWindow):
         self.coach_instruction_btn=QPushButton("OK"); self.coach_instruction_btn.setObjectName("TileButton"); self.coach_instruction_btn.setMaximumWidth(48); self.coach_instruction_btn.setToolTip("Appliquer la consigne au direct."); self.coach_instruction_btn.clicked.connect(lambda:self.apply_match_instruction()); self.coach_instruction_btn.setEnabled(False)
         self.coach_sub_btn=QPushButton("REMPLACER"); self.coach_sub_btn.setMaximumWidth(106); self.coach_sub_btn.setToolTip("Ouvrir le remplacement en direct."); self.coach_sub_btn.clicked.connect(lambda:self.open_live_substitution_dialog()); self.coach_sub_btn.setEnabled(False)
         self.coach_status_label=QLabel("COACH PRÊT"); self.coach_status_label.setObjectName("Muted"); self.coach_status_label.setWordWrap(True); self.coach_status_label.setMaximumWidth(300); self.coach_status_label.setStyleSheet("font-size:8pt;font-weight:800;color:#8fa4bf;")
-        row2.addWidget(self.coach_instruction_combo); row2.addWidget(self.coach_instruction_btn); row2.addWidget(self.coach_sub_btn); row2.addWidget(self.coach_status_label); row2.addStretch(1)
+        self.match_live_tactic_label = QLabel("PLAN  •  —"); self.match_live_tactic_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#8fa4bf;"); self.match_live_tactic_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter); self.match_live_tactic_label.setMinimumWidth(0)
+        row2.addWidget(self.coach_instruction_combo); row2.addWidget(self.coach_instruction_btn); row2.addWidget(self.coach_sub_btn); row2.addWidget(self.coach_status_label); row2.addStretch(1); row2.addWidget(self.match_live_tactic_label)
         cbv.addLayout(row2)
         l.addWidget(control_bar)
 
@@ -17970,19 +17993,22 @@ class MainWindow(QMainWindow):
 
         self.stats_labels = {}
 
-        stats_grid=QGridLayout(); stats_grid.setSpacing(6)
+        # 4 statistiques clés en barres comparées + 4 compteurs compacts
+        self.match_stat_bars = MatchStatBars(); self.match_stat_bars.setObjectName("MatchStatBars"); rc.addWidget(self.match_stat_bars)
+
+        stats_grid=QGridLayout(); stats_grid.setSpacing(5)
 
         for index,(key,label) in enumerate([("shots","Tirs"),("target","Tirs cadrés"),("passes","Passes réussies"),("interceptions","Interceptions"),("corners","Corners"),("possession","Possession"),("fouls","Fautes"),("cards","Cartons J/R")]):
 
-            tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(8,5,8,5); tl.setSpacing(1)
-
-            cap=QLabel(label.upper()); cap.setAlignment(Qt.AlignCenter); cap.setStyleSheet("font-size:7.5pt;font-weight:900;letter-spacing:1px;color:#9bacbf;")
-
-            v = QLabel("0 — 0"); v.setAlignment(Qt.AlignCenter); v.setStyleSheet("font-size:12pt;font-weight:1000;color:#eef2fa;")
+            v = QLabel("0 — 0"); v.setAlignment(Qt.AlignCenter); v.setStyleSheet("font-size:10.5pt;font-weight:1000;color:#eef2fa;")
 
             self.stats_labels[key]=v
 
-            tl.addWidget(cap); tl.addWidget(v); stats_grid.addWidget(tile,index//4,index%4)
+            if key in ("corners","possession","fouls","cards"):
+                tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(6,4,6,4); tl.setSpacing(0)
+                cap=QLabel(label.upper()); cap.setAlignment(Qt.AlignCenter); cap.setStyleSheet("font-size:6.4pt;font-weight:900;letter-spacing:.6px;color:#9bacbf;")
+                tl.addWidget(cap); tl.addWidget(v)
+                stats_grid.addWidget(tile,(index-4)//4,(index-4)%4)
 
         rc.addLayout(stats_grid)
 
@@ -26247,6 +26273,17 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             try: pitch.reset_all()
 
             except Exception: pass
+
+        self._match_atmosphere = {}
+
+        try:
+            if hasattr(self,"match_attendance_label"): self.match_attendance_label.setText("SALLE  •  AFFLUENCE —")
+            if hasattr(self,"match_sponsor_label"):
+                self.match_sponsor_label.setText("PARTENAIRES  •  —"); self.match_sponsor_label.setToolTip("")
+            if hasattr(self,"match_momentum_bar"): self.match_momentum_bar.set_values(0)
+            if hasattr(self,"match_stat_bars"): self.match_stat_bars.set_stats([], "#66ff88", "#ff6688")
+            if hasattr(self,"match_live_tactic_label"): self.match_live_tactic_label.setText("PLAN  •  —")
+        except Exception: pass
 
         try: self.event_log.clear()
 
@@ -40998,6 +41035,20 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         opponent_tactics=self.opponent_tactical_identity(opponent_club_id,opponent_division,opponent_reputation)
 
+        _atmo_info = self._prematch_atmosphere(fx, is_home, opponent)
+
+        self._prematch_atmo = _atmo_info
+
+        self._match_atmosphere = self._match_atmosphere_data(fx, is_home, opponent, _atmo_info, opp_club_row)
+
+        self._match_user_color = (club_colors[0] if club_colors and club_colors[0] else "#2f6fed")
+
+        self._match_opp_color = (opponent_colors[0] if opponent_colors and opponent_colors[0] else "#f0a34e")
+
+        self._match_home_color = self._match_user_color if is_home else self._match_opp_color
+
+        self._match_away_color = self._match_opp_color if is_home else self._match_user_color
+
         self.set_fixture_visual(home_name, away_name, is_home, club_colors)
 
         self.match_banner.clear()
@@ -41054,6 +41105,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 self.match_pitch.set_team_kits(
                     kit_pixmap(club_colors[0],club_colors[1],kit_pattern_for(1,"",_hp),72),
                     kit_pixmap(opponent_colors[0],opponent_colors[1],kit_pattern_for(int(opponent_club_id),opp_name,_ap),72))
+                if hasattr(self.match_pitch, "set_atmosphere"):
+                    self.match_pitch.set_atmosphere(
+                        attendance=self._match_atmosphere.get("attendance"),
+                        capacity=self._match_atmosphere.get("capacity"),
+                        sponsors=self._match_atmosphere.get("sponsors"),
+                        arena_name=self._match_atmosphere.get("arena_name"))
+                if hasattr(self.match_pitch, "set_paused"):
+                    self.match_pitch.set_paused(False)
             except Exception as exc: self.log_error("pitch_reset",exc)
 
         self.match_banner.set_clock(0,0,0)
@@ -41148,7 +41207,17 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             "coach_instruction":"","coach_instruction_remaining":0,"coach_original_tactics":{},
 
-            "individual_instructions": {}
+            "individual_instructions": {},
+
+            "attendance_expected": int(self._match_atmosphere.get("attendance", 0) or 0),
+
+            "arena_capacity": int(self._match_atmosphere.get("capacity", 0) or 0),
+
+            "arena_fill": float(self._match_atmosphere.get("fill", 0.78) or 0.78),
+
+            "arena_name": str(self._match_atmosphere.get("arena_name") or "Arena Horizon"),
+
+            "sponsor_names": list(self._match_atmosphere.get("sponsors") or [])
 
         }
 
@@ -41215,6 +41284,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.log_match_event("Cinq de départ : " + ", ".join([f"{p['first_name']} {p['last_name']}" for p in starters]),"lineup")
 
         self._update_live_match_widgets()
+
+        self._apply_match_atmosphere_ui()
+
+        self._update_live_dashboard()
 
         self.match_phase.setText("1RE MI-TEMPS  •  EN DIRECT")
 
@@ -42094,6 +42167,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             self.timer.stop(); self.auto_btn.setText("▶  REPRENDRE")
 
+            try: self.match_pitch.set_paused(True)
+            except Exception: pass
+
         elif self.match_state.get("half_time_break"):
 
             self.resume_second_half()
@@ -42101,6 +42177,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         else:
 
             self.timer.start(self.match_interval_ms()); self.auto_btn.setText("Ⅱ  PAUSE")
+
+            try: self.match_pitch.set_paused(False)
+            except Exception: pass
 
             self._start_live_clock(int(self.match_state.get("elapsed_seconds",0) or 0))
 
@@ -42376,7 +42455,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if getattr(self, "_goal_pause_active", False): return
 
-        self.timer.stop(); self.auto_btn.setText("▶  REPRENDRE"); self.advance_minute()
+        self.timer.stop(); self.auto_btn.setText("▶  REPRENDRE")
+
+        try: self.match_pitch.set_paused(True)
+        except Exception: pass
+
+        self.advance_minute()
 
 
 
@@ -42489,6 +42573,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 self.timer.start(self.match_interval_ms())
 
                 self.auto_btn.setText("Ⅱ  PAUSE")
+
+                try: pitch.set_paused(False)
+                except Exception: pass
 
                 self._start_live_clock(elapsed)
 
@@ -42877,6 +42964,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if fulltime and not getattr(self,"_fast_forward_match",False): self.finish_match()
 
+        self._update_live_dashboard()
+
         self._pitch_sync()
 
 
@@ -42972,9 +43061,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         try:
             conn = db()
             season = int((conn.execute("SELECT season FROM club WHERE id=1").fetchone() or {"season": 1})["season"] or 1)
-            own = conn.execute("SELECT reputation,division FROM club WHERE id=1").fetchone()
+            own = conn.execute("SELECT reputation,division,arena_name FROM club WHERE id=1").fetchone()
             opp_id = int(fx["away_club_id"] if is_home else fx["home_club_id"])
-            opp_club = conn.execute("SELECT reputation,division FROM club WHERE id=?", (opp_id,)).fetchone()
+            opp_club = conn.execute("SELECT reputation,division,arena_name FROM club WHERE id=?", (opp_id,)).fetchone()
             facility = conn.execute("SELECT arena_level FROM facility WHERE id=1").fetchone()
             rank_row = conn.execute(
                 "SELECT COUNT(*)+1 n FROM league_standing s JOIN club c ON c.id=s.club_id "
@@ -43001,6 +43090,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 ours = int((row["home_goals"] if home else row["away_goals"]) or 0)
                 theirs = int((row["away_goals"] if home else row["home_goals"]) or 0)
                 form.append("V" if ours > theirs else "N" if ours == theirs else "D")
+            try:
+                _deal_sp = self._sponsor_deal(conn)
+                partner_name = str(_deal_sp.get("name")) if _deal_sp else ""
+            except Exception:
+                partner_name = ""
             conn.close()
             derby = bool(rival_id and opp_id == rival_id)
             arena = int(facility["arena_level"] or 1) if facility else 1
@@ -43008,6 +43102,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             cap = max(300, int(facility_capacity(arena if is_home else 2, rep)))
             fill = min(1.0, 0.74 + (0.17 if derby else 0) + (0.06 if rank <= target else 0))
             attendance = int(cap * fill)
+            try:
+                arena_name = str((own["arena_name"] if is_home else (opp_club["arena_name"] if opp_club else "")) or "")
+            except Exception:
+                arena_name = ""
+            if not arena_name: arena_name = "Arena Horizon" if is_home else "Salle adverse"
             mood = "Le vestiaire est électrique : personne ne veut lâcher ce match." if derby else (
                 "Le groupe est détendu, concentré sur le plan de jeu." if int((morale["m"] if morale else 70) or 70) >= 72
                 else "Le vestiaire est tendu : il faudra vite rassurer les joueurs.")
@@ -43024,13 +43123,87 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 f"<b style='color:#ffd98a;'>VESTIAIRE</b> — {mood}<br>"
                 f"<b style='color:#ff9daa;'>ADVERSAIRE</b> — {opponent} reste sur {form_txt}. {star_txt}<br>"
                 f"<b style='color:#9fd2b6;'>ENJEU</b> — {stakes}"
-                f"</div>").replace(",", " ")
+                f"<b style='color:#d8bc8a;'>SALLE</b> — {arena_name}"
+                + (f"  •  Partenaire officiel : {partner_name}." if partner_name else "") +
+                "</div>").replace(",", " ")
             return {"html": html_txt, "attendance": attendance, "rank": rank,
-                    "target": target, "derby": derby, "form": form_txt}
+                    "target": target, "derby": derby, "form": form_txt,
+                    "capacity": cap, "fill": fill, "arena_name": arena_name,
+                    "sponsor": partner_name}
         except Exception as exc:
             self.log_error("prematch_atmosphere", exc)
             return {"html": "", "attendance": 0, "rank": 0, "target": 8,
-                    "derby": bool(getattr(self, "_current_derby", False)), "form": ""}
+                    "derby": bool(getattr(self, "_current_derby", False)), "form": "",
+                    "capacity": 0, "fill": 0.78, "arena_name": "Arena Horizon",
+                    "sponsor": ""}
+
+    def _match_atmosphere_data(self, fx, is_home, opponent, atmo=None, opponent_club_row=None):
+        """Contexte d'ambiance du match : affluence attendue, capacité, salle et
+        sponsors visibles dans l'arène (contrat signé + partenaires du club)."""
+        out = {"attendance": 0, "capacity": 0, "fill": 0.78,
+               "arena_name": "Arena Horizon", "sponsors": []}
+        conn = None
+        try:
+            if not isinstance(atmo, dict) or not atmo.get("attendance"):
+                atmo = self._prematch_atmosphere(fx, is_home, opponent)
+            attendance = int((atmo or {}).get("attendance") or 0)
+            capacity = int((atmo or {}).get("capacity") or 0)
+            fill = float((atmo or {}).get("fill") or (attendance / float(capacity) if capacity else 0.78))
+            arena_name = str((atmo or {}).get("arena_name") or "")
+            if not capacity:
+                conn = db()
+                club_row = conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+                facility = conn.execute("SELECT * FROM facility WHERE id=1").fetchone()
+                rep = int((club_row["reputation"] if club_row else 30) or 30)
+                lvl = int((facility["arena_level"] if facility else 1) or 1)
+                capacity = int(facility_capacity(lvl if is_home else 2, rep))
+                if not attendance:
+                    attendance = int(capacity * fill)
+            if not arena_name:
+                conn = conn or db()
+                if is_home:
+                    row = conn.execute("SELECT arena_name FROM club WHERE id=1").fetchone()
+                    arena_name = str((row["arena_name"] if row else "") or "Arena Horizon")
+                else:
+                    opp_id = int(fx["away_club_id"] if is_home else fx["home_club_id"]) if fx is not None else 0
+                    row = conn.execute("SELECT arena_name FROM club WHERE id=?", (opp_id,)).fetchone() if opp_id else None
+                    arena_name = str((row["arena_name"] if row else "") or "Salle adverse")
+            conn = conn or db()
+            club_row = conn.execute("SELECT name,season FROM club WHERE id=1").fetchone()
+            season = int((club_row["season"] if club_row else 1) or 1)
+            own_name = str((club_row["name"] if club_row else "Club") or "Club")
+            deal = None
+            try:
+                deal = self._sponsor_deal(conn)
+            except Exception:
+                deal = None
+            names = []
+            if deal and deal.get("name"):
+                names.append(str(deal["name"]))
+            fixture_id = int(fx["id"]) if fx is not None and "id" in fx.keys() else 0
+            seed = sum(ord(c) for c in own_name) + season * 7 + fixture_id
+            pool = [n for n in self.SPONSOR_NAMES if n not in names]
+            if pool:
+                names.extend(random.Random(seed).sample(pool, min(3, len(pool))))
+            if opponent:
+                opp_pool = [n for n in self.SPONSOR_NAMES if n not in names]
+                if opp_pool:
+                    opp_rnd = random.Random(sum(ord(c) for c in str(opponent)) * 13 + 5)
+                    names.extend(opp_rnd.sample(opp_pool, min(2, len(opp_pool))))
+            out.update({
+                "attendance": max(0, int(attendance)),
+                "capacity": max(0, int(capacity)),
+                "fill": max(0.03, min(1.0, float(fill))),
+                "arena_name": arena_name or ("Arena Horizon" if is_home else "Salle adverse"),
+                "sponsors": names,
+            })
+        except Exception as exc:
+            self.log_error("match_atmosphere", exc)
+        finally:
+            if conn is not None:
+                try: conn.close()
+                except Exception: pass
+        return out
 
     def _show_prematch_talk(self,fx=None):
         """Causerie d'avant-match : plusieurs tons, effets réels avant le coup d'envoi."""
@@ -43400,6 +43573,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self.timer.start(self.match_interval_ms())
 
+        try: self.match_pitch.set_paused(False)
+        except Exception: pass
+
         self._start_live_clock(int(self.match_state.get("elapsed_seconds",0) or 0))
 
         self._pitch_sync()
@@ -43646,6 +43822,70 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         return self.perform_live_substitution(out_pl["id"],in_pl["id"],minute,source="automatique")
 
 
+
+    def _apply_match_atmosphere_ui(self):
+        """Met à jour la ligne ambiance du centre de match (salle, affluence, sponsors)."""
+        data = getattr(self, "_match_atmosphere", None) or {}
+        try:
+            att = int(data.get("attendance", 0) or 0)
+            cap = int(data.get("capacity", 0) or 0)
+            arena = str(data.get("arena_name") or "Arena")
+            if hasattr(self, "match_attendance_label"):
+                if cap > 0:
+                    pct = int(round(att * 100.0 / max(1, cap)))
+                    self.match_attendance_label.setText(f"{arena.upper()}  •  AFFLUENCE {att:,} / {cap:,} ({pct} %)".replace(",", " "))
+                else:
+                    self.match_attendance_label.setText(f"{arena.upper()}  •  AFFLUENCE —")
+            names = list(data.get("sponsors") or [])
+            if hasattr(self, "match_sponsor_label"):
+                show = names[:3]
+                txt = "PARTENAIRES  •  " + ("  •  ".join(str(n).upper() for n in show) if show else "—")
+                self.match_sponsor_label.setText(txt)
+                self.match_sponsor_label.setToolTip("Partenaires affichés dans la salle : " + ", ".join(names) if names else "Aucun partenaire affiché")
+            if hasattr(self, "match_momentum_bar"):
+                self.match_momentum_bar.set_values(float((self.match_state or {}).get("momentum", 0) or 0),
+                                                   getattr(self, "_match_user_color", "#66ff88"),
+                                                   getattr(self, "_match_opp_color", "#ff6688"))
+            if hasattr(self, "match_stat_bars"):
+                self.match_stat_bars.set_stats([], getattr(self, "_match_home_color", "#66ff88"),
+                                               getattr(self, "_match_away_color", "#ff6688"))
+        except Exception as exc:
+            self.log_error("match_atmosphere_ui", exc)
+
+    def _update_live_dashboard(self):
+        """Tableau de bord live : dynamique, barres comparées et plan tactique."""
+        s = getattr(self, "match_state", None)
+        if not s:
+            return
+        try:
+            if hasattr(self, "match_momentum_bar"):
+                self.match_momentum_bar.set_values(float(s.get("momentum", 0) or 0),
+                                                   getattr(self, "_match_user_color", "#66ff88"),
+                                                   getattr(self, "_match_opp_color", "#ff6688"))
+            if hasattr(self, "match_stat_bars"):
+                passes = s.get("passes_completed") or {}
+                inter = s.get("interceptions") or {}
+                rows = [
+                    ("Tirs", int(s.get("shots_h", 0) or 0), int(s.get("shots_a", 0) or 0)),
+                    ("Tirs cadrés", int(s.get("target_h", 0) or 0), int(s.get("target_a", 0) or 0)),
+                    ("Passes réussies", int(passes.get("h", 0) or 0), int(passes.get("a", 0) or 0)),
+                    ("Interceptions", int(inter.get("h", 0) or 0), int(inter.get("a", 0) or 0)),
+                ]
+                self.match_stat_bars.set_stats(rows, getattr(self, "_match_home_color", "#66ff88"),
+                                               getattr(self, "_match_away_color", "#ff6688"))
+            if hasattr(self, "match_live_tactic_label"):
+                tac = ((s.get("tactics_2d") or {}).get("h") or {})
+                form = str(tac.get("formation") or "2-2").split(" ")[0]
+                press_raw = tac.get("pressing", 1)
+                try:
+                    press_idx = int(press_raw if press_raw is not None else 1)
+                except (TypeError, ValueError):
+                    press_idx = 1
+                pressing = {0: "BAS", 1: "MÉDIAN", 2: "HAUT"}.get(press_idx, "MÉDIAN")
+                tempo = str(tac.get("tempo") or "Normal").upper()
+                self.match_live_tactic_label.setText(f"PLAN  {form}  •  PRESSING {pressing}  •  RYTHME {tempo}")
+        except Exception:
+            pass
 
     def _update_live_match_widgets(self):
 
@@ -49628,6 +49868,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         if self._goal_slow_timer is not None:
 
             self._goal_slow_timer.stop(); self._restore_speed_after_goal()
+
+        try: self.match_pitch.set_paused(False)
+        except Exception: pass
 
         self.auto_btn.setText("MATCH TERMINÉ"); self.match_banner.stop_animation()
 

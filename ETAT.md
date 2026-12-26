@@ -10603,3 +10603,57 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_options_match.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe IC - Réalisme 3D, affluence, sponsors et tableau de bord de match (26/12/2026)
+
+### 1) SALLE 3D PLUS RÉALISTE
+- **Parquet** : lames nuancées et joints discrets, pool de lumière central,
+  emblème central peint aux couleurs du club et de l'adversaire.
+- **Éclairage** : shader avec lumière hémisphérique, reflet spéculaire doux,
+  liseré de contour et ombres portées décalées.
+- **Arbitres** : deux arbitres low-poly en noir et jaune suivent le ballon le
+  long des lignes de touche (déplacement fluide, animation de marche).
+- **Ambiance** : tribune basse d'ultras, drapeaux, bannières, bancs avec
+  remplaçants et entraîneur, confettis et bras levés pendant les buts.
+
+### 2) PUBLIC VISIBLE LIÉ À L'AFFLUENCE ATTENDUE
+- L'affluence attendue et la capacité de la salle sont calculées avant-match
+  (`_prematch_atmosphere`, salle domicile ou adverse) puis transmises au match
+  (`attendance_expected`, `arena_capacity`, `arena_fill`, `arena_name`).
+- La densité de spectateurs visibles suit le taux de remplissage : environ
+  35 spectateurs à 15 %, 117 à 60 %, 181 à 95 % (sur ~200 places visibles),
+  avec priorité aux ultras et aux tribunes basses quand la salle se remplit.
+- L'affluence est affichée dans le HUD 3D (jauge), sur le terrain 2D et dans
+  la ligne d'ambiance du centre de match.
+
+### 3) SPONSORS AFFICHÉS DANS LA SALLE
+- Contrat de sponsor signé (mêta `sponsor_deal`) + partenaires déterministes du
+  club et de l'adversaire (`sponsor_names` dans `match_state`).
+- Panneaux LED et bannières murales aux couleurs des marques ; noms des
+  sponsors projetés dans la perspective 3D sur les panneaux et bannières.
+- Ruban `PARTENAIRES` dans le HUD 3D et le terrain 2D, ligne partenaires dans
+  le centre de match et mention dans l'avant-match.
+
+### 4) INTERFACE JEU PLUS POUSSÉE
+- **Ligne d'ambiance** : salle, affluence attendue / capacité (%), jauge de
+  dynamique du match et partenaires.
+- **Tableau de bord live** : barres comparées (tirs, tirs cadrés, passes
+  réussies, interceptions) + compteurs compacts (corners, possession, fautes,
+  cartons) ; plan tactique live (système, pressing, rythme) sur la barre coach.
+- **Repère pause** : `PAUSE • temps arrêté` affiché sur le terrain 2D/3D quand
+  le direct est en pause ; mis à jour avec les boutons pause/reprendre et +20 s.
+- Espacements resserrés pour que la page tienne sans troncature en 1600×1000.
+
+### 5) TESTS ET LIVRAISON
+- Nouveau `tests/test_match_realism_ui.py` (enregistré dans `tests/run_tests.py`) :
+  foule liée au remplissage, géométrie/arbitres, couleurs sponsors, contexte
+  d'ambiance de la fenêtre, libellés salle/affluence/partenaires, tableau de
+  bord live et repère de pause.
+- Suite complète : **111 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour (data/captures et Documents/Projet par défaut/apercu_ui) :
+  `apercu_match_3d.png`, `apercu_match_3d_scene.png`, `apercu_match_3d_bord.png`,
+  `apercu_match_3d_but.png`, `apercu_match_2d.png`, `apercu_match_texte.png`,
+  `apercu_options_match.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

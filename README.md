@@ -83,14 +83,22 @@ bouton de sauvegarde crée un point de reprise compacté.
   kits), bande de poitrine, shorts, manches et avant-bras, jambes avec genoux,
   chaussettes, crampons, têtes avec chevelure et carnations variées ; gardiens
   dorés avec gants ; course, frappe, célébration et plongeon du gardien animés.
-- **Spectateurs vivants** : ~200 silhouettes assises ou debout (ultras), tailles,
-  tenues, peaux et coiffures variées ; les supporters lèvent les bras et des
-  confettis tombent pendant la célébration d'un but.
+- **Public lié à l'affluence attendue** : la densité de spectateurs visibles
+  suit le remplissage annoncé avant-match (salle presque vide ou comble), avec
+  ~200 silhouettes assises ou debout (ultras), tailles, tenues, peaux et
+  coiffures variées ; les supporters lèvent les bras et des confettis tombent
+  pendant la célébration d'un but.
+- **Sponsors dans la salle** : panneaux LED et bannières murales aux couleurs
+  des marques (contrat signé + partenaires du club et de l'adversaire), textes
+  projetés dans la perspective de la scène, ruban `PARTENAIRES` dans le HUD.
+- **Arbitres et parquet** : deux arbitres en noir et jaune suivent le ballon le
+  long des lignes de touche ; parquet à lames nuancées, emblème central peint
+  aux couleurs du club, éclairage avec reflets et ombres portées.
 - **Trois caméras** : `TACTIQUE` (vue haute), `BORD DE SALLE` (immersion) et
   `DERRIÈRE LE BUT`, avec bascule dans l'en-tête du terrain. Les transitions
   sont interpolées en douceur et la caméra suit légèrement le ballon.
 - **Arène enrichie** : pool de lumière sur le parquet, arcs de corner réalistes,
-  tribune côté caméra, murs d'enceinte, coins sombres, ruban de club.
+  tribune côté caméra, murs d'enceinte, coins sombres, ruban de club, drapeaux.
 - **Repère du porteur** : le nom du joueur au ballon ou de l'acteur de l'action
   s'affiche au-dessus de son numéro.
 - **Coup d'envoi immédiat** : dès le lancement, le terrain passe en direct avec
@@ -107,16 +115,21 @@ bouton de sauvegarde crée un point de reprise compacté.
   vitesse, puis coach), sélecteur Texte/2D/3D et caméra déplacés dans l'en-tête
   du terrain ; aucun texte tronqué en 1360×900 comme en 1600×1000.
 - **HUD 3D** : phase de construction, action en cours, popup de but, remise en
-  jeu et score restent lisibles par-dessus la scène ; lecture seule stricte de
-  `match_state`.
+  jeu, pause, salle/affluence et partenaires restent lisibles par-dessus la
+  scène ; lecture seule stricte de `match_state`.
+- **Tableau de bord de match** : ligne d'ambiance (salle, affluence attendue en
+  spectateurs et %, jauge de dynamique, partenaires), plan tactique live
+  (système, pressing, rythme), barres comparées (tirs, tirs cadrés, passes
+  réussies, interceptions) et compteurs compacts (corners, possession, fautes,
+  cartons) ; repère `PAUSE • temps arrêté` sur le terrain.
 - **Choix Texte / 2D / 3D** : dans **Options → Apparence → Affichage du match**
   et via le sélecteur rapide du centre de match. Le mode **Texte uniquement**
   masque le terrain et laisse toute la place au fil, commentaire et statistiques.
 - **Repli automatique 2D** : si OpenGL est indisponible, échoue ou en mode hors
   écran, la vue bascule silencieusement sur le terrain 2D avec un repère discret.
-- Performances : scène statique en cache (~54 000 sommets, ~0,06 s de
-  construction), maillage dynamique léger (~8 000 sommets, ~7 ms/frame) pour
-  rester fluide à 60 fps.
+- Performances : scène statique en cache (~42 000 à 50 000 sommets selon
+  l'affluence, ~0,05 s de construction), maillage dynamique léger (~9 200
+  sommets, ~8 ms/frame) pour rester fluide à 60 fps.
 
 ## Terrain 2D du direct
 
@@ -130,6 +143,8 @@ bouton de sauvegarde crée un point de reprise compacté.
   gardien et déviation, duel de récupération, remise en jeu au rond central.
 - **Phases de construction** lisibles : construction basse, construction,
   progression, dernier tiers, transition, phase arrêtée, coup d'envoi, bloc défensif.
+- **Ambiance** : salle, affluence attendue et partenaires affichés sur le
+  terrain ; repère `PAUSE` quand le direct est arrêté.
 - Les **systèmes** (2-2, 3-1, 4-0, 1-2-1, 1-1-2), la largeur, l'axe de jeu, le
   bloc, le pressing, le tempo et la mentalité modifient réellement les placements
   et la circulation du ballon.

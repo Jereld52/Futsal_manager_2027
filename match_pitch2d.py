@@ -196,6 +196,12 @@ class Pitch2DWidget(QWidget):
         self._goal_concede_side = None
         self._goal_return_at = 0.0
         self._restart_badge_until = 0.0
+        # Ambiance de la salle : affluence attendue, capacité, partenaires.
+        self._attendance = None
+        self._capacity = None
+        self._sponsors = []
+        self._arena_name = ""
+        self._paused = False
         # Mode « modèle » : le terrain peut être caché (vue 3D) tout en continuant
         # à faire vivre la simulation 60 fps pour le renderer 3D.
         self._force_animate = False
@@ -214,6 +220,35 @@ class Pitch2DWidget(QWidget):
         du club, comme sur les vignettes."""
         self._kits = {"h": home_pix, "a": away_pix}
         self._kit_scaled = {}
+
+    def set_atmosphere(self, attendance=None, capacity=None, sponsors=None,
+                       arena_name=""):
+        """Renseigne l'ambiance de la salle : affluence attendue (pilote la
+        densité du public en 3D), capacité, nom de la salle et sponsors."""
+        try:
+            self._attendance = int(attendance) if attendance not in (None, "") else None
+            self._capacity = int(capacity) if capacity not in (None, "") else None
+            self._sponsors = [str(s).strip() for s in (sponsors or []) if str(s).strip()]
+            self._arena_name = str(arena_name or "").strip()
+        except Exception:
+            self._attendance = None
+            self._capacity = None
+            self._sponsors = []
+            self._arena_name = ""
+        self.update()
+
+    def set_paused(self, paused):
+        """Affiche un repère de pause sur le terrain (jeu en pause)."""
+        self._paused = bool(paused)
+        self.update()
+
+    def _atmosphere_fill(self):
+        try:
+            if self._attendance is not None and self._capacity and int(self._capacity) > 0:
+                return max(0.03, min(1.0, float(self._attendance) / float(self._capacity)))
+        except Exception:
+            pass
+        return 0.78
 
     def set_pace(self, interval_ms):
         """Adapte la durée des animations à la vitesse de simulation (1x..5x)."""
@@ -272,6 +307,8 @@ class Pitch2DWidget(QWidget):
             self._kickoff_targets = None
             self._goal_concede_side = None; self._goal_return_at = 0.0
             self._restart_badge_until = 0.0
+            self._attendance = None; self._capacity = None
+            self._sponsors = []; self._arena_name = ""; self._paused = False
         except Exception:
             pass
 
@@ -1411,6 +1448,7 @@ class Pitch2DWidget(QWidget):
             self._paint_ball(painter, court)
             self._paint_action_chip(painter, court)
             self._paint_phase_badge(painter, court)
+            self._paint_atmosphere_badge(painter, court)
             self._paint_overlays(painter, court)
             painter.end()
         except Exception as exc:
@@ -1664,6 +1702,41 @@ class Pitch2DWidget(QWidget):
         painter.setPen(QPen(color)); painter.drawText(box.adjusted(9,0,-5,0), Qt.AlignVCenter|Qt.AlignLeft, label)
         painter.restore()
 
+    def _paint_atmosphere_badge(self, painter, rect):
+        """Bandeau discret : salle, affluence attendue et partenaires."""
+        try:
+            if not self._arena_name and not self._attendance:
+                return
+            painter.save()
+            f = QFont(self.font()); f.setPixelSize(max(7, int(rect.height() * 0.026))); f.setBold(True)
+            painter.setFont(f); fm = QFontMetrics(f)
+            parts = []
+            if self._arena_name:
+                parts.append(self._arena_name.upper()[:26])
+            if self._attendance and self._capacity:
+                pct = int(round(self._attendance * 100.0 / max(1, self._capacity)))
+                parts.append(f"AFFLUENCE {self._attendance:,} / {self._capacity:,} ({pct} %)".replace(",", " "))
+            text = "  •  ".join(parts)
+            tw = fm.horizontalAdvance(text)
+            box = QRectF(rect.right() - tw - 22, rect.top() + 8, tw + 16, fm.height() + 8)
+            painter.setPen(QPen(QColor(255, 255, 255, 40), 1.0))
+            painter.setBrush(QColor(8, 14, 24, 190))
+            painter.drawRoundedRect(box, 6, 6)
+            painter.setPen(QColor("#dfe9f8")); painter.drawText(box, Qt.AlignCenter, text)
+            if self._sponsors:
+                st = "PARTENAIRES  •  " + "  •  ".join(str(s).upper() for s in self._sponsors[:3])
+                f2 = QFont(self.font()); f2.setPixelSize(max(6, int(rect.height() * 0.022))); f2.setBold(True)
+                painter.setFont(f2); fm2 = QFontMetrics(f2)
+                box2 = QRectF(rect.right() - fm2.horizontalAdvance(st) - 18,
+                              rect.bottom() - fm2.height() - 14,
+                              fm2.horizontalAdvance(st) + 14, fm2.height() + 6)
+                painter.setPen(Qt.NoPen); painter.setBrush(QColor(8, 14, 24, 170))
+                painter.drawRoundedRect(box2, 5, 5)
+                painter.setPen(QColor("#bfd5ee")); painter.drawText(box2, Qt.AlignCenter, st)
+            painter.restore()
+        except Exception:
+            pass
+
     def _paint_overlays(self, painter, rect):
         now = time.monotonic()
         if self._goal_flash and self._goal_flash[1] > now:
@@ -1756,6 +1829,8 @@ class Pitch2DWidget(QWidget):
             text = "FIN DU MATCH"
         elif now < getattr(self, "_restart_badge_until", 0.0):
             text = "REMISE EN JEU  •  ROND CENTRAL"
+        elif getattr(self, "_paused", False):
+            text = "PAUSE  •  temps arrêté"
         if not text:
             return
         font = QFont(self.font())
@@ -1852,6 +1927,120 @@ class PossessionBar(QWidget):
             painter.setFont(QFont(self.font()))
             painter.drawText(rect, Qt.AlignCenter,
                              "%d%% — %d%%" % (self._share_h, 100 - self._share_h))
+            painter.end()
+        except Exception:
+            pass
+
+
+class MomentumBar(QWidget):
+    """Barre de dynamique du match : penche vers l'équipe dominante."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(12)
+        self.setMinimumWidth(110)
+        self.setMaximumWidth(220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._value = 0.0
+        self._colors = ("#66ff88", "#ff6688")
+
+    def set_values(self, value, home=None, away=None):
+        try:
+            self._value = max(-100.0, min(100.0, float(value or 0.0)))
+            if home: self._colors = (str(home), str(self._colors[1]))
+            if away: self._colors = (str(self._colors[0]), str(away))
+        except Exception:
+            pass
+        self.update()
+
+    def paintEvent(self, event):
+        try:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            r = QRectF(self.rect()).adjusted(0.5, 2.5, -0.5, -2.5)
+            if r.width() <= 2 or r.height() <= 1:
+                painter.end(); return
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor("#121a2a"))
+            painter.drawRoundedRect(r, r.height() / 2.0, r.height() / 2.0)
+            mid = r.center().x()
+            half = r.width() / 2.0 - 1.0
+            frac = max(-1.0, min(1.0, self._value / 25.0))
+            width = abs(frac) * half
+            col = QColor(self._colors[0] if frac >= 0 else self._colors[1])
+            col.setAlpha(235)
+            painter.setBrush(col)
+            if frac >= 0:
+                bar = QRectF(mid, r.top(), width, r.height())
+            else:
+                bar = QRectF(mid - width, r.top(), width, r.height())
+            painter.drawRoundedRect(bar, r.height() / 2.0, r.height() / 2.0)
+            painter.setPen(QPen(QColor("#e8eefb"), 1.4))
+            painter.drawLine(QPointF(mid, r.top()), QPointF(mid, r.bottom()))
+            painter.end()
+        except Exception:
+            pass
+
+
+class MatchStatBars(QWidget):
+    """Comparaison live compacte : une barre partagée par statistique."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(58)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._rows = []
+        self._colors = ("#66ff88", "#ff6688")
+
+    def set_stats(self, rows, home=None, away=None):
+        try:
+            self._rows = [tuple(r) for r in (rows or [])][:4]
+            if home: self._colors = (str(home), str(self._colors[1]))
+            if away: self._colors = (str(self._colors[0]), str(away))
+        except Exception:
+            self._rows = []
+        self.update()
+
+    def paintEvent(self, event):
+        try:
+            if not self._rows:
+                return
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            w, h = float(self.width()), float(self.height())
+            rows = self._rows
+            row_h = h / max(1, len(rows))
+            label_w = min(104.0, w * 0.34)
+            value_w = 58.0
+            bar_x = label_w + 6.0
+            bar_w = max(20.0, w - bar_x - value_w - 6.0)
+            f = QFont(self.font()); f.setPixelSize(8); f.setBold(True)
+            fv = QFont(self.font()); fv.setPixelSize(8); fv.setBold(True)
+            for i, (label, hv, av) in enumerate(rows):
+                try:
+                    hv = int(hv or 0); av = int(av or 0)
+                except Exception:
+                    hv = av = 0
+                y = i * row_h
+                painter.setFont(f)
+                painter.setPen(QColor("#aab9cf"))
+                painter.drawText(QRectF(0, y, label_w, row_h), Qt.AlignVCenter | Qt.AlignLeft,
+                                 str(label).upper())
+                br = QRectF(bar_x, y + row_h / 2.0 - 3.5, bar_w, 7.0)
+                painter.setPen(Qt.NoPen); painter.setBrush(QColor("#121a2a"))
+                painter.drawRoundedRect(br, 3.5, 3.5)
+                total = hv + av
+                if total > 0:
+                    frac = max(0.04, min(0.96, hv / float(total)))
+                    left = QRectF(br.left(), br.top(), br.width() * frac, br.height())
+                    right = QRectF(br.left() + br.width() * frac, br.top(), br.width() * (1.0 - frac), br.height())
+                    c1 = QColor(self._colors[0]); c1.setAlpha(220)
+                    c2 = QColor(self._colors[1]); c2.setAlpha(220)
+                    painter.setBrush(c1); painter.drawRoundedRect(left, 3.0, 3.0)
+                    painter.setBrush(c2); painter.drawRoundedRect(right, 3.0, 3.0)
+                painter.setFont(fv)
+                painter.setPen(QColor("#dfe9f8"))
+                painter.drawText(QRectF(bar_x + bar_w + 2, y, value_w - 2, row_h),
+                                 Qt.AlignVCenter | Qt.AlignRight,
+                                 f"{hv} — {av}")
             painter.end()
         except Exception:
             pass
