@@ -125,7 +125,10 @@ bouton de sauvegarde crée un point de reprise compacté.
   du terrain ; aucun texte tronqué en 1360×900 comme en 1600×1000.
 - **HUD 3D** : phase de construction, action en cours, popup de but, remise en
   jeu, pause, salle/affluence et partenaires restent lisibles par-dessus la
-  scène ; lecture seule stricte de `match_state`.
+  scène ; petit tableau d'affichage intégré en haut au centre (écussons des deux
+  équipes, score et chrono en direct), fines particules lumineuses dans les
+  faisceaux, polices du HUD mises en cache, bandeau d'actions compact pour
+  laisser plus de place à la scène ; lecture seule stricte de `match_state`.
 - **Tableau de bord de match** : ligne d'ambiance (salle, affluence attendue en
   spectateurs et %, jauge de dynamique, partenaires), plan tactique live
   (système, pressing, rythme), barres comparées (tirs, tirs cadrés, passes
@@ -217,16 +220,79 @@ bouton de sauvegarde crée un point de reprise compacté.
     lisible, panneaux LED périphériques en perspective aux couleurs du club,
     bancs de touche avec remplaçants, parquet, tracés, buts avec filets et
     joueurs ; HUD sobre et chips des services construits.
-- **Direction sportive — miniature du complexe et note en étoiles** : dans le
-  bandeau CLIMAT DU CLUB, un cartouche coloré (miniature vectorielle agrandie
-  148×85, liseré à la couleur du statut) affiche une vue vivante du complexe
-  (arène diamantée, terrain, bâtiments construits, éclairage jour/nuit, foule
-  liée à l'affluence) et une note en étoiles à remplissage partiel (0,5 à 5)
-  avec statut (EXCEPTIONNEL, TRÈS BON, SOLIDE, CORRECT, À DÉVELOPPER) et rappel
-  `Tribunes x/8 • n/7 équip.`. La carte est cliquable et ouvre directement la
-  page Infrastructure.
+- **Direction sportive — grande tuile du complexe (2 colonnes)** : le bandeau
+  d'accueil est partagé en deux colonnes ; à gauche le climat du club (4 jauges
+  + forme), en dessous les 4 KPI (budget, points, bilan, effectif), et à droite
+  une grande tuile cliquable sur la moitié de la page (miniature vectorielle
+  250×140) avec la note en étoiles à remplissage partiel (0,5 à 5), la note
+  numérique, une barre de progression, le statut coloré (EXCEPTIONNEL, TRÈS
+  BON, SOLIDE, CORRECT, À DÉVELOPPER) et le rappel `Tribunes x/8 • n/7 équip.`.
+  Un clic ouvre directement la page Infrastructure ; la page tient sans
+  défilement en 1600×900 comme en 1360×900, libellés KPI jamais tronqués.
 - Les icônes de navigation, de pages et de gestion restent dessinées en
   vectoriel (aucune dépendance à une police d'icônes externe).
+
+## Rendu immersif, Effectif, Tactiques et optimisation
+
+- **Fond ambiant sur toutes les pages** : dégradé sombre avec halos bleus /
+  turquoise / violets, fine trame de terrain en diagonale et vignettage (cache
+  pixmap par taille), pages transparentes au-dessus ; cartes, panneaux, KPI et
+  en-têtes de page en dégradés plus profonds et bordures rehaussées.
+- **Effectif** : puces de poste colorées (Gardien, Défenseur, Ailier, Pivot,
+  Universel), fiche express en dégradé avec avatar encadré et barre d'accent,
+  barres d'attributs colorées selon la valeur (vert / lime / ambre / rouge),
+  tableau en dégradé avec survol et sélection mis en avant.
+- **Tactiques** : terrain enrichi (dégradé de pelouse, nappe de lumière
+  centrale, bandes de tonte, arcs de surface, arcs de corner, filets et poteaux
+  de but), tuiles joueurs avec ombre portée, reflet et halo de note, cartes du
+  banc en dégradé avec relief et pastille de note.
+- **Optimisation** : cache global des icônes vectorielles (`_make_icon`),
+  remplissage groupé du tableau Effectif (`setUpdatesEnabled(False)` +
+  `blockSignals`), cache du thème d'arène 3D et des polices du HUD, fond de page
+  en pixmap mis en cache, calcul du thème de salle évité hors célébration.
+
+## Fiches joueurs en onglets et audit des transferts (26/12/2026)
+
+- **Fiche joueur en 5 onglets scrollables** : `PROFIL` (identité, niveau /
+  potentiel en étoiles, postes, forme récente et compétition), `ATTRIBUTS`
+  (attributs + mental caché), `STATISTIQUES` (saison en cours), `CARRIÈRE`
+  (totaux, clubs, saisons archivées) et `GESTION` (contrat, salaire, valeur,
+  actions : prêter, mettre sur le marché, négocier, licencier). Chaque onglet
+  possède son propre ascenseur vertical, aucun débordement horizontal ; la
+  fenêtre compacte (1000×760 max, 920×560 minimum) reste lisible en 1360×900.
+- **EXTÉRIEUR Infrastructure réagencé** : labels et équipements déplacés pour
+  supprimer les chevauchements (pôle bénévoles, pôle médical, terrain
+  d'entraînement, parking, académie, labo vidéo, restaurant, food truck, fan
+  zone), plinthes/corniches/bandeaux de toiture et fenêtres latérales ajoutés
+  aux bâtiments, cheminements entre les bâtiments et le parvis, arbres,
+  buissons, lampadaires et foule réajustés. Toujours 100 % QPainter vectoriel.
+- **Système de transferts audité et fiabilisé** :
+  - contre-offre de vente acceptée par l'acheteur (`buyer_accepted`) : dossier
+    réellement actionnable dans la messagerie et les offres, vente finalisée et
+    payée au lieu d'un dossier « vendu » fantôme ;
+  - achat d'un joueur listé : l'accord vendeur (`seller_accepted`) reste
+    confirmable, le salaire annoncé correspond au plancher de la demande du
+    joueur, l'indemnité est débitée/créditée puis l'arrivée différée est
+    honorée ; les transferts déjà convenus ou pré-signés sont réservés face au
+    marché IA-IA ;
+  - garde-fous : impossible de signer un joueur libre déjà parti ailleurs, de
+    vendre un joueur prêté chez nous, de formuler un pré-contrat sur un joueur
+    prêté ou de cumuler plusieurs négociations actives pour le même joueur
+    (offre / prêt / pré-contrat) ; offre close automatiquement si l'acheteur ne
+    peut plus financer ou si le joueur n'est plus disponible ;
+  - ventes hors mercato : affichées « DÉPART PROGRAMMÉ » et actives jusqu'à
+    l'ouverture, puis exécutées au bon club avec crédit du budget ;
+  - pré-contrats : messages d'offre clos après contre-offre / décision (plus de
+    relance fantôme), état pré-contrat nettoyé à chaque changement de club ;
+  - prêt sortant : éligibilité revérifiée à la réponse du club (âge, blessure,
+    effectif minimum, offre de vente en cours) ;
+  - panneau marché : une seule logique d'affichage (prix demandé, salaire
+    proposé, pré-contrat) après rafraîchissement / filtre, panneau latéral
+    défilable sans débordement ni chevauchement ; joueurs prêtés exclus du
+    marché et des listes IA ;
+  - cartes d'offres : états lisibles (`ACCORD • À CONFIRMER`, `CONTRE-OFFRE`,
+    `DÉPART PROGRAMMÉ`, `OFFRE SPONTANÉE`), boutons d'action cohérents avec
+    l'issue réelle du dossier.
 
 ## Immersion totale (fenêtre, listes, logos, couleurs)
 
@@ -310,7 +376,7 @@ bouton de sauvegarde crée un point de reprise compacté.
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (112 suites)
+python tests\run_tests.py            # suite complète (119 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde

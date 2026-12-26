@@ -2414,19 +2414,26 @@ class BenchItemDelegate(QStyledItemDelegate):
         hover=bool(option.state & QStyle.State_MouseOver)
         unavailable=bool(index.data(Qt.UserRole+1))
         if selected:
-            border=QColor("#8b78dc"); bg=QColor("#222e4f")
+            border=QColor("#9b88ea"); bg_top=QColor("#2b3b63"); bg_bot=QColor("#18233c")
         elif hover:
-            border=QColor("#3b4d72"); bg=QColor("#192337")
+            border=QColor("#4d648d"); bg_top=QColor("#1f2d45"); bg_bot=QColor("#131d2f")
         else:
-            border=QColor("#232e46"); bg=QColor("#141c2c")
+            border=QColor("#28374f"); bg_top=QColor("#172235"); bg_bot=QColor("#101827")
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(0,0,0,60))
+        painter.drawRoundedRect(rect.translated(0,1.5),9,9)
+        bg=QLinearGradient(rect.topLeft(),rect.bottomLeft()); bg.setColorAt(0.0,bg_top); bg.setColorAt(1.0,bg_bot)
         painter.setPen(QPen(border,1.4)); painter.setBrush(bg)
         painter.drawRoundedRect(rect,9,9)
+        painter.setPen(QPen(QColor(255,255,255,18),1.0)); painter.setBrush(Qt.NoBrush)
+        painter.drawLine(QPointF(rect.left()+10,rect.top()+1.4),QPointF(rect.right()-10,rect.top()+1.4))
         if selected:
             painter.setPen(Qt.NoPen); painter.setBrush(QColor("#8b78dc"))
             painter.drawRoundedRect(QRectF(rect.left()+1,rect.top()+9,3,rect.height()-18),1.5,1.5)
         # avatar
         icon=index.data(Qt.DecorationRole)
         av=QRectF(rect.left()+9,rect.center().y()-19,38,38)
+        painter.setPen(QPen(QColor(255,255,255,24),1.0)); painter.setBrush(QColor(9,15,26,190))
+        painter.drawRoundedRect(av.adjusted(-2,-2,2,2),10,10)
         try:
             if icon is not None: icon.paint(painter,av.toRect())
         except Exception:
@@ -2520,11 +2527,15 @@ class PitchZone(QLabel):
 
     def paintEvent(self,event):
         p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
-        r=QRectF(self.rect()).adjusted(1,1,-1,-1)
         edge=self._edge()
         hover=self.underMouse()
         if self.player_id is None:
-            p.setPen(QPen(QColor("#4a5f7d") if hover else QColor("#41546f"),1.3,Qt.DashLine))
+            r=QRectF(self.rect()).adjusted(1,1,-1,-1)
+            if hover:
+                halo=QRadialGradient(r.center(),r.width()*0.62)
+                halo.setColorAt(0.0,QColor(110,170,235,42)); halo.setColorAt(1.0,QColor(110,170,235,0))
+                p.setPen(Qt.NoPen); p.setBrush(halo); p.drawRoundedRect(r,10,10)
+            p.setPen(QPen(QColor("#6f8fb8") if hover else QColor("#41546f"),1.3,Qt.DashLine))
             p.setBrush(QColor(10,16,29,205))
             p.drawRoundedRect(r,10,10)
             p.setPen(QColor("#8ba0ba")); f=QFont("Segoe UI",6,QFont.Bold); f.setPixelSize(8); p.setFont(f)
@@ -2534,11 +2545,21 @@ class PitchZone(QLabel):
             p.setPen(QColor("#b6c4d8")); f.setPixelSize(9); p.setFont(f)
             p.drawText(r.adjusted(4,13,-4,-4),Qt.AlignCenter,"+ DÉPOSER")
             p.end(); return
+        r=QRectF(self.rect()).adjusted(1.5,1.0,-1.5,-3.0)
+        # ombre portée discrète
+        p.setPen(Qt.NoPen); p.setBrush(QColor(0,0,0,78))
+        p.drawRoundedRect(r.translated(0,2.2),10,10)
         bg=QLinearGradient(r.topLeft(),r.bottomLeft())
-        bg.setColorAt(0.0,QColor("#1a2a44") if hover else QColor("#16243a"))
-        bg.setColorAt(1.0,QColor("#0e1828"))
-        p.setPen(QPen(edge.lighter(115) if hover else edge,1.6)); p.setBrush(bg)
-        p.drawRoundedRect(r,9,9)
+        top_c=QColor("#21395e") if hover else QColor("#182c4a")
+        bg.setColorAt(0.0,top_c); bg.setColorAt(0.52,QColor("#122038")); bg.setColorAt(1.0,QColor("#0c1626"))
+        p.setPen(QPen(edge.lighter(120) if hover else edge,1.6)); p.setBrush(bg)
+        p.drawRoundedRect(r,10,10)
+        # reflet supérieur et halo de note
+        p.setPen(QPen(QColor(255,255,255,26),1.0)); p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(r.left()+10,r.top()+1.4),QPointF(r.right()-10,r.top()+1.4))
+        if hover or (self.player_rating is not None and self.player_rating>=15):
+            p.setPen(Qt.NoPen); p.setBrush(QColor(edge.red(),edge.green(),edge.blue(),22))
+            p.drawRoundedRect(r.adjusted(1,1,-1,-1),9,9)
         # liseré de note a gauche
         p.setPen(Qt.NoPen); p.setBrush(edge)
         p.drawRoundedRect(QRectF(r.left()+1,r.top()+9,3,max(8,r.height()-18)),1.5,1.5)
@@ -2758,57 +2779,115 @@ class FutsalCourt(QFrame):
         super().paintEvent(event)
         painter=QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
         field=QRectF(self.rect()).adjusted(8,8,-8,-8)
-        turf=QLinearGradient(field.topLeft(),field.bottomRight()); turf.setColorAt(0,QColor("#17635b")); turf.setColorAt(.55,QColor("#105148")); turf.setColorAt(1,QColor("#0c443f"))
+        turf=QLinearGradient(field.topLeft(),field.bottomRight())
+        turf.setColorAt(0.0,QColor("#1c7268")); turf.setColorAt(0.48,QColor("#12594f")); turf.setColorAt(1.0,QColor("#0a3c37"))
         painter.setPen(Qt.NoPen); painter.setBrush(turf); painter.drawRoundedRect(field,14,14)
+        # nappe de lumière du plafond + vignettage doux
+        glow=QRadialGradient(field.center(),max(field.width(),field.height())*0.64)
+        glow.setColorAt(0.0,QColor(255,252,230,34)); glow.setColorAt(0.5,QColor(255,252,230,10)); glow.setColorAt(1.0,QColor(0,0,0,72))
+        painter.setBrush(glow); painter.drawRoundedRect(field,14,14)
+        painter.setPen(QPen(QColor(128,224,194,58),2.0)); painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(field.adjusted(2,2,-2,-2),12,12)
         rect=self.court_rect()
         if self.vertical:
             self._paint_vertical_court(painter,rect)
             painter.end(); return
-        band=rect.width()/10
-        for index in range(0,10,2):
-            painter.setBrush(QColor(255,255,255,12)); painter.drawRoundedRect(QRectF(rect.left()+index*band,rect.top()+2,band,rect.height()-4),2,2)
-        line=QPen(QColor(225,245,238,150),2); painter.setPen(line); painter.setBrush(Qt.NoBrush)
+        band=rect.width()/12
+        for index in range(0,12,2):
+            painter.setBrush(QColor(255,255,255,12)); painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(QRectF(rect.left()+index*band,rect.top()+2,band,rect.height()-4),2,2)
+        # ligne de touche lumineuse + tracés
+        painter.setPen(QPen(QColor(255,255,255,34),5.0)); painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(rect,14,14)
+        line=QPen(QColor(232,248,241,195),2.2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
+        painter.setPen(line); painter.setBrush(Qt.NoBrush)
         painter.drawRoundedRect(rect,14,14)
         cx,cy=rect.center().x(),rect.center().y(); circle=rect.height()*.23
         # Long axis runs left-to-right: goals and penalty areas sit on the short ends.
         painter.drawLine(QPointF(cx,rect.top()),QPointF(cx,rect.bottom())); painter.drawEllipse(QPointF(cx,cy),circle,circle)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,190)); painter.drawEllipse(QPointF(cx,cy),3,3)
+        painter.setPen(QPen(QColor(232,248,241,70),1.2)); painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QPointF(cx,cy),circle*0.58,circle*0.58)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,248,240,205)); painter.drawEllipse(QPointF(cx,cy),3.4,3.4)
+        painter.setPen(QPen(QColor(255,213,120,120),1.2)); painter.setBrush(Qt.NoBrush); painter.drawEllipse(QPointF(cx,cy),6.4,6.4)
         painter.setPen(line); painter.setBrush(Qt.NoBrush)
         box_w,box_h=rect.width()*.19,rect.height()*.48
         painter.drawRoundedRect(QRectF(rect.left(),cy-box_h/2,box_w,box_h),8,8)
         painter.drawRoundedRect(QRectF(rect.right()-box_w,cy-box_h/2,box_w,box_h),8,8)
+        # arcs de surface (6 m) devant chaque but
+        for side in (-1,1):
+            gx=rect.left() if side<0 else rect.right()
+            r=rect.width()*.115
+            arc=QPainterPath()
+            if side<0:
+                arc.moveTo(gx,cy-box_h*0.30)
+                arc.quadTo(gx+r*1.35,cy-box_h*0.18,gx+r,cy)
+                arc.quadTo(gx+r*1.35,cy+box_h*0.18,gx,cy+box_h*0.30)
+            else:
+                arc.moveTo(gx,cy-box_h*0.30)
+                arc.quadTo(gx-r*1.35,cy-box_h*0.18,gx-r,cy)
+                arc.quadTo(gx-r*1.35,cy+box_h*0.18,gx,cy+box_h*0.30)
+            painter.setPen(QPen(QColor(232,248,241,130),1.5)); painter.drawPath(arc)
         goal_h=rect.height()*.18
-        painter.drawRoundedRect(QRectF(rect.left()-9,cy-goal_h/2,10,goal_h),3,3)
-        painter.drawRoundedRect(QRectF(rect.right()-1,cy-goal_h/2,10,goal_h),3,3)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,180))
+        for gx in (rect.left()-9,rect.right()-1):
+            gx0=gx
+            # filet du but
+            painter.setPen(QPen(QColor(230,242,250,90),0.8))
+            for k in range(1,5):
+                yy=cy-goal_h/2+goal_h*k/5.0
+                painter.drawLine(QPointF(gx0+1,yy),QPointF(gx0+9,yy))
+            for k in range(1,4):
+                xx=gx0+2+k*2.0
+                painter.drawLine(QPointF(xx,cy-goal_h/2+1),QPointF(xx,cy+goal_h/2-1))
+            painter.setPen(QPen(QColor(236,247,255,220),2.0)); painter.setBrush(QColor(12,24,28,90))
+            painter.drawRoundedRect(QRectF(gx0,cy-goal_h/2,10,goal_h),3,3)
+        # arcs de corner
+        corner=rect.height()*.06
+        painter.setPen(QPen(QColor(232,248,241,150),1.4))
+        for (px,py,a0) in ((rect.left(),rect.bottom(),0.0),(rect.right(),rect.bottom(),90.0),
+                           (rect.right(),rect.top(),180.0),(rect.left(),rect.top(),270.0)):
+            rad=math.radians(a0)
+            cp=QPainterPath(); cp.moveTo(px+corner*math.cos(rad),py-corner*math.sin(rad))
+            cp.arcTo(QRectF(px-corner,py-corner,corner*2,corner*2),a0,90.0)
+            painter.drawPath(cp)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,248,240,195))
         painter.drawEllipse(QPointF(rect.left()+box_w*.68,cy),3,3)
         painter.drawEllipse(QPointF(rect.right()-box_w*.68,cy),3,3)
         painter.end()
 
     def _paint_vertical_court(self,painter,rect):
         """Terrain portrait : buts en haut/bas, ligne médiane horizontale."""
-        band=rect.height()/10
-        for index in range(0,10,2):
-            painter.setBrush(QColor(255,255,255,12))
+        backdrop=QPainterPath(); backdrop.addRoundedRect(rect,14,14)
+        painter.save(); painter.setClipPath(backdrop)
+        light=QRadialGradient(rect.center(),max(rect.width(),rect.height())*0.62)
+        light.setColorAt(0.0,QColor(255,252,230,26)); light.setColorAt(1.0,QColor(0,0,0,54))
+        painter.setPen(Qt.NoPen); painter.setBrush(light); painter.drawRect(rect)
+        painter.restore()
+        band=rect.height()/12
+        for index in range(0,12,2):
+            painter.setBrush(QColor(255,255,255,12)); painter.setPen(Qt.NoPen)
             painter.drawRoundedRect(QRectF(rect.left()+2,rect.top()+index*band,
                                            rect.width()-4,band),2,2)
-        line=QPen(QColor(225,245,238,150),2)
+        painter.setPen(QPen(QColor(255,255,255,30),5.0)); painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(rect,14,14)
+        line=QPen(QColor(232,248,241,195),2.2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
         painter.setPen(line); painter.setBrush(Qt.NoBrush)
         painter.drawRoundedRect(rect,14,14)
         cx,cy=rect.center().x(),rect.center().y()
         painter.drawLine(QPointF(rect.left(),cy),QPointF(rect.right(),cy))
         circle=rect.width()*.23
         painter.drawEllipse(QPointF(cx,cy),circle,circle)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,190))
-        painter.drawEllipse(QPointF(cx,cy),3,3)
+        painter.setPen(QPen(QColor(232,248,241,70),1.2)); painter.drawEllipse(QPointF(cx,cy),circle*0.58,circle*0.58)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,205))
+        painter.drawEllipse(QPointF(cx,cy),3.4,3.4)
         painter.setPen(line); painter.setBrush(Qt.NoBrush)
         box_w,box_h=rect.width()*.48,rect.height()*.19
         painter.drawRoundedRect(QRectF(cx-box_w/2,rect.top(),box_w,box_h),8,8)
         painter.drawRoundedRect(QRectF(cx-box_w/2,rect.bottom()-box_h,box_w,box_h),8,8)
         goal_w=rect.width()*.18
-        painter.drawRoundedRect(QRectF(cx-goal_w/2,rect.top()-9,goal_w,10),3,3)
-        painter.drawRoundedRect(QRectF(cx-goal_w/2,rect.bottom()-1,goal_w,10),3,3)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,180))
+        for gy in (rect.top()-9,rect.bottom()-1):
+            painter.setPen(QPen(QColor(236,247,255,220),2.0)); painter.setBrush(QColor(12,24,28,90))
+            painter.drawRoundedRect(QRectF(cx-goal_w/2,gy,goal_w,10),3,3)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,195))
         painter.drawEllipse(QPointF(cx,rect.top()+box_h*.68),3,3)
         painter.drawEllipse(QPointF(cx,rect.bottom()-box_h*.68),3,3)
 
@@ -2931,24 +3010,24 @@ class MatchActionBanner(QFrame):
         self._entries = []
         self._flash_on = False; self._flash_color = QColor("#ffffff"); self._flash_ticks = 0
         self._flash_timer = None
-        root = QVBoxLayout(self); root.setContentsMargins(12, 9, 12, 9); root.setSpacing(7)
-        head = QHBoxLayout(); head.setSpacing(10)
+        root = QVBoxLayout(self); root.setContentsMargins(10, 4, 10, 5); root.setSpacing(3)
+        head = QHBoxLayout(); head.setSpacing(8)
         self.action_label = QLabel(self.action_text)
-        self.action_label.setStyleSheet("font-size:11pt;font-weight:900;letter-spacing:1px;color:#e9edf7;")
+        self.action_label.setStyleSheet("font-size:9.5pt;font-weight:900;letter-spacing:1px;color:#e9edf7;")
         self.action_label.setMinimumWidth(0)
         self.hint_label = QLabel("Les actions s'ajoutent au fil du match, en bas de page.")
-        self.hint_label.setObjectName("Muted"); self.hint_label.setStyleSheet("font-size:8pt;")
+        self.hint_label.setObjectName("Muted"); self.hint_label.setStyleSheet("font-size:7pt;")
         self.hint_label.setMinimumWidth(0)
         self.clock_label = QLabel("00:00  •  0 — 0")
-        self.clock_label.setStyleSheet("font-weight:900;color:#cdb8ff;")
+        self.clock_label.setStyleSheet("font-size:8pt;font-weight:900;color:#cdb8ff;")
         head.addWidget(self.action_label); head.addStretch(1); head.addWidget(self.hint_label); head.addWidget(self.clock_label)
         root.addLayout(head)
-        self.chips_row = QHBoxLayout(); self.chips_row.setSpacing(7)
+        self.chips_row = QHBoxLayout(); self.chips_row.setSpacing(6)
         root.addLayout(self.chips_row)
         self._slots = []
         for _ in range(self.SLOTS):
             chip = QFrame(); chip.setObjectName("MatchBannerSlot")
-            inner = QVBoxLayout(chip); inner.setContentsMargins(8, 5, 8, 5); inner.setSpacing(1)
+            inner = QVBoxLayout(chip); inner.setContentsMargins(7, 2, 7, 3); inner.setSpacing(0)
             header = QLabel(); header.setMinimumWidth(0)
             label = QLabel(); label.setMinimumWidth(0)
             detail = QLabel(); detail.setMinimumWidth(0)
@@ -2977,7 +3056,7 @@ class MatchActionBanner(QFrame):
         self.stop_flash()
         self._entries = []; self.elapsed_seconds = 0; self.score = (0, 0)
         self.action_text = "COUP D'ENVOI"; self.action_label.setText(self.action_text)
-        self.action_label.setStyleSheet("font-size:11pt;font-weight:900;letter-spacing:1px;color:#e9edf7;")
+        self.action_label.setStyleSheet("font-size:9.5pt;font-weight:900;letter-spacing:1px;color:#e9edf7;")
         self.clock_label.setText("00:00  •  0 — 0")
         self._refresh_chips()
 
@@ -3053,7 +3132,7 @@ class MatchActionBanner(QFrame):
         color = self.home_color if side == "h" else self.away_color
         self.action_text = label
         self.action_label.setText(label)
-        self.action_label.setStyleSheet(f"font-size:11pt;font-weight:900;letter-spacing:1px;color:{color};")
+        self.action_label.setStyleSheet(f"font-size:9.5pt;font-weight:900;letter-spacing:1px;color:{color};")
 
     def _refresh_chips(self):
         visible = self._entries[-self.SLOTS:]
@@ -3097,12 +3176,12 @@ class MatchActionBanner(QFrame):
             flash_border = fc.name()
         frame.setStyleSheet(self._chip_style(accent, extra_border=flash_border))
         header.setText(f"{entry['stamp']}  •  {entry['team']}")
-        header.setStyleSheet("font-size:7pt;font-weight:700;color:#9fb0c8;")
+        header.setStyleSheet("font-size:6.4pt;font-weight:700;color:#9fb0c8;")
         label.setText(entry["label"]); label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        label.setStyleSheet(f"font-size:9pt;font-weight:900;color:{color.lighter(135).name()};")
+        label.setStyleSheet(f"font-size:8.3pt;font-weight:900;color:{color.lighter(135).name()};")
         if entry.get("detail"):
             detail.setText(entry["detail"]); detail.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            detail.setStyleSheet("font-size:7.5pt;color:#b9c6d6;")
+            detail.setStyleSheet("font-size:7pt;color:#b9c6d6;")
         else:
             detail.setText("")
 """Widgets de présentation inspirés des écrans de gestion football.

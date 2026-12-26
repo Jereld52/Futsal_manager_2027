@@ -10855,3 +10855,118 @@ Nouveau `tests/test_pitch_tactics.py` :
   (match ? l'ext?rieur), `apercu_match_3d_home.png` (notre ar?ne ? domicile) et
   les autres captures de match r?g?n?r?es.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifi?e.
+
+
+## Annexe IH - Fiches joueurs en onglets, grand complexe, ext?rieur r?agenc? et audit des transferts (26/12/2026)
+
+### 1) FICHES JOUEURS : 5 ONGLETS SCROLLABLES
+- La fiche joueur n'est plus une seule colonne trop haute : elle est d?coup?e en
+  5 onglets compacts, chacun avec son propre `QScrollArea` vertical (ascenseur
+  styl?, molette fluide, jamais de scroll horizontal) :
+  - `PROFIL` : identit?, niveau/potentiel en ?toiles, postes, forme du jour et
+    forme r?cente par comp?tition ;
+  - `ATTRIBUTS` : attributs par groupe + mental cach? (indices du staff) ;
+  - `STATISTIQUES` : statistiques d?taill?es de la saison en cours ;
+  - `CARRI?RE` : totaux grav?s, clubs du joueur, saisons archiv?es et ?volution ;
+  - `GESTION` : tuiles contrat / salaire / valeur / saison + actions (pr?ter,
+    mettre sur le march?, n?gocier un contrat, licencier).
+- Fen?tre compacte (1000?760 max, 920?560 minimum) ; textes longs en
+  `wordWrap`, tuiles KPI shrinkables, aucun d?bordement en 1000 px comme en
+  1360?900.
+
+### 2) EXT?RIEUR INFRASTRUCTURE : PLACEMENT DES TEXTES ET B?TIMENTS
+- B?timents et ?tiquettes r?agenc?s pour supprimer les chevauchements :
+  - gauche : `B?N?VOLES` (x?86, base 386), `P?LE M?DICAL` (132, 458),
+    terrain d'entra?nement (y 482-541) et son chip ? 545, parking ? 568-592
+    et son chip ? 593 ;
+  - droite : `FORMATION` (1054, 392), `LABO VID?O` (1072, 462), `RESTAURANT`
+    (1052, 536) avec terrasse, `FOOD TRUCK` sur le parvis (882-944, 548-582),
+    `FAN ZONE` (734, 506) et son chip ? 573 ;
+  - kiosques du parvis d?cal?s (bar 446, boutique 510, VIP 698) pour d?gager
+    l'acc?s central et la fan zone.
+- Beaut? architecturale : plinthes et corniches de fa?ade, bandeaux de toiture
+  avec joints et petits ?quipements techniques, fen?tres lat?rales vitr?es en
+  perspective, appuis de fen?tres, auvents et marches ; cheminements discrets
+  reliant les b?timents au parvis ; arbres, buissons, lampadaires et foules de
+  kiosques repositionn?s. Toujours 100 % QPainter vectoriel (aucune image
+  externe int?gr?e).
+
+### 3) DIRECTION SPORTIVE : GROSSE TUILE DU COMPLEXE EN 2 COLONNES
+- Bandeau d'accueil r?organis? en deux colonnes : ? gauche `CLIMAT DU CLUB`
+  (4 jauges + forme), puis les 4 KPI (budget, points, bilan, effectif) ; ?
+  droite la grande tuile `COMPLEXE SPORTIF` sur la moiti? de la page.
+- Miniature vectorielle agrandie ? **250?140**, ?toiles 126?22, note num?rique
+  `x,x / 5`, barre de progression, statut color?, rappel `Tribunes x/8 ? n/7
+  ?quip.` et lien ? Ouvrir l'infrastructure ? ? ; clic vers Infrastructure.
+- KPI r??quilibr?s (budget 2, bilan 2, points 1, effectif 1, sous-titre
+  ? Sous contrat ?) pour que tous les montants/values restent entiers en
+  1360?900 comme en 1600?900, sans d?filement.
+
+### 4) AUDIT COMPLET DU SYST?ME DE TRANSFERTS
+- **Contre-offre de vente** : quand l'acheteur accepte notre demande, le dossier
+  passe en `buyer_accepted` (et non plus `accepted` consid?r? comme clos) :
+  carte `ACCORD ? ? CONFIRMER`, boutons ACCEPTER/REFUSER, puis vente r?ellement
+  finalis?e (joueur d?plac?, budget cr?dit?/d?bit?, message clos).
+- **Achat d'un joueur list?** : l'accord vendeur utilise `seller_accepted`
+  (actionnable dans la messagerie et les offres), le salaire annonc? int?gre
+  le plancher de la demande du joueur, l'indemnit? est r?gl?e et l'arriv?e
+  diff?r?e honor?e ; le contrat final respecte la demande.
+- **Gardes de coh?rence** : impossibilit? de signer un joueur libre d?j? parti
+  ailleurs ou de prolonger un joueur vendu (v?rification du club d'appartenance
+  ? l'acceptation) ; garde contre les issues closes ; nettoyage des donn?es
+  (`outcome`, `final_fee`, `counter_fee`, `closed_reason`) lors des contre-offres.
+- **Ventes** : hors mercato, dossier affich? `D?PART PROGRAMM? ? date` et actif
+  jusqu'? l'ouverture (puis ex?cut? au bon club) ; offre class?e automatiquement
+  si l'acheteur n'a plus les moyens ou si le joueur n'est plus disponible ;
+  offres concurrentes closes d?s la vente ; impossible de vendre un joueur
+  pr?t? chez nous.
+- **Pr?-contrats** : joueur actuellement pr?t? refus? ; une seule n?gociation
+  active par joueur ; messages d'offre / contre-offre clos apr?s d?cision
+  (plus de relance fant?me ? l'?ch?ance) ; relecture de la contre-offre avant
+  d?cision ; pr?-contrat nettoy? ? chaque changement de club (transfert, pr?t,
+  vente, march? IA-IA).
+- **Pr?ts** : ?ligibilit? rev?rifi?e ? la r?ponse du club (?ge, blessure,
+  effectif minimum, offre de vente en cours) ; demandes entrantes valid?es sur
+  le club vendeur, le contrat et l'absence de pr?t en cours ; offres de vente
+  annul?es lors d'un pr?t sortant.
+- **March? IA / IA-IA** : joueurs pr?t?s exclus des offres spontan?es, des
+  offres fin de contrat, des rumeurs, des listes hebdomadaires et du march?
+  secondaire ; joueurs pr?-sign?s et cibles ayant un `transfer_arrival` en
+  attente prot?g?s (jamais relist?s ni vendus par l'IA) ; pr?-contrats nettoy?s
+  lors des achats IA.
+- **Panneau march?** : logique d'affichage unifi?e (`update_market_compare`)
+  apr?s rafra?chissement/filtre ? prix demand?, salaire propos?, dur?e et bouton
+  pr?-contrat conserv?s ; panneau lat?ral plac? dans un `QScrollArea` d?filable,
+  contr?les shrinkables et libell?s qui s'adaptent (aucun d?bordement
+  horizontal ni chevauchement en 1600?900 et 1360?900) ; boutons raccourcis
+  quand n?cessaire (`SUIVRE LES N?GOCIATIONS`).
+- **Offres UI** : cartes avec ?tat `confirm` (ACCORDER/REFUSER sans contre-offre
+  inutile), compteurs actifs/clos exacts, bonus d'offre spontan?e, salaire et
+  montant n?goci?s affich?s, statut ? contre-offre en attente ? pour les ventes.
+
+### 5) TESTS ET LIVRAISON
+- Nouveaux tests enregistr?s dans `tests/run_tests.py` :
+  - `tests/test_player_profile_tabs.py` : 5 onglets, r?partition des contenus,
+    aucun d?bordement horizontal, ascenseurs verticaux fonctionnels ;
+  - `tests/test_transfer_system_audit.py` : 10 sc?narios (contre-offre de vente
+    accept?e, achat list? + arriv?e diff?r?e, joueur libre sign? ailleurs,
+    d?part programm? hors mercato, panneau march? + panneau lat?ral, protection
+    pr?t?s/pr?-sign?s/r?serv?s, pr?-contrats, pr?t sortant, n?gociation unique,
+    offre retir?e faute de budget) ;
+  - `tests/test_dashboard_complex_mini.py` mis ? jour (grande tuile 250?140,
+    moiti? droite de la page en 1600?900 et 1360?900) ;
+  - `tests/test_infra_views_polish.py`, `tests/test_immersive_polish.py`
+    conserv?s et v?rifi?s sur les vues retravaill?es.
+- Suite compl?te : **119 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises ? jour / ajout?es dans `data/captures` et copi?es dans
+  `Documents/Projet par d?faut/apercu_ui` :
+  - `apercu_ui_dashboard.png`, `apercu_dashboard_complex_mini.png` (1360?900) ;
+  - `apercu_infra_interieur.png`, `apercu_infra_exterieur.png`,
+    `apercu_infra_3d.png`, `apercu_ui_infrastructure.png` (onglet EXT?RIEUR) ;
+  - `apercu_fiche_joueur.png`, `apercu_fiche_joueur_profil.png`,
+    `apercu_fiche_joueur_attributs.png`, `apercu_fiche_joueur_statistiques.png`,
+    `apercu_fiche_joueur_carriere.png`, `apercu_fiche_joueur_gestion.png` ;
+  - `apercu_transferts_offres.png`, `apercu_transferts_marche.png`,
+    `apercu_interface_transferts.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifi?e.

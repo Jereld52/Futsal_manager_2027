@@ -701,9 +701,17 @@ LEGACY_SQL_CANDIDATES = [
 
 
 
+_ICON_PIXMAP_CACHE = {}
+
 STYLE = """
 
 QMainWindow, QWidget { background: #080d14; color: #e8eef7; font-family: 'Segoe UI'; font-size: 10pt; }
+
+QWidget#PageRoot { background: transparent; }
+
+QStackedWidget#PageStack { background: transparent; }
+
+QScrollArea#MainScroll, QScrollArea#MainScroll > QWidget > QWidget { background: transparent; }
 
 QDialog { background: #0b111b; }
 
@@ -711,13 +719,13 @@ QLabel { background-color: transparent; }
 
 QFrame#HeroPanel, QFrame#Panel, QFrame#KPI, QFrame#PlayerSection, QFrame#DayPanel, QFrame#FixtureCard, QFrame#MatchBanner, QFrame#NegotiationPanel, QFrame#LaunchPanel { border-radius: 12px; }
 
-QFrame#HeroPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #172538,stop:1 #101923); border: 1px solid #38506a; }
+QFrame#HeroPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #1b2d46,stop:0.55 #16263c,stop:1 #0f1a29); border: 1px solid #3d5a7b; }
 
-QFrame#Panel { background:#121a23; border:1px solid #263442; }
+QFrame#Panel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #151f2d,stop:0.55 #121b26,stop:1 #0f1721); border:1px solid #2b3d51; }
 
-QFrame#KPI { background:#141d27; border:1px solid #2a3744; }
+QFrame#KPI { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #172331,stop:1 #111a25); border:1px solid #2d3f53; }
 
-QFrame#PlayerSection { background: #0e1925; border: 1px solid #294158; }
+QFrame#PlayerSection { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #112131,stop:1 #0c1824); border: 1px solid #2f4e69; }
 
 QLabel#SectionTitle { color: #a9c4b6; font-size: 9pt; font-weight: 900; letter-spacing: 1.4px; padding-bottom: 4px; }
 
@@ -733,13 +741,13 @@ QFrame#Sidebar { background:#0e141c; border-right:1px solid #26313d; }
 
 QFrame#DayPanel { background:#121b22; border:1px solid #2a4a40; }
 
-QFrame#FixtureCard { background:#151e29; border:1px solid #354352; }
+QFrame#FixtureCard { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #192638,stop:1 #111b28); border:1px solid #3b4e65; }
 
-QFrame#MatchBanner { background:#101825; border:1px solid #2b3a52; }
+QFrame#MatchBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #121e2e,stop:1 #0d1623); border:1px solid #30435d; }
 
 QFrame#MatchBannerSlot { background:#111a2b; border:1px dashed #253247; }
 
-QFrame#NegotiationPanel { background:#141c26; border:1px solid #2b3947; }
+QFrame#NegotiationPanel, QScrollArea#NegotiationPanel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #182534,stop:1 #111a24); border:1px solid #2f4256; }
 
 QFrame#LaunchPanel { background:#121923; border:1px solid #35404c; }
 
@@ -5661,6 +5669,65 @@ class ResponsiveScrollContent(QWidget):
 
     """Size the career scroller from the visible page, not the widest/tallest hidden one."""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._bg_cache = None
+        self._bg_cache_key = None
+
+    def _backdrop_pixmap(self, width, height):
+        width = max(1, int(width)); height = max(1, int(height))
+        light = self.palette().window().color().lightness() > 170
+        key = (width, height, light)
+        if self._bg_cache is not None and self._bg_cache_key == key:
+            return self._bg_cache
+        pix = QPixmap(width, height)
+        q = QPainter(pix)
+        q.setRenderHint(QPainter.Antialiasing, True)
+        g = QLinearGradient(0, 0, width, height)
+        if light:
+            g.setColorAt(0.0, QColor("#eef3fa")); g.setColorAt(0.5, QColor("#e8eff7")); g.setColorAt(1.0, QColor("#e0e9f4"))
+        else:
+            g.setColorAt(0.0, QColor("#0a1422")); g.setColorAt(0.46, QColor("#080f1a")); g.setColorAt(1.0, QColor("#060b13"))
+        q.fillRect(0, 0, width, height, g)
+
+        def glow(cx, cy, rad, color, alpha):
+            gr = QRadialGradient(QPointF(cx, cy), max(1.0, rad))
+            c1 = QColor(color); c1.setAlpha(int(alpha))
+            c2 = QColor(color); c2.setAlpha(0)
+            gr.setColorAt(0.0, c1); gr.setColorAt(0.55, QColor(color.red(), color.green(), color.blue(), int(alpha * 0.35))); gr.setColorAt(1.0, c2)
+            q.setPen(Qt.NoPen); q.setBrush(gr); q.drawEllipse(QPointF(cx, cy), rad, rad)
+
+        if light:
+            glow(width * 0.88, height * 0.08, max(260.0, width * 0.32), QColor("#9fc7f2"), 78)
+            glow(width * 0.05, height * 0.92, max(240.0, width * 0.28), QColor("#b7d9f4"), 58)
+        else:
+            glow(width * 0.90, height * 0.05, max(280.0, width * 0.35), QColor("#2f6fed"), 30)
+            glow(width * 0.04, height * 0.94, max(250.0, width * 0.30), QColor("#1f8fa8"), 24)
+            glow(width * 0.56, height * 0.52, max(320.0, width * 0.42), QColor("#5a3fb8"), 12)
+        # fine trame de terrain en diagonale (très discrète) + lignes horizontales
+        q.save()
+        step = max(54, int(min(width, height) / 10))
+        q.setPen(QPen(QColor(130, 175, 225, 16 if not light else 20), 1.0))
+        for x in range(-height, width + height, step):
+            q.drawLine(QPointF(x, 0), QPointF(x + height, height))
+        q.setPen(QPen(QColor(255, 255, 255, 6 if not light else 12), 1.0))
+        for y in range(0, height, max(4, height // 70)):
+            q.drawLine(QPointF(0, y), QPointF(width, y))
+        q.restore()
+        vig = QRadialGradient(QPointF(width * 0.5, height * 0.44), max(width, height) * 0.80)
+        vig.setColorAt(0.0, QColor(0, 0, 0, 0)); vig.setColorAt(0.74, QColor(0, 0, 0, 8 if not light else 0))
+        vig.setColorAt(1.0, QColor(0, 0, 0, 82 if not light else 18))
+        q.setPen(Qt.NoPen); q.setBrush(vig); q.drawRect(0, 0, width, height)
+        q.end()
+        self._bg_cache = pix
+        self._bg_cache_key = key
+        return pix
+
+    def paintEvent(self, event):
+        q = QPainter(self)
+        q.drawPixmap(0, 0, self._backdrop_pixmap(self.width(), self.height()))
+        q.end()
+
     def sizeHint(self):
 
         layout=self.layout()
@@ -8374,6 +8441,19 @@ class FacilityCampusView(QWidget):
             sg=QLinearGradient(x0+bw,y0,x0+bw+dx,y0+bh)
             sg.setColorAt(0,shade(wall,0.62)); sg.setColorAt(1,shade(wall,0.40))
             p.setPen(Qt.NoPen); p.setBrush(sg); p.drawPolygon(side)
+            # petites fenêtres latérales en perspective
+            if bh>34 and depth>=10:
+                for k in range(2):
+                    t0=0.24+k*0.34; t1=t0+0.20
+                    z0=0.36; z1=0.66
+                    p1=QPointF(x0+bw+dx*t0,y0+bh*(0.58-z0*0.0)+dy*t0)
+                    # fenêtres simplifiées sur le flanc (bandes vitrées)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(rgba(QColor("#cfe6f8") if not night else QColor("#ffdf9f"),150 if not night else 165))
+                    xa=x0+bw+dx*t0; xb=x0+bw+dx*t1
+                    ya=y0+bh*(0.20+z0*0.45)+dy*t0; yb=y0+bh*(0.20+z0*0.45)+dy*t1
+                    hh=bh*0.16
+                    p.drawPolygon(QPolygonF([QPointF(xa,ya),QPointF(xb,yb),QPointF(xb,yb+hh),QPointF(xa,ya+hh)]))
             # façade
             front=QRectF(x0,y0,bw,bh)
             fg=QLinearGradient(x0,y0,x0,y0+bh)
@@ -8386,6 +8466,17 @@ class FacilityCampusView(QWidget):
             rg2=QLinearGradient(x0,y0+dy,x0+bw,y0)
             rg2.setColorAt(0,shade(roof_col,0.85)); rg2.setColorAt(0.55,roof_col); rg2.setColorAt(1,mix(roof_col,QColor("#ffffff"),0.18))
             p.setPen(QPen(rgba(accent,150),1.0)); p.setBrush(rg2); p.drawPolygon(roof_poly)
+            # joints de toiture + petit équipement technique
+            p.setPen(QPen(QColor(255,255,255,24),0.8))
+            for k in range(1,4):
+                fx_=k/4.0
+                p.drawLine(QPointF(lerp(x0,x0+dx,fx_),lerp(y0,y0+dy,fx_)),
+                           QPointF(lerp(x0+bw,x0+bw+dx,fx_),lerp(y0,y0+dy,fx_)))
+            if bw>118:
+                vx_=x0+dx*0.42+bw*0.12; vy_=y0+dy*0.46
+                p.setPen(QPen(QColor(255,255,255,42),0.8)); p.setBrush(rgba(shade(roof_col,0.70),225))
+                p.drawRoundedRect(QRectF(vx_,vy_,min(18.0,bw*0.11),6.5),1.8,1.8)
+                p.setPen(Qt.NoPen); p.setBrush(rgba(accent,135)); p.drawRect(QRectF(vx_+2,vy_+2,min(18.0,bw*0.11)-4,2.0))
             if gable:
                 ped=QPolygonF([QPointF(x0-4,y0+1),QPointF(x0+bw+4,y0+1),QPointF(cx,y0-bh*0.30)])
                 pedg=QLinearGradient(cx,y0-bh*0.30,cx,y0)
@@ -8396,6 +8487,11 @@ class FacilityCampusView(QWidget):
                 p.setPen(QPen(QColor(255,255,255,38),0.9)); p.setBrush(rgba(shade(roof_col,0.74),220))
                 p.drawRoundedRect(QRectF(x0+dx*0.45+bw*0.62,y0+dy*0.55,bw*0.13,7),1.6,1.6)
                 p.setBrush(rgba(accent,130)); p.drawRect(QRectF(x0+dx*0.45+bw*0.62+2,y0+dy*0.55+2,bw*0.09,2.4))
+            # corniche + plinthe de façade
+            p.setPen(QPen(rgba(accent,72),0.9))
+            p.drawLine(QPointF(x0+2.5,y0+10.5),QPointF(x0+bw-2.5,y0+10.5))
+            p.setPen(Qt.NoPen); p.setBrush(rgba(shade(wall,0.50),230))
+            p.drawRoundedRect(QRectF(x0+0.5,base_y-3.6,bw-1.0,3.4),1.4,1.4)
             # fenêtres
             if lit_windows is None: lit_windows=night or lighting>=2
             if windows>0 and wrows>0:
@@ -8422,6 +8518,8 @@ class FacilityCampusView(QWidget):
                         p.setPen(QPen(QColor(10,20,30,205),1.0)); p.setBrush(gwg); p.drawRoundedRect(win,1.8,1.8)
                         p.setPen(QPen(QColor(255,255,255,70),0.8)); p.drawLine(QPointF(wx+1.5,wy+1.5),QPointF(wx+wwidth*0.45,wy+wheight*0.85))
                         p.setPen(QPen(QColor(15,26,38,130),0.8)); p.drawLine(QPointF(wx+wwidth/2,wy+1),QPointF(wx+wwidth/2,wy+wheight-1))
+                        p.setPen(QPen(rgba(shade(wall,0.42),185),0.9))
+                        p.drawLine(QPointF(wx-1,wy+wheight+0.9),QPointF(wx+wwidth+1,wy+wheight+0.9))
             # porte / auvent
             if door and bh>26:
                 dw=min(26.0,bw*0.17); dh=min(19.0,bh*0.34)
@@ -8430,6 +8528,7 @@ class FacilityCampusView(QWidget):
                 p.setPen(Qt.NoPen); p.setBrush(rgba(accent,210)); p.drawRect(QRectF(dxp,dyp,dw,2.2))
                 p.setBrush(rgba(warm,180 if lit_windows else 90)); p.drawRect(QRectF(dxp+2,dyp+dh*0.28,dw-4,dh*0.34))
                 p.setBrush(rgba(accent,235)); p.drawRoundedRect(QRectF(dxp-4,dyp-3,dw+8,3.4),1.4,1.4)
+                p.setBrush(rgba(shade(wall,0.55),235)); p.drawRoundedRect(QRectF(dxp-3,base_y-2.3,dw+6,2.5),1.2,1.2)
             # enseigne intégrée (nom + pips)
             if label and name:
                 plate_w=min(bw-8.0,150.0); plate_h=17.0
@@ -8506,17 +8605,17 @@ class FacilityCampusView(QWidget):
 
         # Bénévoles (arrière gauche) / plot
         if volunteers>0:
-            building(92,400,108,62,QColor("#6d5340"),QColor("#8a6a4f"),QColor("#d8bfa0"),"BÉNÉVOLES",volunteers,3,
+            building(86,386,108,60,QColor("#6d5340"),QColor("#8a6a4f"),QColor("#d8bfa0"),"BÉNÉVOLES",volunteers,3,
                      windows=3,wrows=1,depth=12,gable=True,special="volunteer")
         else:
-            plot(92,388,110,46,"BÉNÉVOLES",QColor("#d8bfa0"))
+            plot(86,376,110,44,"BÉNÉVOLES",QColor("#d8bfa0"))
 
         # Académie / formation (arrière droit) / plot
         if youth>=2:
-            building(1052,404,182,104,QColor("#4f4570"),mix(club1,QColor("#6f5ea8"),0.45),QColor("#c3a4ff"),"FORMATION",youth,8,
+            building(1054,392,174,94,QColor("#4f4570"),mix(club1,QColor("#6f5ea8"),0.45),QColor("#c3a4ff"),"FORMATION",youth,8,
                      windows=5,wrows=2,depth=16,gable=True,special="academy")
         else:
-            plot(1052,386,182,110,"FORMATION",QColor("#c3a4ff"))
+            plot(1054,376,174,104,"FORMATION",QColor("#c3a4ff"))
 
         # ------------------------------------------------------------ ARÈNE CENTRALE
         acx=600.0; base_y=452.0; R=296.0+arena*6.0; ry_bot=42.0; ry_top=30.0
@@ -8761,23 +8860,30 @@ class FacilityCampusView(QWidget):
         p.drawEllipse(roof_rect)
 
         # ------------------------------------------------------------ BÂTIMENTS CAMPUS
+        # cheminements discrets reliant les bâtiments au parvis
+        for (pa,pb,ppc) in (((208,464),(258,470),(296,486)),((996,458),(952,474),(922,492)),
+                            ((972,528),(918,542),(886,556)),((1004,392),(1006,440),(1000,452))):
+            pthp=QPainterPath(); pthp.moveTo(QPointF(*pa)); pthp.quadTo(QPointF(*pb),QPointF(*ppc))
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(QColor(22,34,28,150),7.0,Qt.SolidLine,Qt.RoundCap)); p.drawPath(pthp)
+            p.setPen(QPen(QColor("#b9ad97") if not night else QColor("#726b5c"),5.0,Qt.SolidLine,Qt.RoundCap)); p.drawPath(pthp)
+            p.setPen(QPen(QColor(255,255,255,34),1.0,Qt.SolidLine,Qt.RoundCap)); p.drawPath(pthp)
         # Pôle médical (gauche, avant)
-        building(128,468,150,80,QColor("#2f5b61"),QColor("#3a7e85"),QColor("#7fe0e3"),"PÔLE MÉDICAL",med,8,
+        building(132,458,152,74,QColor("#2f5b61"),QColor("#3a7e85"),QColor("#7fe0e3"),"PÔLE MÉDICAL",med,8,
                  windows=4,wrows=2,depth=14,special="medical")
         # Labo vidéo / plot (droite, avant)
         if video>0:
-            building(1062,470,150,68,QColor("#2b4058"),QColor("#3b5b7e"),QColor("#8fc7ff"),"LABO VIDÉO",video,3,
+            building(1072,462,142,58,QColor("#2b4058"),QColor("#3b5b7e"),QColor("#8fc7ff"),"LABO VIDÉO",video,3,
                      windows=4,wrows=1,depth=14,special="video")
         else:
-            plot(1062,452,150,62,"LABO VIDÉO",QColor("#8fc7ff"))
+            plot(1072,448,144,54,"LABO VIDÉO",QColor("#8fc7ff"))
         # Restaurant / food truck / plot (droite, premier plan)
         if restaurant>0:
-            building(1048,548,156,64,QColor("#6b4a32"),QColor("#8a603f"),QColor("#f0c070"),"RESTAURANT",restaurant,3,
+            building(1052,536,156,54,QColor("#6b4a32"),QColor("#8a603f"),QColor("#f0c070"),"RESTAURANT",restaurant,3,
                      windows=4,wrows=1,depth=14,special="restaurant")
-            # terrasse & food truck
-            tcv=front_xy(0,0.0)
-            tr=QRectF(952,540,56,34)
-            shadow_ellipse(tr.center().x(),tr.bottom()+6,34,7,80)
+            # food truck sur le parvis droit
+            tr=QRectF(882,548,62,34)
+            shadow_ellipse(tr.center().x(),tr.bottom()+6,36,7,80)
             p.setPen(Qt.NoPen); p.setBrush(QColor("#e6dfd0")); p.drawRoundedRect(tr,5,5)
             p.setBrush(club1); p.drawRoundedRect(QRectF(tr.left()+3,tr.top()+4,tr.width()*0.40,tr.height()-8),4,4)
             p.setBrush(QColor("#1f2a35")); p.drawRoundedRect(QRectF(tr.left()+tr.width()*0.45,tr.top()+6,tr.width()*0.42,tr.height()*0.44),3,3)
@@ -8786,80 +8892,77 @@ class FacilityCampusView(QWidget):
             if night:
                 p.setPen(Qt.NoPen); p.setBrush(rgba(warm,235)); p.drawRoundedRect(QRectF(tr.left()+tr.width()*0.48,tr.bottom()-7,tr.width()*0.36,2.2),1,1)
                 p.save(); p.setCompositionMode(QPainter.CompositionMode_Plus); radius_glow(tr.center().x(),tr.top()+10,34,warm,52); p.restore()
-            chip(tr.center().x(),tr.top()-16,"FOOD TRUCK",gold,None,maxw=110)
-            # tables en terrasse
-            for tx,ty in ((986,560),(918,558)):
+            chip(tr.center().x()+6,tr.bottom()+3,"FOOD TRUCK",gold,None,maxw=104)
+            # tables en terrasse devant le restaurant
+            for tx,ty in ((1012,552),(1046,558)):
                 p.setPen(QPen(QColor("#6b5b48"),1.4)); p.drawLine(QPointF(tx,ty+8),QPointF(tx,ty-8))
                 p.setPen(Qt.NoPen); p.setBrush(QColor("#efe4cc")); p.drawEllipse(QPointF(tx,ty-9),8,4.2)
         else:
-            plot(1048,520,156,72,"RESTAURANT",QColor("#f0c070"))
+            plot(1052,512,156,64,"RESTAURANT",QColor("#f0c070"))
 
         # ------------------------------------------------------------ TERRAIN D'ENTRAÎNEMENT
-        pitch=QPolygonF([QPointF(58,494),QPointF(258,490),QPointF(286,562),QPointF(32,568)])
-        shadow_ellipse(160,554,140,12,75)
+        pitch=QPolygonF([QPointF(58,486),QPointF(256,482),QPointF(282,536),QPointF(34,541)])
+        shadow_ellipse(160,528,140,11,75)
         p.setPen(QPen(QColor(8,16,12,180),1.8)); p.setBrush(QColor("#1a3d29")); p.drawPolygon(pitch)
         p.save(); pp=QPainterPath(); pp.addPolygon(pitch); p.setClipPath(pp)
-        pgl=QLinearGradient(0,486,0,570)
+        pgl=QLinearGradient(0,478,0,542)
         if night:
             pgl.setColorAt(0,QColor("#1e5a3e")); pgl.setColorAt(0.55,QColor("#1a6c4a")); pgl.setColorAt(1,QColor("#114a34"))
         else:
             pgl.setColorAt(0,QColor("#3d9a68")); pgl.setColorAt(0.55,QColor("#2f8a5b")); pgl.setColorAt(1,QColor("#1f6f49"))
         p.setPen(Qt.NoPen); p.setBrush(pgl); p.drawPolygon(pitch)
         for i in range(0,8,2):
-            yy0=lerp(492,562,i/8.0); yy1=lerp(492,562,(i+1)/8.0)
+            yy0=lerp(485,533,i/8.0); yy1=lerp(485,533,(i+1)/8.0)
             p.setBrush(QColor(255,255,255,11))
-            p.drawPolygon(QPolygonF([QPointF(30,yy0),QPointF(284,yy0),QPointF(288,yy1+4),QPointF(28,yy1+4)]))
-        # lumières du terrain
-        radius_glow(160,528,120,QColor(255,255,225),34 if night else 22)
+            p.drawPolygon(QPolygonF([QPointF(32,yy0),QPointF(280,yy0),QPointF(284,yy1+4),QPointF(30,yy1+4)]))
+        radius_glow(160,510,116,QColor(255,255,225),34 if night else 22)
         p.restore()
         # lignes du mini-terrain (perspective)
-        def py_(xx,yy): return QPointF(xx,yy)
         p.setPen(QPen(rgba(ice,210),1.5)); p.setBrush(Qt.NoBrush)
-        inner=QPolygonF([QPointF(70,500),QPointF(248,497),QPointF(270,554),QPointF(48,559)])
+        inner=QPolygonF([QPointF(70,492),QPointF(246,489),QPointF(266,528),QPointF(48,532)])
         p.drawPolygon(inner)
-        p.drawLine(QPointF(159,498),QPointF(159,557))
-        p.setBrush(Qt.NoBrush); p.drawEllipse(QPointF(159,528),22,10)
+        p.drawLine(QPointF(158,491),QPointF(158,530))
+        p.setBrush(Qt.NoBrush); p.drawEllipse(QPointF(158,510),21,9)
         # buts
         p.setPen(QPen(rgba(ice,205),1.8))
-        p.drawLine(QPointF(72,512),QPointF(72,545)); p.drawLine(QPointF(246,510),QPointF(246,543))
-        p.drawLine(QPointF(64,512),QPointF(64,545)); p.drawLine(QPointF(254,510),QPointF(254,543))
+        p.drawLine(QPointF(72,500),QPointF(72,527)); p.drawLine(QPointF(244,498),QPointF(244,525))
+        p.drawLine(QPointF(64,500),QPointF(64,527)); p.drawLine(QPointF(252,498),QPointF(252,525))
         # joueurs à l'entraînement
-        for (px,py,pcol) in ((112,514,club1),(142,540,ice),(178,512,club1),(206,538,ice),(164,524,gold)):
-            person(px,py,0.72,pcol)
-        # ballon
-        p.setPen(Qt.NoPen); p.setBrush(ice); p.drawEllipse(QPointF(192,527),2.4,2.4)
+        for (px,py,pcol) in ((112,504,club1),(142,526,ice),(178,502,club1),(206,524,ice),(164,512,gold)):
+            person(px,py,0.70,pcol)
+        p.setPen(Qt.NoPen); p.setBrush(ice); p.drawEllipse(QPointF(192,514),2.4,2.4)
         # clôture
         p.setPen(QPen(QColor(190,206,222,140),1.1)); p.setBrush(Qt.NoBrush)
         p.drawPolygon(pitch)
-        chip(160,568,"TERRAIN D'ENTRAÎNEMENT",QColor("#7ddcaa"),None,maxw=208)
+        chip(160,545,"TERRAIN D'ENTRAÎNEMENT",QColor("#7ddcaa"),None,maxw=208)
 
         # ------------------------------------------------------------ PARKING
-        lot=QRectF(26,570,266,32)
-        shadow_ellipse(lot.center().x(),lot.bottom()+3,lot.width()*0.54,8,75)
+        lot=QRectF(26,568,266,24)
+        shadow_ellipse(lot.center().x(),lot.bottom()+3,lot.width()*0.54,7,75)
         p.setPen(Qt.NoPen); p.setBrush(QColor("#46515c")); p.drawRoundedRect(lot,5,5)
-        p.setBrush(QColor("#586572")); p.drawRoundedRect(lot.adjusted(3,3,-3,-3),3.5,3.5)
+        p.setBrush(QColor("#586572")); p.drawRoundedRect(lot.adjusted(2.5,2.5,-2.5,-2.5),3.5,3.5)
         bays=max(6,min(12,4+parking))
         bay_w=(lot.width()-10)/bays
         p.setPen(QPen(QColor(235,242,248,130),1.0))
         for i in range(1,bays):
             xx=lot.left()+5+i*bay_w
-            p.drawLine(QPointF(xx,lot.top()+4),QPointF(xx,lot.bottom()-4))
+            p.drawLine(QPointF(xx,lot.top()+3),QPointF(xx,lot.bottom()-3))
         car_cols=["#d6e0ea","#8fb0d8","#d4a158","#90b7a1","#b7c2ce","#b08f9f","#e0d3bc","#b04a4a"]
         occ_ratio=0.35+0.60*min(1.0,max(0.0,fill))
         for i in range(bays):
             if ((i*37+13)%100)/100.0>occ_ratio:
                 continue
-            car_front(lot.left()+5+i*bay_w+bay_w*0.17,lot.top()+8,car_cols[i%len(car_cols)],0.82)
-        chip(lot.center().x(),lot.bottom()+5,f"PARKING • {facility_parking_places(capacity,parking)} PLACES",QColor("#9cc4e2"),None,maxw=230)
+            car_front(lot.left()+5+i*bay_w+bay_w*0.18,lot.top()+4.5,car_cols[i%len(car_cols)],0.72)
+        chip(lot.center().x(),lot.bottom()+2,f"PARKING • {facility_parking_places(capacity,parking)} PLACES",QColor("#9cc4e2"),None,maxw=230)
 
         # ------------------------------------------------------------ KIOSQUES SUR LE PARVIS
-        kiosk(455,548,58,38,QColor("#6fae87"),"BAR",has_bar,"bar")
-        kiosk(520,546,58,38,QColor("#b899ff"),"BOUTIQUE",has_shop,"shop")
-        kiosk(688,548,58,38,gold,"VIP",has_vip,"vip")
+        kiosk(446,546,58,38,QColor("#6fae87"),"BAR",has_bar,"bar")
+        kiosk(510,544,58,38,QColor("#b899ff"),"BOUTIQUE",has_shop,"shop")
+        kiosk(698,546,58,38,gold,"VIP",has_vip,"vip")
 
         # ------------------------------------------------------------ FAN ZONE
         if has_fan:
-            fan=QRectF(748,514,142,68)
+            fan=QRectF(734,506,138,62)
             shadow_ellipse(fan.center().x(),fan.bottom()+2,76,10,70)
             p.setPen(QPen(QColor(214,236,220,150),1.4,Qt.DashLine)); p.setBrush(QColor(22,58,40,205)); p.drawRoundedRect(fan,9,9)
             for kx in (fan.left()+32,fan.left()+86):
@@ -8870,13 +8973,13 @@ class FacilityCampusView(QWidget):
             for i in range(5):
                 flag(fan.left()+16+i*28,fan.top()+4,12,club1 if i%2==0 else gold,10)
             crowd(fan.center().x(),fan.bottom()-8,int(22*(0.4+0.6*fill)),fan.width()*0.38,15,seed=31,smin=0.62,smax=0.88,only_if_fill=0.05)
-            chip(fan.center().x(),fan.bottom()+5,"FAN ZONE",QColor("#8fd8a7"),None,maxw=118)
+            chip(fan.center().x(),fan.bottom()+5,"FAN ZONE",QColor("#8fd8a7"),None,maxw=112)
         else:
-            plot(820,534,142,52,"FAN ZONE",QColor("#8fd8a7"))
+            plot(803,524,138,50,"FAN ZONE",QColor("#8fd8a7"))
 
         # ------------------------------------------------------------ PLANTATIONS / LAMPADAIRES / BANCS
         lamp_on=night or lighting>=2
-        lamp_positions=((338,492),(862,492),(548,590),(654,590),(304,572),(898,572),(238,486),(966,486))
+        lamp_positions=((338,490),(862,486),(520,584),(680,584),(306,568),(340,590),(238,478),(954,486))
         for lx,ly in lamp_positions:
             lamp(lx,ly,40,lamp_on)
         if lamp_on:
@@ -8901,11 +9004,11 @@ class FacilityCampusView(QWidget):
         bunting(302,492,486,476,16,[club1,gold,ice,club2.lighter(170)])
         bunting(714,476,900,494,16,[gold,club1,ice,club2.lighter(170)])
         bunting(402,552,798,556,22,[club1,ice,gold,club2.lighter(175)],n=19)
-        for tx,ty,tr,kind in ((22,486,15,0),(280,462,13,1),(330,468,11,2),(868,470,12,1),(930,472,11,0),
-                              (310,566,12,0),(930,566,12,1),(1006,410,11,1),(1138,470,12,0),(968,566,10,0),
-                              (34,430,12,1),(210,430,10,2),(1104,412,10,1),(1160,560,11,1)):
+        for tx,ty,tr,kind in ((20,474,14,0),(18,372,14,1),(250,462,11,1),(302,470,10,2),(884,476,10,1),
+                              (954,502,9,0),(1168,546,11,1),(1154,408,10,1),(944,330,12,0),(46,444,10,2),
+                              (236,430,9,0),(1006,370,8,1),(292,568,9,0)):
             tree(tx,ty,tr,kind)
-        for bx,by,br in ((72,492,8),(286,578,7),(936,590,8),(396,470,7),(804,470,7),(1168,510,8),(336,590,6)):
+        for bx,by,br in ((72,552,7),(292,566,6),(396,470,7),(804,470,7),(1168,514,8),(336,590,6),(1164,592,7)):
             bush(bx,by,br)
         # bancs
         for x,y in ((360,558),(824,582),(408,486),(790,486)):
@@ -8917,9 +9020,9 @@ class FacilityCampusView(QWidget):
         crowd(600,476,int(30*act),168,12,seed=11,smin=0.64,smax=0.96,only_if_fill=0.12)   # devant l'entrée
         crowd(600,520,int(26*act),138,18,seed=13,smin=0.72,smax=1.06,only_if_fill=0.12)   # parvis
         crowd(600,588,int(30*act),192,12,seed=15,smin=0.90,smax=1.26,only_if_fill=0.08)   # bas du parvis
-        crowd(452,548,int(12*act),34,10,seed=17,smin=0.74,smax=0.98)                        # filet bar
-        crowd(520,548,int(10*act),32,9,seed=19,smin=0.74,smax=0.98)                         # filet boutique
-        crowd(688,548,int(8*act),26,8,seed=21,smin=0.74,smax=0.96)                         # VIP
+        crowd(448,546,int(12*act),34,10,seed=17,smin=0.74,smax=0.98)                        # filet bar
+        crowd(512,546,int(10*act),32,9,seed=19,smin=0.74,smax=0.98)                         # filet boutique
+        crowd(696,546,int(8*act),26,8,seed=21,smin=0.74,smax=0.96)                         # VIP
         crowd(196,596,int(14*act),112,7,seed=23,smin=0.76,smax=1.00)                        # trottoir gauche
         crowd(878,596,int(12*act),74,7,seed=25,smin=0.76,smax=1.00)                         # trottoir droit
         # quelques supporters isolés traversant le passage piéton
@@ -8937,7 +9040,7 @@ class FacilityCampusView(QWidget):
                 p.setPen(Qt.NoPen); p.setBrush(rgba(col,215 if night else 205)); p.drawRoundedRect(QRectF(-ww/2,-hh/2,ww,hh),0.9,0.9)
                 p.restore()
         # drapeaux sur le parvis
-        for i,(fx,fy) in enumerate(((386,486),(820,500),(942,598),(260,600),(708,470),(492,470))):
+        for i,(fx,fy) in enumerate(((386,486),(824,498),(1162,600),(260,600),(708,470),(492,470))):
             flag(fx,fy,24,club1 if i%2==0 else gold,14)
         # voitures sur la route
         bus(134,612,club1,0.82)
@@ -9049,7 +9152,7 @@ class ComplexMiniView(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(148, 85)
+        self.setFixedSize(250, 140)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.facility = {"arena_level": 1, "medical_level": 1, "youth_level": 1, "lighting_level": 1,
                          "parking_level": 1, "has_bar": 0, "has_shop": 0, "has_vip": 0, "has_fan_zone": 0,
@@ -9343,7 +9446,7 @@ class ComplexMiniView(QWidget):
 
 
 class ComplexCard(QFrame):
-    """Carte « mini complexe + note en étoiles » cliquable vers l'Infrastructure."""
+    """Grande tuile « complexe + note en étoiles » sur la moitié de la page Direction sportive."""
 
     clicked = Signal()
 
@@ -9353,31 +9456,44 @@ class ComplexCard(QFrame):
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Complexe sportif — cliquer pour ouvrir l'infrastructure")
         self.setStyleSheet(
-            "QFrame#ComplexCard{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #13283d,stop:0.5 #102135,stop:1 #0b1828);"
-            "border:1px solid #355775;border-left:3px solid #355775;border-radius:11px;}"
-            "QFrame#ComplexCard:hover{border:1px solid #6b98bf;border-left:3px solid #ffd166;}")
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        row = QHBoxLayout(self); row.setContentsMargins(9, 7, 10, 7); row.setSpacing(10)
-        self.thumb = ComplexMiniView(); row.addWidget(self.thumb)
+            "QFrame#ComplexCard{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #16304a,stop:0.5 #112139,stop:1 #0c192b);"
+            "border:1px solid #3a6088;border-left:4px solid #3a6088;border-radius:12px;}"
+            "QFrame#ComplexCard:hover{border:1px solid #7aa8d2;border-left:4px solid #ffd166;}")
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        row = QHBoxLayout(self); row.setContentsMargins(12, 10, 12, 10); row.setSpacing(12)
+        self.thumb = ComplexMiniView(); row.addWidget(self.thumb, 0, Qt.AlignVCenter)
         col = QVBoxLayout(); col.setSpacing(2); col.setContentsMargins(0, 0, 0, 0)
+        col.addStretch(1)
         self.title = QLabel("COMPLEXE SPORTIF"); self.title.setStyleSheet(
-            "font-size:7.4pt;font-weight:900;color:#b9cce2;letter-spacing:.9px;")
+            "font-size:8.4pt;font-weight:900;color:#c4d7ec;letter-spacing:1px;")
         col.addWidget(self.title)
-        stars_row = QHBoxLayout(); stars_row.setSpacing(6); stars_row.setContentsMargins(0, 0, 0, 0)
-        self.stars = StarRatingView(1.0); stars_row.addWidget(self.stars)
+        self.subtitle = QLabel("NOTE GLOBALE DU CLUB"); self.subtitle.setStyleSheet(
+            "font-size:6.6pt;font-weight:900;color:#7f97b3;letter-spacing:.8px;")
+        col.addWidget(self.subtitle)
+        stars_row = QHBoxLayout(); stars_row.setSpacing(7); stars_row.setContentsMargins(0, 2, 0, 1)
+        self.stars = StarRatingView(1.0); self.stars.setFixedSize(126, 22); stars_row.addWidget(self.stars)
         self.rating_label = QLabel("1,0 / 5"); self.rating_label.setStyleSheet(
-            "font-size:9.5pt;font-weight:900;color:#ffd98a;")
+            "font-size:12.5pt;font-weight:900;color:#ffd98a;")
         stars_row.addWidget(self.rating_label); stars_row.addStretch(1)
         col.addLayout(stars_row)
+        self.progress = QProgressBar(); self.progress.setRange(0, 50); self.progress.setValue(10)
+        self.progress.setTextVisible(False); self.progress.setFixedHeight(7); self.progress.setMaximumWidth(230)
+        self.progress.setStyleSheet(
+            "QProgressBar{background:#0b1625;border:1px solid #2d4763;border-radius:4px;}"
+            "QProgressBar::chunk{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #3d7fb8,stop:1 #7fd3b0);border-radius:3px;}")
+        col.addWidget(self.progress)
         self.status_label = QLabel("À DÉVELOPPER"); self.status_label.setStyleSheet(
-            "font-size:7.8pt;font-weight:900;color:#ff9daa;")
+            "font-size:9pt;font-weight:900;color:#ff9daa;")
         col.addWidget(self.status_label)
         self.summary_label = QLabel("Tribunes 1/8 • 0/7 équip."); self.summary_label.setStyleSheet(
-            "font-size:7pt;font-weight:700;color:#9db3ca;")
+            "font-size:7.6pt;font-weight:700;color:#a9bdd4;")
         col.addWidget(self.summary_label)
+        self.hint_label = QLabel("Ouvrir l'infrastructure  →"); self.hint_label.setStyleSheet(
+            "font-size:6.8pt;font-weight:800;color:#7f9cbb;")
+        col.addWidget(self.hint_label)
         col.addStretch(1)
-        row.addLayout(col)
-        self.setFixedHeight(100)
+        row.addLayout(col, 1)
+        self.setMinimumHeight(176); self.setMaximumHeight(214)
 
     def mouseReleaseEvent(self, event):
         try:
@@ -13095,7 +13211,7 @@ class MainWindow(QMainWindow):
             rows=conn.execute("""SELECT id,kind,action_data FROM manager_message
                                  WHERE status IN ('waiting','ready')
                                    AND kind IN ('market_offer','contract_offer','free_agent_contract',
-                                                'transfer_sale','transfer_sale_counter')""").fetchall()
+                                                'transfer_sale','transfer_sale_counter','loan_request')""").fetchall()
             for row in rows:
                 if keep_id is not None and int(row["id"])==int(keep_id): continue
                 try: data=json.loads(row["action_data"] or "{}")
@@ -13183,7 +13299,8 @@ class MainWindow(QMainWindow):
 
                 if not proposed: conn.close(); return
 
-                new_data={**data,"bid":proposed["amount"],"round":int(data.get("round",0))+1}
+                new_data={key:value for key,value in data.items() if key not in ("outcome","counter_fee","counter_salary","final_fee","final_salary","final_years","division_gap","closed_reason")}
+                new_data["bid"]=proposed["amount"]; new_data["round"]=int(data.get("round",0))+1
 
                 kind_new="market_offer"; title="Contre-offre envoyée"; body="Ta nouvelle offre est transmise. Le club vendeur répondra dans deux jours de carrière."
 
@@ -13203,7 +13320,11 @@ class MainWindow(QMainWindow):
 
                 if not proposed: conn.close(); return
 
-                new_data={**data,"counter_fee":proposed["amount"],"round":int(data.get("round",0))+1}
+                _limit=int(data.get("buyer_limit",0) or 0)
+                if _limit<=0: _limit=max(int(proposed["amount"]),int(data.get("fee",0) or 0))
+                new_data={key:value for key,value in data.items() if key not in ("outcome","final_fee","closed_reason")}
+                new_data["buyer_limit"]=max(_limit,int(data.get("fee",0) or 0))
+                new_data["counter_fee"]=proposed["amount"]; new_data["round"]=int(data.get("round",0))+1
 
                 kind_new="transfer_sale_counter"; title="Contre-offre envoyée"; body=f"Ta demande de {proposed['amount']:,} € est partie à {data.get('buyer_name','l’acheteur')} ; réponse attendue sous deux jours.".replace(","," ")
 
@@ -13219,11 +13340,16 @@ class MainWindow(QMainWindow):
 
         if action=="reject":
 
-            if kind in ("contract_offer","free_agent_contract") and player_id:
-
-                conn.execute("UPDATE player SET morale=MAX(0,morale-2) WHERE id=?",(player_id,))
-
-            conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],))
+            _out=str(data.get("outcome") or "")
+            _closed=("refused","rejected","rival","unavailable","joined","already_sold","cancelled","closed","expired","left","duplicate")
+            if _out not in _closed:
+                data["outcome"]="refused"
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(data,ensure_ascii=False),message["id"]))
+                if kind in ("contract_offer","free_agent_contract") and player_id:
+                    conn.execute("UPDATE player SET morale=MAX(0,morale-2) WHERE id=?",(player_id,))
+            else:
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],))
 
             add_news(conn,"Dossier refusé",message["title"])
 
@@ -13233,7 +13359,8 @@ class MainWindow(QMainWindow):
 
         if kind in ("contract_offer","free_agent_contract"):
 
-            if data.get("outcome")=="unavailable":
+            _closed_out=("unavailable","rival","refused","rejected","closed","expired","joined","cancelled","left")
+            if str(data.get("outcome") or "") in _closed_out:
 
                 conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],)); conn.commit(); conn.close(); self.refresh_all(); return
 
@@ -13242,6 +13369,19 @@ class MainWindow(QMainWindow):
             years=int(data.get("final_years",data.get("counter_years",data.get("offer_years",2))))
 
             prow=conn.execute("SELECT * FROM player WHERE id=?",(player_id,)).fetchone() if player_id else None
+            _owner_ok=bool(prow) and not int(prow["retired"] or 0) if prow is not None else False
+            if _owner_ok:
+                if kind=="contract_offer":
+                    _owner_ok=(int(prow["club_id"] or 0)==1 and not int(prow["is_free_agent"] or 0))
+                else:
+                    _owner_ok=bool(int(prow["is_free_agent"] or 0)) or int(prow["club_id"] or 0)==0
+            if not _owner_ok:
+                data.update({"outcome":"unavailable","closed_reason":"Le joueur n'est plus disponible."})
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(data,ensure_ascii=False),message["id"]))
+                add_news(conn,"Mercato",f"{message.get('title','Dossier')} — le joueur n'est plus disponible, le dossier est clos.")
+                conn.commit(); conn.close(); self.refresh_all()
+                self.show_game_message("Dossier clos","Le joueur n'est plus disponible : aucun contrat n'a été signé.","warning"); return
 
             demand_floor=0
 
@@ -13326,8 +13466,9 @@ class MainWindow(QMainWindow):
 
                     number=next_shirt_number(conn,1)
 
-                    conn.execute("UPDATE player SET club_id=1,is_free_agent=0,free_agent_since='',transfer_listed=0,shirt_number=?,salary=?,contract_years=?,morale=MIN(100,morale+4) WHERE id=?",(number,salary,years,player_id))
+                    conn.execute("UPDATE player SET club_id=1,is_free_agent=0,free_agent_since='',transfer_listed=0,shirt_number=?,salary=?,contract_years=?,morale=MIN(100,morale+4),precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",(number,salary,years,player_id))
 
+                    self.clear_player_precontract(conn,player_id)
                     self.close_player_dossiers(conn,player_id,keep_id=int(message["id"]))
                     record_player_history(conn,player_id,1,"free","Signature libre après une offre de contrat")
 
@@ -13357,23 +13498,29 @@ class MainWindow(QMainWindow):
 
         elif kind=="market_offer":
 
-            fee=int(data.get("final_fee") or data.get("counter_fee") or data.get("bid") or data.get("fee") or 0)
-
-            outcome=data.get("outcome")
+            outcome=str(data.get("outcome") or "")
+            if outcome=="counter":
+                fee=int(data.get("counter_fee") or data.get("final_fee") or data.get("bid") or 0)
+            else:
+                fee=int(data.get("final_fee") or data.get("bid") or data.get("fee") or 0)
 
             player=conn.execute("SELECT * FROM player WHERE id=? AND club_id=?",(player_id,data.get("club_id"))).fetchone()
 
-            if not player:
-
-                conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],)); conn.commit()
-
+            _closed_out=("rival","unavailable","refused","rejected","closed","expired","joined","cancelled")
+            if outcome in _closed_out or not player:
+                if outcome in _closed_out:
+                    data["outcome"]=outcome
+                else:
+                    data["outcome"]="unavailable"; data["closed_reason"]="Le joueur n'est plus dans son club."
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(data,ensure_ascii=False),message["id"])); conn.commit()
                 conn.close(); self.show_game_message("Transfert impossible","Le joueur n'est plus disponible dans son club.","warning"); self.refresh_all(); return
 
             if outcome=="seller_accepted":
 
                 # Le club vendeur a accepté l'indemnité : le manager doit confirmer le contrat du joueur.
 
-                confirmed= self.confirm_player_contract(player_id, player, fee, data.get("offer_salary"), int(data.get("offer_years",3)), data.get("club_name",""))
+                confirmed= self.confirm_player_contract(player_id, player, fee, data.get("final_salary") or data.get("offer_salary"), int(data.get("offer_years",3)), data.get("club_name",""))
 
                 if not confirmed:
 
@@ -13405,11 +13552,20 @@ class MainWindow(QMainWindow):
 
                 data.update({"outcome":"accepted","final_fee":fee,"final_salary":salary,"final_years":years})
 
-            elif outcome!="accepted":
-
-                # legacy / autres cas : on tente quand même la finalisation avec les données disponibles
-
+            elif outcome=="player_counter":
+                salary=int(data.get("counter_salary") or 0); years=int(data.get("offer_years",3))
+                data.update({"outcome":"accepted","final_fee":fee,"final_salary":salary,"final_years":years})
+            elif outcome=="counter":
+                data.update({"outcome":"accepted","final_fee":fee,
+                             "final_salary":int(data.get("offer_salary") or 0),
+                             "final_years":int(data.get("offer_years",3))})
+            elif outcome in ("accepted","offer",""):
                 pass
+            else:
+                data.update({"outcome":"unavailable","closed_reason":"Issue inconnue."})
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(data,ensure_ascii=False),message["id"])); conn.commit()
+                conn.close(); self.show_game_message("Transfert impossible","Ce dossier n'est plus négociable.","warning"); self.refresh_all(); return
 
             # Finalisation commune (accepted ou seller_accepted confirmé) :
 
@@ -13499,6 +13655,16 @@ class MainWindow(QMainWindow):
 
         elif kind in ("transfer_sale","transfer_sale_counter"):
 
+            outcome=str(data.get("outcome") or "")
+            _closed_out=("refused","rejected","rival","unavailable","already_sold","cancelled","closed","expired","duplicate","left")
+            if outcome in _closed_out:
+                data["outcome"]=outcome
+                data["closed_reason"]=data.get("closed_reason") or "Offre clôturée."
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(data,ensure_ascii=False),message["id"]))
+                conn.commit(); conn.close(); self.refresh_all()
+                self.show_game_message("Offre expirée","Cette offre n'est plus active.","info"); return
+
             if player_id and int(player_id) in self.pending_departure_ids(conn):
                 data["outcome"]="already_sold"; data["closed_reason"]="Départ déjà programmé à l'ouverture"
                 conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
@@ -13508,26 +13674,36 @@ class MainWindow(QMainWindow):
                     f"{data.get('player_name','Ce joueur')} a déjà un départ programmé à l'ouverture du mercato. Cette offre est classée.",
                     "info")
                 self.refresh_all(); return
-            fee=int(data.get("final_fee",data.get("counter_fee",data.get("fee",0))))
+
+            if outcome=="counter":
+                fee=int(data.get("counter_fee") or data.get("final_fee") or data.get("fee") or 0)
+            else:
+                fee=int(data.get("final_fee") or data.get("counter_fee") or data.get("fee") or 0)
 
             buyer_id=int(data.get("buyer_id",0))
 
             player=conn.execute("""SELECT * FROM player WHERE id=? AND club_id=1
-                                   AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0""",(player_id,)).fetchone()
+                                   AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0
+                                   AND COALESCE(loan_from_club,0)=0""",(player_id,)).fetchone()
 
             buyer=conn.execute("SELECT name,budget FROM club WHERE id=?",(buyer_id,)).fetchone()
 
             if player and buyer and int(buyer["budget"] or 0)<fee:
-
-                conn.close(); self.show_game_message("Offre retirée",f"{buyer['name']} ne peut plus financer cette offre.","warning"); self.refresh_all(); return
+                data.update({"outcome":"cancelled","closed_reason":"L'acheteur ne peut plus financer cette offre."})
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(data,ensure_ascii=False),message["id"]))
+                conn.commit(); conn.close()
+                self.show_game_message("Offre retirée",f"{buyer['name']} ne peut plus financer cette offre.","warning")
+                self.refresh_all(); return
 
             if not player or not buyer:
 
                 if not player:
-
-                    conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],)); conn.commit()
-
-                conn.close(); self.show_game_message("Offre expirée","Le joueur ou le club acheteur n'est plus disponible.","warning"); self.refresh_all(); return
+                    data.update({"outcome":"unavailable","closed_reason":"Le joueur n'est plus au club."})
+                    conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                                 (json.dumps(data,ensure_ascii=False),message["id"]))
+                conn.commit(); conn.close()
+                self.show_game_message("Offre expirée","Le joueur ou le club acheteur n'est plus disponible.","warning"); self.refresh_all(); return
 
             available=conn.execute("SELECT COUNT(*) FROM player WHERE club_id=1 AND COALESCE(is_free_agent,0)=0 AND injury_matches<=0 AND injury_days<=0 AND suspension_matches<=0").fetchone()[0]
 
@@ -13549,6 +13725,7 @@ class MainWindow(QMainWindow):
                     f"Accord avec {buyer['name']} : {player['first_name']} {player['last_name']} rejoindra le club à l'ouverture du mercato, le {fmt_date_fr(dep_due)}, pour {fee:,} €.".replace(","," "),
                     current,dep_due,payload,is_read=False)
 
+                self.cancel_player_offers(conn,int(player_id),"Le joueur a été vendu.",keep_id=int(message["id"]))
                 self.close_player_dossiers(conn,player_id,keep_id=int(message["id"]))
 
                 data.update({"deferred":True,"effective_date":dep_due})
@@ -13559,7 +13736,10 @@ class MainWindow(QMainWindow):
 
                 number=next_shirt_number(conn,buyer_id)
 
-                conn.execute("UPDATE player SET club_id=?,transfer_listed=0,shirt_number=? WHERE id=?",(buyer_id,number,player_id))
+                conn.execute("UPDATE player SET club_id=?,transfer_listed=0,shirt_number=?,precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",(buyer_id,number,player_id))
+
+                self.clear_player_precontract(conn,int(player_id))
+                self.cancel_player_offers(conn,int(player_id),"Le joueur a été vendu.",keep_id=int(message["id"]))
 
                 self._prepaid_wage_discard(player_id,conn)
 
@@ -14856,7 +15036,7 @@ class MainWindow(QMainWindow):
 
 
 
-        self.stack = ResponsivePageStack(); self.stack.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding); self.stack.setMinimumWidth(0)
+        self.stack = ResponsivePageStack(); self.stack.setObjectName("PageStack"); self.stack.setStyleSheet("QStackedWidget#PageStack{background:transparent;}"); self.stack.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Expanding); self.stack.setMinimumWidth(0)
 
         content=ResponsiveScrollContent(); content_layout=QVBoxLayout(content); content_layout.setContentsMargins(0,0,0,0); content_layout.setSpacing(8)
 
@@ -16968,7 +17148,7 @@ class MainWindow(QMainWindow):
 
         """Bandeau d'identite commun a toutes les pages principales."""
 
-        w = QWidget(); l = QVBoxLayout(w); l.setContentsMargins(0,0,0,0); l.setSpacing(6)
+        w = QWidget(); w.setObjectName("PageRoot"); l = QVBoxLayout(w); l.setContentsMargins(0,0,0,0); l.setSpacing(6)
 
         _kinds={"Direction sportive":0,"Messagerie":6,"Effectif":1,"Tactiques":2,"Centre de match":3,
                 "Entraînement":4,"Infrastructure":5,"Centre de formation":44,"Transferts":7,
@@ -16976,14 +17156,14 @@ class MainWindow(QMainWindow):
         kind=_kinds.get(str(title),0)
         hero=QFrame(); hero.setObjectName("PageHero")
         hero.setStyleSheet("QFrame#PageHero{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-                           "stop:0 #1b2942,stop:0.58 #21344f,stop:1 #17243a);"
-                           "border:1px solid #3a567f;border-radius:14px;}")
+                           "stop:0 #1d3050,stop:0.40 #26426a,stop:0.72 #1c3252,stop:1 #142238);"
+                           "border:1px solid #4a6c98;border-bottom:2px solid #5c8dc7;border-radius:14px;}")
         h=QHBoxLayout(hero); h.setContentsMargins(14,8,14,8); h.setSpacing(12)
         mark=QLabel(); mark.setFixedSize(50,50); mark.setAlignment(Qt.AlignCenter)
         try: mark.setPixmap(self._make_icon(kind,31,"#dbe9ff"))
         except Exception: pass
-        mark.setStyleSheet("background:qradialgradient(cx:0.5,cy:0.35,radius:0.85,stop:0 #37598f,stop:1 #1c2b45);"
-                           "border:1px solid #5f83bb;border-radius:13px;")
+        mark.setStyleSheet("background:qradialgradient(cx:0.45,cy:0.32,radius:0.92,stop:0 #4a7db8,stop:0.62 #2a4779,stop:1 #17263f);"
+                           "border:1px solid #7da4d5;border-radius:13px;")
         h.addWidget(mark)
         col=QVBoxLayout(); col.setSpacing(1)
         t=QLabel(str(title)); t.setMinimumWidth(0); t.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
@@ -17056,15 +17236,19 @@ class MainWindow(QMainWindow):
             card.thumb.set_state(f, dict(club) if not isinstance(club, dict) else club, capacity, attendance)
             card.stars.setRating(stars)
             card.rating_label.setText(f"{stars:.1f} / 5".replace(".", ","))
-            card.rating_label.setStyleSheet(f"font-size:9.5pt;font-weight:900;color:{color};")
+            card.rating_label.setStyleSheet(f"font-size:12.5pt;font-weight:900;color:{color};")
             card.status_label.setText(status)
-            card.status_label.setStyleSheet(f"font-size:7.8pt;font-weight:900;color:{color};")
+            card.status_label.setStyleSheet(f"font-size:9pt;font-weight:900;color:{color};")
             card.summary_label.setText(summary)
+            card.progress.setValue(max(0,min(50,int(round(stars*10)))))
+            card.progress.setStyleSheet(
+                "QProgressBar{background:#0b1625;border:1px solid #2d4763;border-radius:4px;}"
+                f"QProgressBar::chunk{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #2b4f78,stop:1 {color});border-radius:3px;}}")
             card.setStyleSheet(
-                "QFrame#ComplexCard{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #13283d,stop:0.5 #102135,stop:1 #0b1828);"
-                f"border:1px solid #355775;border-left:3px solid {color};border-radius:11px;}}"
-                "QFrame#ComplexCard:hover{border:1px solid #6b98bf;"
-                f"border-left:3px solid {color};}}")
+                "QFrame#ComplexCard{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #16304a,stop:0.5 #112139,stop:1 #0c192b);"
+                f"border:1px solid #3a6088;border-left:4px solid {color};border-radius:12px;}}"
+                "QFrame#ComplexCard:hover{border:1px solid #7aa8d2;"
+                f"border-left:4px solid {color};}}")
             card.setToolTip(f"Complexe sportif — {stars:.1f}/5 • {status} • {summary} — cliquer pour ouvrir l'infrastructure".replace(".", ","))
         except Exception:
             pass
@@ -17073,39 +17257,42 @@ class MainWindow(QMainWindow):
 
         w,l = self.page_shell("Direction sportive", "RÉSULTATS, CLASSEMENT, AMBIANCE ET DÉCISIONS DU BOARD", icon="📋")
 
-        l.setSpacing(5)
+        l.setSpacing(4)
 
         # --- Bandeau d'accueil : indicateurs faits-maison + climat du club ---
 
         hero_dash=QFrame(); hero_dash.setObjectName("HeroPanel"); hero_dash.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed)
-        hv=QVBoxLayout(hero_dash); hv.setContentsMargins(12,6,12,6); hv.setSpacing(4)
+        hv=QVBoxLayout(hero_dash); hv.setContentsMargins(12,4,12,4); hv.setSpacing(4)
 
         climate=QFrame(); climate.setObjectName("ClimatePanel")
-        climate.setStyleSheet("QFrame#ClimatePanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
-                              "stop:0 #102030,stop:0.55 #0e1c2b,stop:1 #0b1622);"
-                              "border:1px solid #2b435c;border-radius:12px;}")
-        cl=QVBoxLayout(climate); cl.setContentsMargins(10,4,10,5); cl.setSpacing(4)
-        climate_head=QHBoxLayout(); climate_head.setSpacing(8)
+        climate.setStyleSheet("QFrame#ClimatePanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
+                              "stop:0 #13283d,stop:0.55 #0f1e30,stop:1 #0b1623);"
+                              "border:1px solid #34526f;border-radius:12px;}")
+        cl=QVBoxLayout(climate); cl.setContentsMargins(10,4,10,5); cl.setSpacing(0)
+        climate_left=QVBoxLayout(); climate_left.setSpacing(4); climate_left.setContentsMargins(0,0,0,0)
+        climate_head=QHBoxLayout(); climate_head.setSpacing(7)
         climate_cap=QLabel("CLIMAT DU CLUB"); climate_cap.setStyleSheet("font-size:7pt;font-weight:900;color:#9fb4ca;letter-spacing:1.4px;")
-        self.dashboard_welcome_line=QLabel("Bienvenue au siège du club — voici l'état de la maison.")
+        self.dashboard_welcome_line=ElidedLabel("Bienvenue au siège du club — voici l'état de la maison.")
         self.dashboard_welcome_line.setObjectName("Muted"); self.dashboard_welcome_line.setMinimumWidth(0)
-        self.dashboard_welcome_line.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        self.dashboard_welcome_line.setWordWrap(True)
-        climate_head.addWidget(climate_cap); climate_head.addWidget(self.dashboard_welcome_line,1)
+        self.dashboard_welcome_line.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+        climate_head.addWidget(climate_cap); climate_head.addStretch(1)
         self.dashboard_onboarding_btn=QPushButton("PREMIERS PAS")
         self.dashboard_onboarding_btn.setObjectName("settings_mini")
         self.dashboard_onboarding_btn.setToolTip("Guide des 3 premiers jours : cinq, causerie, match, mercato")
         self.dashboard_onboarding_btn.clicked.connect(self.open_onboarding)
         climate_head.addWidget(self.dashboard_onboarding_btn)
-        cl.addLayout(climate_head)
+        climate_left.addLayout(climate_head)
+        climate_left.addWidget(self.dashboard_welcome_line)
 
-        gauges_row=QHBoxLayout(); gauges_row.setSpacing(7)
+        gauges_grid=QGridLayout(); gauges_grid.setHorizontalSpacing(8); gauges_grid.setVerticalSpacing(5)
         self.board_gauge_label,self.board_gauge=self._header_gauge("DIRIGEANTS","#7fb7a6")
         self.fans_gauge_label,self.fans_gauge=self._header_gauge("SUPPORTERS","#7aa7c7")
         self.team_gauge_label,self.team_gauge=self._header_gauge("MORAL ÉQUIPE","#d9b46a")
         self.rep_gauge_label,self.rep_gauge=self._header_gauge("RÉPUTATION","#a99bd0")
-        for gbox in (self.board_gauge_label,self.fans_gauge_label,self.team_gauge_label,self.rep_gauge_label):
-            gbox.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed); gauges_row.addWidget(gbox,1)
+        for _idx,_gbox in enumerate((self.board_gauge_label,self.fans_gauge_label,self.team_gauge_label,self.rep_gauge_label)):
+            _gbox.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
+            gauges_grid.addWidget(_gbox,_idx//2,_idx%2); gauges_grid.setColumnStretch(_idx%2,1)
+        climate_left.addLayout(gauges_grid)
 
         form_row=QHBoxLayout(); form_row.setSpacing(4)
         form_cap=QLabel("FORME"); form_cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:1px;")
@@ -17119,28 +17306,19 @@ class MainWindow(QMainWindow):
         self.dashboard_form_summary.setStyleSheet("font-size:7pt;font-weight:900;color:#8fa5bd;padding-left:4px;")
         form_row.addWidget(self.dashboard_form_summary)
         form_row.addStretch(1)
-
-        climate_body=QHBoxLayout(); climate_body.setSpacing(10); climate_body.setContentsMargins(0,0,0,0)
-        climate_left=QVBoxLayout(); climate_left.setSpacing(4); climate_left.setContentsMargins(0,0,0,0)
-        climate_left.addLayout(gauges_row); climate_left.addLayout(form_row)
-        climate_body.addLayout(climate_left,1)
-        self.dashboard_complex_card=ComplexCard()
-        self.dashboard_complex_card.clicked.connect(lambda: self.show_page(5))
-        self.dashboard_complex_thumb=self.dashboard_complex_card.thumb
-        self.dashboard_complex_stars=self.dashboard_complex_card.stars
-        climate_body.addWidget(self.dashboard_complex_card,0,Qt.AlignVCenter)
-        cl.addLayout(climate_body)
-        hv.addWidget(climate)
+        climate_left.addLayout(form_row)
+        climate_left.addStretch(1)
+        cl.addLayout(climate_left)
 
         stats_row=QHBoxLayout(); stats_row.setSpacing(8)
         def dash_stat(title,value,subtitle,stretch=1):
-            f=QFrame(); f.setObjectName("KPI"); f.setMinimumHeight(52); f.setMaximumHeight(56)
+            f=QFrame(); f.setObjectName("KPI"); f.setMinimumHeight(48); f.setMaximumHeight(52)
             f.setMinimumWidth(0); f.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
             box=QVBoxLayout(f); box.setContentsMargins(10,2,10,2); box.setSpacing(0)
             cap=QLabel(title.upper()); cap.setObjectName("StatCap")
             cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;")
             val=QLabel(value); val.setObjectName("BigNumber")
-            val.setStyleSheet("font-size:12.5pt;font-weight:900;color:#f4f6fb;")
+            val.setStyleSheet("font-size:11pt;font-weight:900;color:#f4f6fb;")
             sub=QLabel(subtitle); sub.setObjectName("Muted"); sub.setStyleSheet("font-size:6.5pt;color:#7f93ad;")
             for lab in (cap,val,sub):
                 lab.setMinimumWidth(0); lab.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
@@ -17148,10 +17326,19 @@ class MainWindow(QMainWindow):
             box.addWidget(cap); box.addWidget(val); box.addWidget(sub)
             stats_row.addWidget(f,stretch); return f,val,sub
         self.stat_budget,_,_=dash_stat("Budget","250 000 €","Trésorerie du club",2)
-        self.stat_points,_,_=dash_stat("Points","0","Championnat")
-        self.stat_record,_,_=dash_stat("Bilan","0V • 0N • 0D","Matchs disputés")
-        self.stat_players,_,_=dash_stat("Effectif","10","Joueurs sous contrat")
-        hv.addLayout(stats_row)
+        self.stat_points,_,_=dash_stat("Points","0","Championnat",1)
+        self.stat_record,_,_=dash_stat("Bilan","0V • 0N • 0D","Matchs disputés",2)
+        self.stat_players,_,_=dash_stat("Effectif","10","Sous contrat",1)
+        hero_cols=QHBoxLayout(); hero_cols.setSpacing(10); hero_cols.setContentsMargins(0,0,0,0)
+        hero_left=QVBoxLayout(); hero_left.setSpacing(4); hero_left.setContentsMargins(0,0,0,0)
+        hero_left.addWidget(climate); hero_left.addLayout(stats_row)
+        hero_cols.addLayout(hero_left,1)
+        self.dashboard_complex_card=ComplexCard()
+        self.dashboard_complex_card.clicked.connect(lambda: self.show_page(5))
+        self.dashboard_complex_thumb=self.dashboard_complex_card.thumb
+        self.dashboard_complex_stars=self.dashboard_complex_card.stars
+        hero_cols.addWidget(self.dashboard_complex_card,1)
+        hv.addLayout(hero_cols)
         l.addWidget(hero_dash)
 
 
@@ -18881,9 +19068,16 @@ class MainWindow(QMainWindow):
 
         role_widget=QWidget(); role_bar=QHBoxLayout(role_widget); role_bar.setContentsMargins(0,0,0,0); role_bar.setSpacing(6); self.roster_role_labels={}
 
+        _role_tones={"Gardien":("#f2ca7e","#2a2110"),"Défenseur":("#7fb7e8","#10243a"),
+                     "Ailier":("#8fe0b0","#10281e"),"Pivot":("#ffb36b","#2b1b10"),
+                     "Universel":("#c8b6ff","#211a35")}
         for role in ("Gardien","Défenseur","Ailier","Pivot","Universel"):
-
-            chip=QLabel(f"{role.upper()}  —"); chip.setAlignment(Qt.AlignCenter); chip.setMinimumHeight(28); chip.setStyleSheet("background:#111a2b;border:1px solid #2a3b50;border-radius:8px;color:#aebbd0;font-size:7pt;font-weight:900;"); role_bar.addWidget(chip,1); self.roster_role_labels[role]=chip
+            _rc,_rbg=_role_tones.get(role,("#9fb4ca","#152130"))
+            chip=QLabel(f"{role.upper()}  —"); chip.setAlignment(Qt.AlignCenter); chip.setMinimumHeight(28)
+            chip.setStyleSheet(
+                f"QLabel{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rbg},stop:1 #111a27);"
+                f"border:1px solid {_rc};border-left:4px solid {_rc};border-radius:8px;color:#e9f2fc;font-size:7pt;font-weight:900;letter-spacing:.4px;padding:2px 6px;}}")
+            role_bar.addWidget(chip,1); self.roster_role_labels[role]=chip
 
         l.addWidget(role_widget)
 
@@ -18975,7 +19169,15 @@ class MainWindow(QMainWindow):
 
         self.roster_table.verticalHeader().setDefaultSectionSize(42)
 
-        self.roster_table.setStyleSheet("QTableWidget#SquadTable{background:#0f1827;border:1px solid #2a3b50;border-radius:10px;alternate-background-color:#121f30;selection-background-color:#284a62;selection-color:#f2f7fb;} QHeaderView::section{background:#182638;color:#aebbd0;border:none;border-bottom:1px solid #38516d;padding:4px 3px;font-size:8pt;font-weight:900;}")
+        self.roster_table.setStyleSheet(
+            "QTableWidget#SquadTable{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #101b2b,stop:1 #0d1624);"
+            "border:1px solid #2e4560;border-radius:10px;alternate-background-color:#132134;"
+            "selection-background-color:#2c5474;selection-color:#f6faff;}"
+            "QTableWidget#SquadTable::item{padding:5px 6px;border-bottom:1px solid #1d2c3f;}"
+            "QTableWidget#SquadTable::item:hover{background:#1a2d44;}"
+            "QTableWidget#SquadTable::item:selected{background:#2b5172;color:#ffffff;}"
+            "QHeaderView::section{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1c3048,stop:1 #162638);"
+            "color:#b9cbe0;border:none;border-bottom:1px solid #3f5f82;padding:4px 3px;font-size:8pt;font-weight:900;}")
 
         header = self.roster_table.horizontalHeader()
 
@@ -19022,13 +19224,18 @@ class MainWindow(QMainWindow):
 
 
 
-        self.player_panel = QFrame(); self.player_panel.setObjectName("Panel")
+        self.player_panel = QFrame(); self.player_panel.setObjectName("PlayerPanel")
+        self.player_panel.setStyleSheet(
+            "QFrame#PlayerPanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #162a41,stop:0.55 #112032,stop:1 #0d1725);"
+            "border:1px solid #3a5d80;border-left:4px solid #5b9be0;border-radius:12px;}")
 
         self.player_panel.setMinimumHeight(150); self.player_panel.setMaximumHeight(180)
 
-        detail = QHBoxLayout(self.player_panel); detail.setContentsMargins(10,7,10,7); detail.setSpacing(8)
+        detail = QHBoxLayout(self.player_panel); detail.setContentsMargins(10,7,10,7); detail.setSpacing(10)
 
-        self.player_avatar = QLabel(); self.player_avatar.setFixedSize(64,64); self.player_avatar.setAlignment(Qt.AlignCenter)
+        self.player_avatar = QLabel(); self.player_avatar.setFixedSize(70,70); self.player_avatar.setAlignment(Qt.AlignCenter)
+        self.player_avatar.setStyleSheet("background:qradialgradient(cx:0.5,cy:0.35,radius:0.9,stop:0 #223b58,stop:1 #0f1a29);"
+                                         "border:2px solid #4d7db3;border-radius:12px;padding:2px;")
 
         detail.addWidget(self.player_avatar,0,Qt.AlignLeft|Qt.AlignVCenter)
 
@@ -19669,7 +19876,7 @@ class MainWindow(QMainWindow):
 
         splitter = QSplitter(Qt.Horizontal); splitter.setChildrenCollapsible(False)
 
-        pitch_panel = QFrame(); pitch_panel.setObjectName("Panel"); pp = QVBoxLayout(pitch_panel); pp.setContentsMargins(10,10,10,10); pp.setSpacing(6)
+        pitch_panel = QFrame(); pitch_panel.setObjectName("Panel"); pp = QVBoxLayout(pitch_panel); pp.setContentsMargins(8,8,8,8); pp.setSpacing(4)
 
         pitch_head=QHBoxLayout(); pitch_head.setSpacing(6)
         pitch_caption=QLabel("TERRAIN  •  VUE DU DIRECT"); pitch_caption.setObjectName("SectionTitle")
@@ -23425,6 +23632,10 @@ class MainWindow(QMainWindow):
         aucune conversion en entiers, donc plus de décalage d'un demi-pixel.
         L'épaisseur de trait suit la taille (lisible de 14 à 44 px) et le
         dessin reste dans une marge de sécurité de ~14 % de chaque côté."""
+        _cache_key = (int(kind), int(size), str(color))
+        _cached = _ICON_PIXMAP_CACHE.get(_cache_key)
+        if _cached is not None and not _cached.isNull():
+            return QPixmap(_cached)
         pix = QPixmap(size, size)
         pix.fill(Qt.transparent)
         p = QPainter(pix)
@@ -23671,7 +23882,10 @@ class MainWindow(QMainWindow):
                 ell(-r * 0.62, -r * 0.62, r * 1.24, r * 1.24)
         finally:
             p.end()
-        return pix
+        if len(_ICON_PIXMAP_CACHE) > 256:
+            _ICON_PIXMAP_CACHE.clear()
+        _ICON_PIXMAP_CACHE[_cache_key] = pix
+        return QPixmap(pix)
 
     SVG_ICONS = {
 
@@ -25708,9 +25922,22 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
-        right = QFrame(); right.setObjectName("NegotiationPanel")
-
-        rl = QVBoxLayout(right); rl.setContentsMargins(14,14,14,14); rl.setSpacing(8)
+        right = QScrollArea(); right.setObjectName("NegotiationPanel")
+        right.setWidgetResizable(True); right.setFrameShape(QFrame.NoFrame)
+        right.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        right.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        right.setStyleSheet(
+            "QScrollArea#NegotiationPanel{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #182534,stop:1 #111a24);"
+            "border:1px solid #2f4256;border-radius:10px;}"
+            "QScrollArea#NegotiationPanel > QWidget > QWidget{background:transparent;}"
+            "QScrollBar:vertical{background:transparent;width:9px;margin:2px;}"
+            "QScrollBar::handle:vertical{background:#3b4f69;border-radius:4px;min-height:24px;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}")
+        inner = QWidget(); inner.setObjectName("NegotiationInner")
+        inner.setStyleSheet("QWidget#NegotiationInner{background:transparent;}")
+        right.setWidget(inner)
+        rl = QVBoxLayout(inner); rl.setContentsMargins(12,10,12,10); rl.setSpacing(7)
 
         rl.addWidget(QLabel("RAPPORT DE SCOUTING"))
 
@@ -25724,19 +25951,19 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         rl.addLayout(target_header)
 
-        self.market_compare = QTextEdit(); self.market_compare.setReadOnly(True); self.market_compare.setMinimumHeight(170)
+        self.market_compare = QTextEdit(); self.market_compare.setReadOnly(True); self.market_compare.setMinimumHeight(150)
 
         rl.addWidget(self.market_compare,1)
 
-        efforts_row=QHBoxLayout(); efforts_row.setSpacing(6)
+        efforts_row=QVBoxLayout(); efforts_row.setSpacing(6)
 
-        self.scout_report_btn=QPushButton("EXPRESS • 2 J • 1 200 €"); self.scout_report_btn.setToolTip("Rapport rapide, gain et fiabilités réduits."); self.scout_report_btn.clicked.connect(lambda:self.request_scout_report(force=True,effort="express")); self.scout_report_btn.setEnabled(False)
+        self.scout_report_btn=QPushButton("EXPRESS • 2 J • 1 200 €"); self.scout_report_btn.setToolTip("Rapport rapide, gain et fiabilités réduits."); self.scout_report_btn.clicked.connect(lambda:self.request_scout_report(force=True,effort="express")); self.scout_report_btn.setEnabled(False); self.scout_report_btn.setMinimumHeight(32)
 
-        self.scout_deep_btn=QPushButton("APPROFONDIE • 6 J • 2 400 €"); self.scout_deep_btn.setToolTip("Mission longue : plus de connaissance et une meilleure fiabilité."); self.scout_deep_btn.clicked.connect(lambda:self.request_scout_report(force=True,effort="deep")); self.scout_deep_btn.setEnabled(False)
+        self.scout_deep_btn=QPushButton("APPROFONDIE • 6 J • 2 400 €"); self.scout_deep_btn.setToolTip("Mission longue : plus de connaissance et une meilleure fiabilité."); self.scout_deep_btn.clicked.connect(lambda:self.request_scout_report(force=True,effort="deep")); self.scout_deep_btn.setEnabled(False); self.scout_deep_btn.setMinimumHeight(32)
 
-        self.shortlist_btn=QPushButton("★ SHORTLIST"); self.shortlist_btn.setToolTip("Suivre ce joueur : il sera épinglé dans l'onglet Shortlist du mercato avec l'évolution de sa valeur."); self.shortlist_btn.clicked.connect(self.toggle_shortlist_selected)
+        self.shortlist_btn=QPushButton("★ SHORTLIST"); self.shortlist_btn.setToolTip("Suivre ce joueur : il sera épinglé dans l'onglet Shortlist du mercato avec l'évolution de sa valeur."); self.shortlist_btn.clicked.connect(self.toggle_shortlist_selected); self.shortlist_btn.setMinimumHeight(32)
 
-        efforts_row.addWidget(self.scout_report_btn,1); efforts_row.addWidget(self.scout_deep_btn,1); efforts_row.addWidget(self.shortlist_btn,1)
+        efforts_row.addWidget(self.scout_report_btn); efforts_row.addWidget(self.scout_deep_btn); efforts_row.addWidget(self.shortlist_btn)
 
         rl.addLayout(efforts_row)
 
@@ -25744,27 +25971,28 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         rl.addWidget(QLabel("NÉGOCIATION"))
 
-        offer_row = QHBoxLayout(); offer_row.setSpacing(8)
+        offer_box = QVBoxLayout(); offer_box.setSpacing(6)
 
-        self.offer_type_label=QLabel("OFFRE DE TRANSFERT"); self.offer_type_label.setObjectName("Muted")
+        self.offer_type_label=QLabel("OFFRE DE TRANSFERT"); self.offer_type_label.setObjectName("Muted"); self.offer_type_label.setWordWrap(True)
 
-        self.offer_amount = QSpinBox(); self.offer_amount.setRange(0, 999999999); self.offer_amount.setSingleStep(10000); self.offer_amount.setSuffix(" €"); self.offer_amount.setMinimumHeight(40)
+        self.offer_amount = QSpinBox(); self.offer_amount.setRange(0, 999999999); self.offer_amount.setSingleStep(10000); self.offer_amount.setSuffix(" €"); self.offer_amount.setMinimumHeight(38); self.offer_amount.setMinimumWidth(0)
 
-        offer_row.addWidget(self.offer_type_label); offer_row.addWidget(self.offer_amount,1)
+        self.offer_btn = QPushButton("ENVOYER L'OFFRE"); self.offer_btn.setObjectName("Primary"); self.offer_btn.setMinimumHeight(38); self.offer_btn.setMinimumWidth(0); self.offer_btn.clicked.connect(self.propose_market_offer)
 
-        self.offer_btn = QPushButton("ENVOYER L'OFFRE"); self.offer_btn.setObjectName("Primary"); self.offer_btn.setMinimumHeight(40); self.offer_btn.clicked.connect(self.propose_market_offer)
+        offer_box.addWidget(self.offer_type_label)
+        offer_box.addWidget(self.offer_amount)
+        offer_box.addWidget(self.offer_btn); rl.addLayout(offer_box)
 
-        offer_row.addWidget(self.offer_btn,1); rl.addLayout(offer_row)
+        self.offer_years_frame=QFrame(); self.offer_years_frame.setObjectName("Panel"); years_layout=QVBoxLayout(self.offer_years_frame); years_layout.setContentsMargins(8,4,8,4); years_layout.setSpacing(3)
 
-        self.offer_years_frame=QFrame(); self.offer_years_frame.setObjectName("Panel"); years_layout=QHBoxLayout(self.offer_years_frame); years_layout.setContentsMargins(8,4,8,4)
-
-        years_layout.addWidget(QLabel("DURÉE DU CONTRAT LIBRE")); self.offer_years_spin=QSpinBox(); self.offer_years_spin.setRange(1,5); self.offer_years_spin.setValue(3); self.offer_years_spin.setSuffix(" an(s)"); years_layout.addWidget(self.offer_years_spin)
+        _years_lab=QLabel("DURÉE DU CONTRAT LIBRE"); _years_lab.setWordWrap(True); years_layout.addWidget(_years_lab); self.offer_years_spin=QSpinBox(); self.offer_years_spin.setRange(1,5); self.offer_years_spin.setValue(3); self.offer_years_spin.setSuffix(" an(s)"); years_layout.addWidget(self.offer_years_spin)
 
         self.offer_years_frame.setVisible(False); rl.addWidget(self.offer_years_frame)
 
-        self.transfer_salary_frame=QFrame(); self.transfer_salary_frame.setObjectName("Panel"); salary_layout=QHBoxLayout(self.transfer_salary_frame); salary_layout.setContentsMargins(8,4,8,4)
+        self.transfer_salary_frame=QFrame(); self.transfer_salary_frame.setObjectName("Panel"); salary_layout=QVBoxLayout(self.transfer_salary_frame); salary_layout.setContentsMargins(8,4,8,4); salary_layout.setSpacing(3)
 
-        salary_layout.addWidget(QLabel("SALAIRE PROPOSÉ AU JOUEUR / MOIS")); self.transfer_salary_spin=QSpinBox(); self.transfer_salary_spin.setRange(500,999999); self.transfer_salary_spin.setSingleStep(500); self.transfer_salary_spin.setSuffix(" € / mois"); self.transfer_salary_spin.setValue(2500); salary_layout.addWidget(self.transfer_salary_spin)
+        _sal_lab=QLabel("SALAIRE PROPOSÉ AU JOUEUR / MOIS"); _sal_lab.setWordWrap(True)
+        salary_layout.addWidget(_sal_lab); self.transfer_salary_spin=QSpinBox(); self.transfer_salary_spin.setRange(500,999999); self.transfer_salary_spin.setSingleStep(500); self.transfer_salary_spin.setSuffix(" € / mois"); self.transfer_salary_spin.setValue(2500); salary_layout.addWidget(self.transfer_salary_spin)
 
         self.transfer_salary_frame.setVisible(False); rl.addWidget(self.transfer_salary_frame)
 
@@ -25772,7 +26000,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         rl.addWidget(self.market_offer_info)
 
-        self.market_inbox_btn = QPushButton("SUIVRE LES NÉGOCIATIONS DANS LA MESSAGERIE"); self.market_inbox_btn.clicked.connect(lambda:self.show_page(6))
+        self.market_inbox_btn = QPushButton("SUIVRE LES NÉGOCIATIONS"); self.market_inbox_btn.setToolTip("Ouvrir la messagerie pour suivre les dossiers de transfert."); self.market_inbox_btn.setMinimumHeight(32); self.market_inbox_btn.clicked.connect(lambda:self.show_page(6))
 
         rl.addWidget(self.market_inbox_btn)
 
@@ -25785,6 +26013,16 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
+        # Panneau étroit (300-380 px) : contrôles shrinkables et libellés qui s'adaptent
+        # pour ne jamais déborder horizontalement, même avec une police large ou en 1360.
+        for _w in (self.scout_report_btn, self.scout_deep_btn, self.shortlist_btn,
+                   self.market_inbox_btn, self.precontract_btn, self.offer_btn):
+            _w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for _w in (self.offer_amount, self.offer_years_spin, self.transfer_salary_spin):
+            _w.setMinimumWidth(0); _w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for _lab in inner.findChildren(QLabel):
+            _lab.setMinimumWidth(0)
+            if not _lab.wordWrap(): _lab.setWordWrap(True)
         right.setMinimumWidth(300); right.setMaximumWidth(380)
         self.market_split=split; self.market_side_panel=right
         split.addWidget(left); split.addWidget(right); split.setSizes([1,0]); split.setStretchFactor(0,1); split.setStretchFactor(1,0)
@@ -28600,8 +28838,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         )
 
         for key, bar in self.player_bars.items():
-
-            bar.setValue(rating20(p[key]))
+            _val=rating20(p[key])
+            bar.setValue(_val)
+            _bc="#66e0a8" if _val>=15 else "#cfe36b" if _val>=12 else "#ffc36b" if _val>=9 else "#ff8f9d"
+            bar.setStyleSheet(
+                "QProgressBar{background:#0b1420;border:1px solid #2b4358;border-radius:5px;"
+                "text-align:center;color:#eef5fb;font-size:7pt;font-weight:800;}"
+                f"QProgressBar::chunk{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #243b53,stop:0.35 {_bc},stop:1 {_bc});border-radius:4px;}}")
 
         # La fiche express doit apparaître dès qu'un joueur est sélectionné.
         if hasattr(self, "player_panel"):
@@ -29031,24 +29274,45 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         avail=screen.availableGeometry() if screen else None
 
-        dlg.resize(950, min(730, int(avail.height()*0.85)) if avail else 640); dlg.setMinimumSize(760,500)
+        dlg.resize(1000, min(760, int(avail.height()*0.88)) if avail else 700); dlg.setMinimumSize(920,560)
 
         root=QVBoxLayout(dlg); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
 
-        scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame); scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-
-        content=QWidget(); lay=QVBoxLayout(content); lay.setContentsMargins(12,12,12,12); lay.setSpacing(9)
-
-        scroll.setWidget(content)
-
-        # Fiche en deux onglets : PROFIL (visualisation/gestion) et CARRIÈRE (historique des saisons et des clubs).
-
+        # Fiche découpée en onglets compacts et lisibles, chacun défilable si besoin.
+        _profile_scroll_css=(
+            "QScrollArea#ProfileScroll{background:transparent;border:0;}"
+            "QScrollArea#ProfileScroll > QWidget > QWidget{background:transparent;}"
+            "QScrollBar:vertical{background:transparent;width:10px;margin:2px;}"
+            "QScrollBar::handle:vertical{background:#3f5d80;border-radius:5px;min-height:26px;}"
+            "QScrollBar::handle:vertical:hover{background:#5e84ad;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}")
+        def _profile_tab():
+            page=QWidget(); page.setObjectName("ProfileTabPage"); page.setStyleSheet("QWidget#ProfileTabPage{background:transparent;}")
+            box=QVBoxLayout(page); box.setContentsMargins(12,10,12,10); box.setSpacing(8)
+            sa=QScrollArea(); sa.setObjectName("ProfileScroll"); sa.setWidgetResizable(True)
+            sa.setFrameShape(QFrame.NoFrame); sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            sa.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded); sa.setStyleSheet(_profile_scroll_css)
+            sa.setWidget(page); sa.verticalScrollBar().setSingleStep(28)
+            return sa,page,box
+        prof_scroll,prof_page,prof_lay=_profile_tab()
+        attr_scroll,attr_page,attr_lay=_profile_tab()
+        stats_scroll,stats_page,stats_lay=_profile_tab()
+        gest_scroll,gest_page,gest_lay=_profile_tab()
+        lay=prof_lay
         tabs=QTabWidget(); tabs.setObjectName("ProfileTabs"); tabs.setDocumentMode(True)
-
-        tabs.addTab(scroll,"PROFIL")
-
+        tabs.setStyleSheet(
+            "QTabWidget#ProfileTabs::pane{border:1px solid #2e4764;border-radius:10px;background:#0b1422;top:-1px;}"
+            "QTabWidget#ProfileTabs QTabBar::tab{background:#121d2e;color:#9fb4ca;border:1px solid #2a3e58;"
+            "border-bottom:0;border-top-left-radius:9px;border-top-right-radius:9px;padding:7px 16px;margin-right:4px;"
+            "font-weight:900;font-size:8.5pt;letter-spacing:.6px;}"
+            "QTabWidget#ProfileTabs QTabBar::tab:selected{background:#1b304c;color:#f2f8ff;border-color:#4d76a8;}"
+            "QTabWidget#ProfileTabs QTabBar::tab:hover{color:#e6f1ff;}")
+        tabs.addTab(prof_scroll,"PROFIL")
+        tabs.addTab(attr_scroll,"ATTRIBUTS")
+        tabs.addTab(stats_scroll,"STATISTIQUES")
         tabs.addTab(self._build_player_career_tab(p),"CARRIÈRE")
-
+        tabs.addTab(gest_scroll,"GESTION")
         root.addWidget(tabs,1)
 
         hero=QFrame(); hero.setObjectName("HeroPanel"); hl=QHBoxLayout(hero); hl.setContentsMargins(12,8,12,8); hl.setSpacing(10)
@@ -29171,6 +29435,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         positions_label=QLabel(positions_line)
 
         positions_label.setStyleSheet("color:#7faccd;font-size:7.5pt;font-weight:800;letter-spacing:.4px;")
+        positions_label.setWordWrap(True); positions_label.setMinimumWidth(0)
+        positions_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
         if stats_known and secondaries:
 
@@ -29191,6 +29457,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         state_color="#c89aff" if p["transfer_listed"] else "#f1a34f" if disc.startswith("SUSPENDU") else "#ff8291" if disc else "#83dfb2" if stats_known else "#b69ad7"
 
         state_label=QLabel(f"{state}  •  {state_detail}"); state_label.setStyleSheet(f"color:{state_color};font-weight:800;")
+        state_label.setWordWrap(True); state_label.setMinimumWidth(0)
+        state_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
         identity.addWidget(name); identity.addWidget(meta)
 
@@ -29296,15 +29564,18 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         for title,value,color in tiles:
 
-            tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(9,5,9,5)
+            tile=QFrame(); tile.setObjectName("KPI"); tile.setMinimumWidth(0); tl=QVBoxLayout(tile); tl.setContentsMargins(7,5,7,5)
 
-            label=QLabel(title); label.setObjectName("Muted"); val=QLabel(value); val.setStyleSheet("font-size:10.5pt;font-weight:900;color:#f2f4fb"+("" if color is None else f";color:{color}"))
+            label=QLabel(title); label.setObjectName("Muted"); label.setMinimumWidth(0)
+            val=QLabel(value); val.setMinimumWidth(0); val.setWordWrap(True)
+            val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            val.setStyleSheet("font-size:10.5pt;font-weight:900;color:#f2f4fb"+("" if color is None else f";color:{color}"))
 
             if title=="VALEUR" and value_tooltip: val.setToolTip(value_tooltip)
 
             tl.addWidget(label); tl.addWidget(val); financial.addWidget(tile,1)
 
-        lay.addLayout(financial)
+        gest_lay.addLayout(financial)
 
 
 
@@ -29416,7 +29687,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 form_layout.addLayout(form_row)
 
-                lay.addWidget(form_frame)
+                prof_lay.addWidget(form_frame)
 
             except Exception as exc:
 
@@ -29512,7 +29783,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         hint_note.setObjectName("Muted"); hint_note.setWordWrap(False); hint_note.setMinimumWidth(0); hint_note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); al.addWidget(hint_note,2,0,1,3)
 
-        lay.addWidget(attrs)
+        attr_lay.addWidget(attrs)
 
         # --- Traits mentaux caches : indices qualitatifs, jamais de chiffres ---
         hidden=hidden_attributes_for(p)
@@ -29540,7 +29811,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         conf.setStyleSheet("font-size:7.8pt;color:#9aa8c4;")
         conf.setToolTip("Sources d'erreur : nombre de rapports, niveau du recruteur, fiabilité et connaissance du joueur. Le niveau et le potentiel restent des estimations tant que le dossier n'est pas complet.")
         tf.addWidget(conf)
-        lay.addWidget(traits_frame)
+        attr_lay.addWidget(traits_frame)
 
         # --- Statistiques détaillées de la saison ---
         stats_visible = is_own or knowledge>=50
@@ -29577,16 +29848,16 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             note=QLabel("Tirs, passes, duels et minutes sont enregistrés à chaque match. Les pourcentages sont calculés sur la saison.")
             note.setObjectName("Muted"); note.setWordWrap(True); note.setStyleSheet("font-size:7.5pt;color:#8fa0b8;")
             sf.addWidget(note)
-            lay.addWidget(stats_frame)
+            stats_lay.addWidget(stats_frame)
 
 
         if p["injury_matches"]>0 or int(p["injury_days"] or 0)>0:
 
-            _inj,_unit=self._player_injury_left(p); injury=QLabel(f"RAPPORT MÉDICAL  •  indisponible encore {_inj} {_unit}"); injury.setStyleSheet("color:#ff8291;font-weight:800;padding:4px;"); lay.addWidget(injury)
+            _inj,_unit=self._player_injury_left(p); injury=QLabel(f"RAPPORT MÉDICAL  •  indisponible encore {_inj} {_unit}"); injury.setStyleSheet("color:#ff8291;font-weight:800;padding:4px;"); prof_lay.addWidget(injury)
 
         if p["suspension_matches"]>0:
 
-            suspension=QLabel(f"DISCIPLINE  •  suspendu encore {p['suspension_matches']} match(s)  •  {p['yellow_cards']} carton(s) jaune(s)"); suspension.setStyleSheet("color:#f1a34f;font-weight:800;padding:4px;"); lay.addWidget(suspension)
+            suspension=QLabel(f"DISCIPLINE  •  suspendu encore {p['suspension_matches']} match(s)  •  {p['yellow_cards']} carton(s) jaune(s)"); suspension.setStyleSheet("color:#f1a34f;font-weight:800;padding:4px;"); prof_lay.addWidget(suspension)
 
         management=QFrame(); management.setObjectName("Panel"); mg=QVBoxLayout(management); mg.setContentsMargins(10,6,10,6); mg.setSpacing(5)
 
@@ -29699,9 +29970,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             except Exception:
                 pass
 
-        mg.addLayout(actions); lay.addWidget(management)
+        mg.addLayout(actions); gest_lay.addWidget(management)
 
-        lay.addStretch()
+        prof_lay.addStretch(); attr_lay.addStretch(); stats_lay.addStretch(); gest_lay.addStretch()
 
         bottom=QFrame(); bottom.setStyleSheet("QFrame{background:#0d1524;border-top:1px solid #243250;}"); bl=QHBoxLayout(bottom); bl.setContentsMargins(16,8,16,8); bl.addStretch()
 
@@ -29759,9 +30030,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     return False
             except Exception:
                 pass
-            active=conn.execute("SELECT action_data FROM manager_message WHERE kind='loan_request' AND status IN ('waiting','ready')").fetchall()
-            if any(json.loads(row["action_data"] or "{}").get("player_id")==int(p["id"]) for row in active):
-                conn.close(); self.show_game_message("Demande en cours","Une demande de prêt est déjà partie pour ce joueur. Suis la réponse dans la messagerie.","info"); return False
+            if int(p["precontract_club"] or 0) or conn.execute("SELECT 1 FROM precontract_offer WHERE player_id=? AND status='waiting'",(int(p["id"]),)).fetchone():
+                conn.close(); self.show_game_message("Pré-contrat en cours","Ce joueur est déjà lié à un pré-contrat : il rejoindra son nouveau club en fin de saison.","info"); return False
+            if self._active_player_deal(conn, int(p["id"]), ("market_offer","free_agent_contract","transfer_arrival","loan_request")):
+                conn.close(); self.show_game_message("Négociation en cours","Une négociation (offre, prêt ou pré-contrat) est déjà en cours pour ce joueur. Suis son dossier dans la messagerie.","info"); return False
             current=self._current_date(conn)
             due=(parse_iso(current)+timedelta(days=random.randint(1,3))).isoformat()
             data={"player_id":int(p["id"]),"player_name":f"{p['first_name']} {p['last_name']}","from_club":int(p["club_id"]),"club_name":p["club_name"]}
@@ -29791,10 +30063,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             if not win["open"]:
                 conn.close(); self.show_game_message("Mercato fermé",f"Les pré-contrats se signent pendant une fenêtre (réouverture le {fmt_date_fr(win['reopens'].isoformat())}).","warning"); return False
             p=conn.execute("SELECT p.*,c.name club_name,c.division club_division FROM player p JOIN club c ON c.id=p.club_id WHERE p.id=?",(player_id,)).fetchone()
+            if p and int(p["loan_from_club"] or 0):
+                conn.close(); self.show_game_message("Pré-contrat impossible","Ce joueur est actuellement prêté : attends son retour dans son club pour signer un pré-contrat.","info"); return False
             if not p or int(p["club_id"] or 0)==1 or int(p["is_free_agent"] or 0) or int(p["contract_years"] or 0)>1:
                 conn.close(); self.show_game_message("Pré-contrat impossible","Ce joueur n'est pas en fin de contrat : un pré-contrat se signe pendant sa dernière année (au mercato d'hiver, à 6 mois de la fin).","warning"); return False
             if int(p["precontract_club"] or 0):
                 conn.close(); self.show_game_message("Pré-contrat déjà signé","Ce joueur a déjà signé pour la saison prochaine.","info"); return False
+            if self._active_player_deal(conn, int(p["id"]), ("market_offer","free_agent_contract","transfer_arrival","loan_request")):
+                conn.close(); self.show_game_message("Négociation en cours","Une négociation (offre, prêt ou pré-contrat) est déjà en cours pour ce joueur. Suis son dossier dans la messagerie.","info"); return False
             pending=conn.execute("SELECT decision_date FROM precontract_offer WHERE player_id=? AND status='waiting'",(int(p["id"]),)).fetchone()
             if pending:
                 conn.close(); self.show_game_message("Offre déjà en cours",f"Le dossier {p['first_name']} {p['last_name']} est en réflexion : décision le {fmt_date_fr(str(pending['decision_date']))}. Son club peut faire une contre-offre.","info"); return False
@@ -29865,6 +30141,20 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
+    def _close_precontract_messages(self,conn,offer_id,outcome="closed",reason="Dossier pré-contrat mis à jour."):
+        try:
+            rows=conn.execute("SELECT id,action_data FROM manager_message WHERE kind='club_news' AND status IN ('waiting','ready')").fetchall()
+            for r in rows:
+                try: d=json.loads(r["action_data"] or "{}")
+                except Exception: continue
+                if offer_id is None or int(d.get("offer_id") or 0)!=int(offer_id): continue
+                d["outcome"]=outcome; d["closed_reason"]=reason
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(d,ensure_ascii=False),int(r["id"])))
+        except Exception as exc:
+            try: self.log_error("close_precontract_messages",exc)
+            except Exception: pass
+
     def process_precontract_offers(self,conn,current_iso_date):
 
         """Dossiers de pré-contrat : contre-offre du club puis décision du joueur.
@@ -29886,6 +30176,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if not p or int(p["club_id"] or 0)==1 or int(p["is_free_agent"] or 0) or int(p["contract_years"] or 0)>1 or int(p["precontract_club"] or 0):
 
+                self._close_precontract_messages(conn,int(offer["id"]),outcome="closed",reason="Le joueur n'est plus disponible.")
                 conn.execute("DELETE FROM precontract_offer WHERE id=?",(int(offer["id"]),)); resolved+=1; continue
 
             demand,_value=player_salary_demand(p,our_club)
@@ -29914,12 +30205,16 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     conn.execute("UPDATE precontract_offer SET counter_salary=?,counter_date='' WHERE id=?",(counter,int(offer["id"])))
 
+                    self._close_precontract_messages(conn,int(offer["id"]),outcome="counter",reason="Contre-offre du club.")
                     queue_manager_message(conn,"club_news","Pré-contrat • contre-offre",body,today,str(offer["decision_date"]),
                                           {"player_id":pid,"offer_id":int(offer["id"])},is_read=False,ready=True)
 
                 else:
 
                     conn.execute("UPDATE precontract_offer SET counter_date='' WHERE id=?",(int(offer["id"]),))
+
+            offer=conn.execute("SELECT * FROM precontract_offer WHERE id=?",(int(offer["id"]),)).fetchone()
+            if offer is None: continue
 
             if str(offer["decision_date"] or "")<=today:
 
@@ -29951,6 +30246,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         current=conn.execute("SELECT current_date FROM career WHERE id=1").fetchone()
         current=str(current["current_date"]) if current else ""
 
+        self._close_precontract_messages(conn,int(offer["id"]),outcome="accepted" if accepted else "refused",reason=reason)
+
         conn.execute("DELETE FROM precontract_offer WHERE id=?",(int(offer["id"]),))
 
         if not p: return False
@@ -29965,6 +30262,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             conn.execute("UPDATE player SET precontract_club=1,precontract_from=?,precontract_salary=?,precontract_years=? WHERE id=?",
                          (int(offer["from_club"]),int(offer["salary"]),int(offer["years"]),pid))
+            self.close_player_dossiers(conn,pid,reason="Pré-contrat signé avec le club.")
 
             note=(f" Malgré la contre-offre de {p['club_name']} ({int(counter_salary):,} €/mois).".replace(","," ")
                   if counter_salary else "")
@@ -30314,6 +30612,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             add_news(conn,"Mercato",f"Le prêt de {player['first_name']} {player['last_name']} se termine : son club d'origine n'existe plus, il est libre.")
         try: self.close_player_dossiers(conn,int(player_id),reason="Prêt terminé")
         except Exception: pass
+        try: self.cancel_player_offers(conn,int(player_id),"Fin de prêt.")
+        except Exception: pass
         try: repair_shirt_numbers(conn)
         except Exception: pass
         conn.commit(); conn.close()
@@ -30364,6 +30664,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             conn.close(); return False
 
+        self.cancel_player_offers(conn,int(player_id),"Joueur licencié.")
         conn.execute("DELETE FROM player WHERE id=?",(player_id,)); conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(indemnity,))
 
         conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",(f"Indemnité de départ {player['first_name']} {player['last_name']}",-indemnity,career_timestamp(conn),"Contrat"))
@@ -30674,7 +30975,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self._offer_action(action)
 
     def _make_offer_card(self,mid,title,subtitle,statut,state,metrics,icon,section):
-        colors={"wait":"#e6c07a","counter":"#c9b6ff","decision":"#7de0aa","closed":"#8ea3bd","sold":"#7de0aa","rival":"#ff9daa","arrival":"#8fa9c4"}
+        colors={"wait":"#e6c07a","counter":"#c9b6ff","decision":"#7de0aa","confirm":"#7de0aa","closed":"#8ea3bd","sold":"#7de0aa","rival":"#ff9daa","arrival":"#8fa9c4"}
         tone=colors.get(state,"#8ea3bd")
         card=QFrame(); card.setObjectName("OfferCard")
         card.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
@@ -30719,6 +31020,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         _act("OUVRIR",lambda _=False,mid=mid: self._offer_card_action(mid,"open"))
         if state in ("counter","decision"):
             _act("CONTRE",lambda _=False,mid=mid: self._offer_card_action(mid,"counter"))
+            _act("REFUSER",lambda _=False,mid=mid: self._offer_card_action(mid,"reject"))
+            _act("ACCEPTER",lambda _=False,mid=mid: self._offer_card_action(mid,"accept"),True)
+        elif state=="confirm":
             _act("REFUSER",lambda _=False,mid=mid: self._offer_card_action(mid,"reject"))
             _act("ACCEPTER",lambda _=False,mid=mid: self._offer_card_action(mid,"accept"),True)
         elif state=="wait":
@@ -30841,15 +31145,18 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         _statut="CONTRE-PROPOSITION DE L'AGENT"; _state="counter"
                         _salary=int(d.get("counter_salary",_salary) or 0)
                         _years=int(d.get("counter_years",_years) or 0)
+                        ct_active+=1
                     elif _outcome=="accepted":
-                        _statut="ACCORD  •  À CONFIRMER"; _state="decision"
+                        _statut="ACCORD  •  À CONFIRMER"; _state="confirm"
                         _salary=int(d.get("final_salary",_salary) or 0)
                         _years=int(d.get("final_years",_years) or 0)
-                    elif _outcome=="unavailable":
-                        _statut="REFUS  •  DOSSIER MORT"; _state="rival"
+                        ct_active+=1
+                    elif _outcome in ("rival","unavailable"):
+                        _statut="SIGNÉ AILLEURS" if _outcome=="rival" else "REFUS  •  DOSSIER MORT"; _state="rival"; closed+=1
+                    elif _outcome in ("refused","rejected","closed","expired","left","joined","cancelled"):
+                        _statut="RÉPONSE À CONSULTER"; _state="closed"; closed+=1
                     else:
-                        _statut="RÉPONSE À CONSULTER"; _state="decision"
-                    ct_active+=1
+                        _statut="RÉPONSE À CONSULTER"; _state="decision"; ct_active+=1
                 else:
                     _statut="DOSSIER CLOS"; _state="closed"; closed+=1
                 ct_rows.append([_statut,pname,_pos,
@@ -30860,42 +31167,66 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 ct_icons.append(self.draw_player_avatar(p,26) if p is not None else None)
                 ct_pids.append(int(pid) if pid else 0)
                 continue
+            _outcome=str(d.get("outcome","") or "")
             club_name=str(d.get("club_name","") or ("Joueur libre" if k=="free_agent_contract" else ""))
             if k=="transfer_arrival":
                 fee=d.get("final_fee",d.get("bid")) or d.get("fee") or 0
                 fee_s=f"{int(fee or 0):,} €".replace(","," ") if fee else "—"
-                salary_s="—"; years_s="—"
-            else:
-                fee=d.get("bid",d.get("fee")) if k=="market_offer" else 0
+                _sal=d.get("salary",d.get("final_salary"))
+                salary_s=f"{int(_sal):,} € /mois".replace(","," ") if _sal else "—"
+                _yr=d.get("years",d.get("final_years"))
+                years_s=f"{int(_yr)} an(s)" if _yr else "—"
+            elif k=="market_offer":
+                if _outcome=="counter":
+                    fee=d.get("counter_fee",d.get("seller_ask")) or d.get("bid") or 0
+                else:
+                    fee=d.get("final_fee") or d.get("bid") or d.get("fee") or 0
                 fee_s=f"{int(fee or 0):,} €".replace(","," ") if fee else "—"
-                salary=d.get("offer_salary")
+                if _outcome in ("counter","player_counter"):
+                    salary=d.get("counter_salary",d.get("offer_salary"))
+                else:
+                    salary=d.get("final_salary",d.get("offer_salary"))
+                salary_s=f"{int(salary):,} € /mois".replace(","," ") if salary else "—"
+                y=d.get("final_years") or d.get("offer_years")
+                years_s=f"{int(y)} an(s)" if y else "—"
+            else:
+                fee=0; fee_s="—"
+                salary=d.get("offer_salary") or d.get("final_salary")
                 salary_s=f"{int(salary):,} € /mois".replace(","," ") if salary else "—"
                 y=d.get("offer_years") or d.get("final_years")
                 years_s=f"{int(y)} an(s)" if y else "—"
-            st=m["status"]; outcome=str(d.get("outcome","") or "")
+            st=m["status"]
+            _closed_out=("refused","rejected","closed","expired","joined","already_sold","cancelled","left","duplicate")
             if k=="transfer_arrival":
                 if st=="waiting":
                     statut="ARRIVÉE PROGRAMMÉE"; state="arrival"; out_active+=1
-                elif outcome in ("unavailable","cancelled","rival"):
+                elif _outcome in ("unavailable","cancelled","rival"):
                     statut="ARRIVÉE ANNULÉE"; state="closed"; closed+=1
                 else:
                     statut="ARRIVÉE CONFIRMÉE"; state="closed"; closed+=1
             elif st=="waiting":
                 statut="EN ATTENTE"; state="wait"; out_active+=1
             elif st=="ready":
-                if outcome in ("counter","player_counter"):
-                    statut="CONTRE-OFFRE  •  À TOI DE JOUER"; state="counter"
-                elif outcome in ("accepted","seller_accepted"):
-                    statut="ACCORD  •  À CONFIRMER"; state="decision"
-                elif outcome=="rival":
-                    statut="SIGNÉ AILLEURS"; state="rival"
+                if _outcome in ("counter","player_counter"):
+                    statut=("LE JOUEUR RÉCLAME UN SALAIRE" if _outcome=="player_counter" else "CONTRE-OFFRE  •  À TOI DE JOUER")
+                    state="counter"; out_active+=1
+                elif _outcome in ("accepted","seller_accepted","buyer_accepted","offer",""):
+                    statut="ACCORD  •  À CONFIRMER"; state="confirm"; out_active+=1
+                elif _outcome=="rival":
+                    statut="SIGNÉ AILLEURS"; state="rival"; closed+=1
+                elif _outcome in _closed_out:
+                    statut="DOSSIER CLOS"; state="closed"; closed+=1
                 else:
-                    statut="RÉPONSE À CONSULTER"; state="decision"
-                out_active+=1
+                    statut="RÉPONSE À CONSULTER"; state="decision"; out_active+=1
             else:
-                statut="ACCORD  •  CLOS" if (outcome=="accepted" and k=="market_offer") else "DOSSIER CLOS"
-                state="closed"; closed+=1
-            if outcome=="rival": statut="SIGNÉ À "+str(d.get("rival_club","UN AUTRE CLUB")).upper(); state="rival"
+                if _outcome=="accepted":
+                    statut="ACCORD  •  CLOS"; state="closed"; closed+=1
+                elif _outcome=="rival":
+                    statut="SIGNÉ AILLEURS"; state="rival"; closed+=1
+                else:
+                    statut="DOSSIER CLOS"; state="closed"; closed+=1
+            if _outcome=="rival" and k!="transfer_arrival":
+                statut="SIGNÉ À "+str(d.get("rival_club","UN AUTRE CLUB")).upper(); state="rival"
             out_rows.append([statut,pname,club_name,fee_s,salary_s,years_s,f"R{int(d.get('round',0) or 0)}",_due(m)])
             out_ids.append(int(m["id"])); out_states.append(state)
             out_icons.append(self.draw_player_avatar(p,26) if p is not None else None)
@@ -30909,21 +31240,41 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             pname=(p["first_name"]+" "+p["last_name"]) if p else str(d.get("player_name","—"))
             still_own=bool(p is not None and int(p["club_id"] or 0)==1
                            and not int(p["is_free_agent"] or 0)
-                           and not (int(p["retired"] or 0) if "retired" in p.keys() else 0))
+                           and not (int(p["retired"] or 0) if "retired" in p.keys() else 0)
+                           and not (int(p["loan_from_club"] or 0) if "loan_from_club" in p.keys() else 0))
             st=m["status"]; outcome=str(d.get("outcome","") or "")
-            fee=d.get("counter_fee",d.get("bid",d.get("fee",0))) or 0
+            if outcome=="counter" and st in ("waiting","ready"):
+                fee=d.get("counter_fee",d.get("final_fee",d.get("fee",0))) or 0
+            elif outcome in ("accepted","buyer_accepted","seller_accepted"):
+                fee=d.get("final_fee",d.get("counter_fee",d.get("bid",d.get("fee",0)))) or 0
+            else:
+                fee=d.get("counter_fee",d.get("bid",d.get("fee",0))) or 0
             fee_s=f"{int(fee or 0):,} €".replace(","," ") if fee else "—"
             dossier="VENTE" if k=="transfer_sale" else "CONTRE-OFFRE ENVOYÉE"
-            if not still_own:
+            _closed_out=("refused","rejected","unavailable","cancelled","closed","expired","duplicate","already_sold","left")
+            if (not still_own) or outcome in ("unavailable","already_sold","duplicate","left"):
                 statut="JOUEUR PARTI  •  DOSSIER CLOS"; state="closed"; closed+=1
+            elif outcome=="accepted" and (d.get("deferred") or d.get("effective_date")):
+                _when=fmt_date_fr(str(d.get("effective_date") or "")) if d.get("effective_date") else "à l'ouverture"
+                statut=f"DÉPART PROGRAMMÉ  •  {_when}"; state="arrival"; in_active+=1
             elif st=="waiting":
-                statut="OFFRE EN PRÉPARATION"; state="wait"
+                statut="CONTRE-OFFRE EN ATTENTE DE RÉPONSE" if k=="transfer_sale_counter" else "OFFRE EN PRÉPARATION"
+                state="wait"
             elif st=="ready":
-                statut="DÉCISION ATTENDUE  •  À TOI DE JOUER"; state="decision"; in_active+=1
+                if outcome in ("buyer_accepted","seller_accepted","accepted"):
+                    statut="ACCORD  •  À CONFIRMER"; state="confirm"; in_active+=1
+                elif outcome in _closed_out:
+                    statut="OFFRE CLOSE"; state="closed"; closed+=1
+                elif outcome in ("counter","offer",""):
+                    statut="DÉCISION ATTENDUE  •  À TOI DE JOUER"; state="decision"; in_active+=1
+                else:
+                    statut="DÉCISION ATTENDUE  •  À TOI DE JOUER"; state="decision"; in_active+=1
             else:
-                if outcome=="accepted": statut="VENDU  •  ACCEPTÉ"; state="sold"
-                else: statut="DOSSIER CLOS"; state="closed"; closed+=1
-            if d.get("unsolicited") and st in ("waiting","ready"):
+                if outcome in _closed_out:
+                    statut="OFFRE CLOSE"; state="closed"; closed+=1
+                else:
+                    statut="DOSSIER CLOS"; state="closed"; closed+=1
+            if d.get("unsolicited") and st in ("waiting","ready") and state in ("decision","confirm","counter"):
                 statut="OFFRE SPONTANÉE  •  "+statut
             in_rows.append([statut,pname,str(d.get("buyer_name","—")),fee_s,dossier,_due(m)])
             in_ids.append(int(m["id"])); in_states.append(state)
@@ -31136,18 +31487,23 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self._offer_selected_meta=meta
             ready=(meta.get("_status")=="ready")
             kind=str(meta.get("_kind",""))
+            outcome=str(meta.get("outcome") or "")
             known=kind in ("market_offer","transfer_sale","transfer_sale_counter","contract_offer","free_agent_contract")
-            can_decide=ready and known
-            can_reject=known and meta.get("_status") in ("ready","waiting")
-            for b in (getattr(self,"offer_accept_btn",None),getattr(self,"offer_counter_btn",None)):
-                if b is not None: b.setEnabled(bool(can_decide))
-            reject_btn=getattr(self,"offer_reject_btn",None)
-            if reject_btn is not None: reject_btn.setEnabled(bool(can_reject))
+            closed_out=("refused","rejected","rival","unavailable","joined","already_sold","cancelled","closed","expired","left","duplicate")
+            active_out=outcome not in closed_out
+            can_decide=bool(ready and known and active_out)
+            can_counter=bool(can_decide and outcome not in ("seller_accepted","buyer_accepted","accepted"))
+            can_reject=bool(known and active_out and meta.get("_status") in ("ready","waiting"))
             accept_btn=getattr(self,"offer_accept_btn",None)
             if accept_btn is not None:
+                accept_btn.setEnabled(bool(can_decide))
                 if kind=="contract_offer": accept_btn.setText("SIGNER LE CONTRAT")
                 elif kind=="free_agent_contract": accept_btn.setText("SIGNER LE JOUEUR")
                 else: accept_btn.setText("ACCEPTER")
+            counter_btn=getattr(self,"offer_counter_btn",None)
+            if counter_btn is not None: counter_btn.setEnabled(bool(can_counter))
+            reject_btn=getattr(self,"offer_reject_btn",None)
+            if reject_btn is not None: reject_btn.setEnabled(bool(can_reject))
             if getattr(self,"offer_open_btn",None) is not None:
                 self.offer_open_btn.setEnabled(bool(self._offer_selected_id))
         except Exception:
@@ -32528,11 +32884,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             current_date=self._current_date(conn)
 
-            active=conn.execute("SELECT action_data FROM manager_message WHERE kind IN ('market_offer','free_agent_contract','transfer_arrival') AND status IN ('waiting','ready')").fetchall()
+            _pre_pending=conn.execute("SELECT 1 FROM precontract_offer WHERE player_id=? AND status='waiting'",(player_id,)).fetchone()
+            if (int(player["precontract_club"] or 0) or _pre_pending
+                    or self._active_player_deal(conn, player_id, ("market_offer","free_agent_contract","transfer_arrival","loan_request"))):
 
-            if any(json.loads(row["action_data"] or "{}").get("player_id")==player_id for row in active):
-
-                conn.close(); self.show_game_message("Négociation en cours","Une proposition est déjà en attente pour ce joueur. Suis son dossier dans la messagerie.","info"); self.show_page(6); return False
+                conn.close(); self.show_game_message("Négociation en cours","Une négociation (offre, prêt ou pré-contrat) est déjà en cours pour ce joueur. Suis son dossier dans la messagerie.","info"); self.show_page(6); return False
 
             bid=max(250,int(amount))
 
@@ -32992,6 +33348,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                                           LEFT JOIN scout_report sr ON sr.player_id=p.id
 
                                           WHERE p.club_id<>1 AND COALESCE(p.retired,0)=0
+                                            AND COALESCE(p.loan_from_club,0)=0
 
                                           ORDER BY p.is_free_agent DESC, p.transfer_listed DESC, p.market_value DESC""").fetchall()
 
@@ -33399,107 +33756,18 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
-        # Comparatif de la sélection courante.
-
-        current = self.market_table.currentRow()
-
-        if 0 <= current < len(filtered) and best_own:
-
-            current_item = self.market_table.item(current, 2)
-
-            current_id = current_item.data(Qt.UserRole) if current_item else None
-
-            target = next((candidate for candidate in filtered if candidate["id"] == current_id), None)
-
-            if target is None: target = filtered[0] if filtered else None
-
-        else: target = None
-
-        if target and best_own:
-
-            self.market_selected_name.setText(f"{target['first_name']} {target['last_name']}")
-
-            self.market_selected_avatar.setPixmap(self.draw_player_avatar(target, 54))
-
-            if hasattr(self, "offer_amount"):
-
-                if target["is_free_agent"]:
-
-                    self.offer_type_label.setText("SALAIRE PROPOSÉ / MOIS")
-
-                    self.offer_amount.setSuffix(" € / mois")
-
-                    self.offer_amount.setValue(free_agent_ask_salary(target, club)[0])
-
-                    self.offer_years_frame.setVisible(True)
-
-                    self.transfer_salary_frame.setVisible(False)
-
-                    self.offer_btn.setText("PROPOSER LE CONTRAT")
-
-                else:
-
-                    self.offer_type_label.setText("OFFRE DE TRANSFERT")
-
-                    self.offer_amount.setSuffix(" €")
-
-                    self.offer_amount.setValue(int(target["market_value"]))
-
-                    self.offer_years_frame.setVisible(False)
-
-                    self.transfer_salary_spin.setValue(max(500, int(target["salary"] * 1.05)))
-
-                    self.transfer_salary_frame.setVisible(True)
-
-                    self.offer_btn.setText("ENVOYER L'OFFRE")
-
-            self.market_compare.setHtml(self.market_compare_html(target, best_own))
-
-            knowledge = int(target["scout_knowledge"] or 0)
-
-            pending = self.scout_report_pending(target["id"])
-
-            conn = db(); active_count = conn.execute("SELECT COUNT(*) FROM manager_message WHERE kind='scout_report' AND status='waiting'").fetchone()[0]; conn.close()
-
-            capacity = int(getattr(self, "scout_level", 0))
-
-            queue_delay2 = 2*max(0, active_count-capacity+1) if capacity else 0
-
-            mission_ok = self.scout_staff_hired and knowledge < 100 and not pending
-
-            self.scout_report_btn.setVisible(self.scout_staff_hired)
-
-            self.scout_report_btn.setEnabled(mission_ok)
-
-            self.scout_report_btn.setText("SUPERVISION EN COURS" if pending else "RAPPORT COMPLET" if knowledge >= 100 else (f"FILE D'ATTENTE • +{queue_delay2} J" if queue_delay2 else "EXPRESS • 2 J • 1 200 €"))
-
-            if hasattr(self, "scout_deep_btn"):
-
-                self.scout_deep_btn.setVisible(self.scout_staff_hired)
-
-                self.scout_deep_btn.setEnabled(mission_ok)
-
-                self.scout_deep_btn.setText("MISSION EN COURS" if pending else (f"FILE D'ATTENTE • +{queue_delay2} J" if queue_delay2 else "APPROFONDIE • 6 J • 2 400 €"))
-
-            if hasattr(self, "shortlist_btn"):
-
-                self.shortlist_btn.setEnabled(True)
-
-                self.shortlist_btn.setText("★ RETIRER SHORTLIST" if self._shortlisted(int(target["id"])) else "★ SHORTLIST")
-
+        # Comparatif de la sélection courante : même logique que update_market_compare
+        # (prix demandé, salaire, pré-contrat, shortlist) — une seule source de vérité.
+        if self._selected_market_player_id is not None:
+            self.update_market_compare()
         else:
-
             self.market_selected_name.setText("AUCUNE CIBLE SÉLECTIONNÉE")
-
             self.market_selected_avatar.clear()
-
             self.market_compare.setText("Sélectionnez un joueur dans la liste pour lancer un comparatif.")
-
             if hasattr(self, "shortlist_btn"): self.shortlist_btn.setEnabled(False)
-
             if hasattr(self, "scout_deep_btn"): self.scout_deep_btn.setEnabled(False)
-
-
+            if hasattr(self, "precontract_btn"): self.precontract_btn.setVisible(False)
+            if hasattr(self, "offer_btn"): self.offer_btn.setEnabled(False)
 
         # ONGLET OFFRES (retour « bien voir nos offres ») : rebuild seulement
 
@@ -35225,6 +35493,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                                           LEFT JOIN scout_report sr ON sr.player_id=p.id
 
                                           WHERE p.club_id<>1 AND COALESCE(p.retired,0)=0
+                                            AND COALESCE(p.loan_from_club,0)=0
 
                                           ORDER BY p.is_free_agent DESC, p.transfer_listed DESC, p.market_value DESC""").fetchall()
 
@@ -35511,7 +35780,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             bignum_budget.setText(f"{budget_value:,} €".replace(","," "))
 
-            bignum_budget.setStyleSheet("font-size:12.5pt;font-weight:900;color:#ff8d8d;" if budget_value<0 else "font-size:12.5pt;font-weight:900;color:#f4f6fb;")
+            bignum_budget.setStyleSheet("font-size:11pt;font-weight:900;color:#ff8d8d;" if budget_value<0 else "font-size:11pt;font-weight:900;color:#f4f6fb;")
 
             self.stat_points.findChild(QLabel, "BigNumber").setText(str(career["points"]))
 
@@ -35641,6 +35910,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.roster_count_label.setText(f"{len(filtered_players)} JOUEUR(S)")
 
             self.roster_table.setSortingEnabled(False)
+            self.roster_table.blockSignals(True)
+            self.roster_table.setUpdatesEnabled(False)
 
             self.roster_table.setRowCount(len(filtered_players))
 
@@ -35926,6 +36197,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.roster_table.setRowHeight(r,42)
 
+            self.roster_table.setUpdatesEnabled(True)
+            self.roster_table.blockSignals(False)
             self.roster_table.setSortingEnabled(True)
             # ÉQUILIBRAGE DES COLONNES (retour « la dernière colonne est
             # toujours la plus large ») : largeurs calculées sur le TEXTE réel
@@ -39992,22 +40265,58 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.log_error("simulate_overdue",exc)
             return 0
 
-    def cancel_player_offers(self, conn, player_id, reason="Le joueur a quitté le club."):
+    def cancel_player_offers(self, conn, player_id, reason="Le joueur a quitté le club.", keep_id=None):
         """Clôt les offres en cours sur un joueur qui n'est plus au club (libre,
         retraité, vendu) : plus aucun dossier fantôme dans l'onglet OFFRES."""
         try:
             rows=conn.execute("""SELECT id,action_data FROM manager_message
-                                 WHERE kind IN ('transfer_sale','transfer_sale_counter')
+                                 WHERE kind IN ('transfer_sale','transfer_sale_counter','contract_offer')
                                    AND status IN ('waiting','ready')""").fetchall()
             for r in rows:
+                if keep_id is not None and int(r["id"])==int(keep_id): continue
                 try: d=json.loads(r["action_data"] or "{}")
                 except Exception: continue
                 if int(d.get("player_id",0) or 0)!=int(player_id): continue
-                d.update({"outcome":"unavailable","left":True,"reason":reason})
+                d.update({"outcome":"unavailable","left":True,"reason":reason,"closed_reason":reason})
                 conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
                              (json.dumps(d,ensure_ascii=False),r["id"]))
         except Exception as exc:
             self.log_error("cancel_offers",exc)
+
+    def clear_player_precontract(self, conn, player_id):
+        """Efface l'état pré-contrat d'un joueur qui change de club (transfert, prêt, départ)."""
+        try:
+            conn.execute("UPDATE player SET precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",
+                         (int(player_id),))
+            conn.execute("DELETE FROM precontract_offer WHERE player_id=? AND status='waiting'",(int(player_id),))
+            rows=conn.execute("""SELECT id,action_data FROM manager_message
+                                  WHERE kind='club_news' AND status IN ('waiting','ready')""").fetchall()
+            for r in rows:
+                try: d=json.loads(r["action_data"] or "{}")
+                except Exception: continue
+                if int(d.get("player_id",0) or 0)!=int(player_id): continue
+                if not d.get("offer_id"): continue
+                d.update({"outcome":"closed","closed_reason":"Le joueur a changé de club."})
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(d,ensure_ascii=False),r["id"]))
+        except Exception as exc:
+            try: self.log_error("clear_player_precontract",exc)
+            except Exception: pass
+
+    def _active_player_deal(self, conn, player_id, kinds=None):
+        """Vrai si une négociation active (offre, prêt, pré-contrat) existe déjà pour ce joueur."""
+        kinds=tuple(kinds or ("market_offer","free_agent_contract","transfer_arrival","loan_request"))
+        if not player_id: return False
+        try:
+            marks=",".join("?" for _ in kinds)
+            rows=conn.execute("SELECT action_data FROM manager_message WHERE status IN ('waiting','ready') AND kind IN (%s)" % marks,kinds).fetchall()
+            for row in rows:
+                try: d=json.loads(row["action_data"] or "{}")
+                except Exception: continue
+                if int(d.get("player_id",0) or 0)==int(player_id): return True
+        except Exception:
+            pass
+        return False
 
     def process_retirements(self, conn, current_iso_date):
         """Fin de carrière : à partir de 31 ans, probabilité croissante de
@@ -41333,7 +41642,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 player=conn.execute("SELECT p.*,c.name club_name,c.division club_div FROM player p JOIN club c ON c.id=p.club_id WHERE p.id=?",(data.get("player_id"),)).fetchone()
 
-                if not player or int(player["club_id"] or 0)==1 or int(player["is_free_agent"] or 0):
+                if (not player or int(player["club_id"] or 0)!=int(data.get("from_club") or 0)
+                        or int(player["club_id"] or 0)==1 or int(player["is_free_agent"] or 0)
+                        or int(player["retired"] or 0) or int(player["loan_from_club"] or 0)
+                        or int(player["contract_years"] or 0)<=1):
 
                     data["outcome"]="unavailable"; title="Prêt annulé"; body="Le joueur n'est plus disponible pour un prêt."
 
@@ -41356,9 +41668,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         season=int(conn.execute("SELECT season FROM club WHERE id=1").fetchone()["season"] or 1)
                         number=next_shirt_number(conn,1)
                         conn.execute("UPDATE player SET club_id=1,is_free_agent=0,transfer_listed=0,shirt_number=?,"
-                                     "loan_from_club=?,loan_until_season=?,loan_start_matches=?,loan_start_date=? WHERE id=?",
+                                     "loan_from_club=?,loan_until_season=?,loan_start_matches=?,loan_start_date=?,"
+                                     "precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",
                                      (number,int(player["club_id"]),season,int(player["season_matches"] or 0),
                                       self._career_day(),int(player["id"])))
+                        self.clear_player_precontract(conn,int(player["id"]))
+                        self.close_player_dossiers(conn,int(player["id"]),keep_id=int(message["id"]),reason="Prêt accepté")
                         record_player_history(conn,int(player["id"]),1,"transfer",f"Prêt de {player['club_name']}")
                         add_news(conn,"Mercato",f"{player['first_name']} {player['last_name']} arrive en prêt de {player['club_name']} ({reason}).")
                         data.update({"outcome":"accepted","loan_from":int(player["club_id"]),"loan_reason":reason})
@@ -41437,15 +41752,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                         # JOUEUR LISTE (retour joueur) : le prix demandé impose la
 
-                        # vente ENTIERE — indemnité + contrat signé au salaire
+                        # vente ENTIERE — indemnité + contrat au salaire proposé
 
-                        # proposé (plancher : son salaire actuel), PAS de tour de
+                        # (planchers : salaire actuel et demande du joueur).
 
-                        # négociation salariale supplémentaire.
+                        final_salary=round_money(max(offer_salary,player_salary_monthly(player),demand_salary))
 
-                        final_salary=round_money(max(offer_salary,player_salary_monthly(player)))
-
-                        data.update({"outcome":"accepted","final_fee":int(data["bid"]),"final_salary":final_salary,
+                        data.update({"outcome":"seller_accepted","final_fee":int(data["bid"]),"final_salary":final_salary,
 
                                      "final_years":int(data.get("offer_years",3)),"division_gap":division_gap})
 
@@ -41453,7 +41766,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                         body=(f"{player['club_name']} accepte de vendre {player['first_name']} {player['last_name']} à son prix demandé : {int(data['bid']):,} €. "
 
-                              f"Contrat acté : {final_salary:,} € / mois sur {int(data.get('offer_years',3))} an(s). Clique ACCEPTER pour officialiser le recrutement.".replace(","," "))
+                              f"Confirme le contrat de {player['first_name']} {player['last_name']} "
+                              f"(environ {final_salary:,} € / mois sur {int(data.get('offer_years',3))} an(s)) pour officialiser le recrutement.".replace(","," "))
 
                     elif offer_salary>=demand_salary:
 
@@ -41485,15 +41799,20 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             elif kind=="transfer_sale_counter":
 
-                ask=int(data.get("counter_fee",0)); limit=int(data.get("buyer_limit",0))
+                ask=int(data.get("counter_fee",0) or 0); limit=int(data.get("buyer_limit",0) or 0)
+                if limit<=0: limit=max(ask,int(data.get("fee",0) or 0))
 
                 if ask<=limit:
 
-                    data.update({"outcome":"accepted","final_fee":ask}); title="Mercato • contre-offre acceptée"; body=f"{data.get('buyer_name','Le club')} accepte de payer {ask:,} € pour {data.get('player_name','le joueur')}.".replace(","," ")
+                    data.update({"outcome":"buyer_accepted","final_fee":ask}); title="Mercato • contre-offre acceptée"
+                    body=(f"{data.get('buyer_name','Le club')} accepte de payer {ask:,} € pour {data.get('player_name','le joueur')}. "
+                          f"Clique ACCEPTER pour finaliser la vente.").replace(","," ")
 
                 else:
 
-                    data.update({"outcome":"counter","counter_fee":limit}); title="Mercato • réponse à ta contre-offre"; body=f"{data.get('buyer_name','Le club')} ne dépasse pas {limit:,} €. Accepter ou refuser.".replace(","," ")
+                    data.pop("final_fee",None)
+                    data.update({"outcome":"counter","counter_fee":limit,"final_fee":limit}); title="Mercato • réponse à ta contre-offre"
+                    body=f"{data.get('buyer_name','Le club')} ne dépasse pas {limit:,} €. Accepter ou refuser.".replace(","," ")
 
             elif kind=="transfer_arrival":
 
@@ -41553,7 +41872,21 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                         pass
 
-                    if _lost or not _cap_ok:
+                    _budget_ok=True
+
+                    if _is_free or not _seller:
+
+                        try:
+
+                            _bk=int(conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"] or 0)
+
+                            _budget_ok=(arr_salary*12<=_bk)
+
+                        except Exception:
+
+                            _budget_ok=True
+
+                    if _lost or not _cap_ok or not _budget_ok:
 
                         fee_refunded=int(data.get("fee",0))
 
@@ -41571,6 +41904,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                             body=f"{data.get('player_name','Le joueur')} n'est plus disponible dans son club : le recrutement est annulé."
                             if fee_refunded>0:
                                 body+=f" L'indemnité de {fee_refunded:,} € est remboursée.".replace(","," ")
+                        elif not _budget_ok:
+                            body=(f"Budget insuffisant : le club ne peut pas assumer une année de salaire pour "
+                                  f"{data.get('player_name','le joueur')} ({arr_salary*12:,} €). Le recrutement est annulé.").replace(","," ")
+                            if fee_refunded>0:
+                                body+=f" L'indemnité de {fee_refunded:,} € est remboursée.".replace(","," ")
                         else:
                             body=(f"Plafond salarial atteint : {data.get('player_name','le joueur')} ne peut pas être enregistré "
                                   f"({arr_salary:,} € / mois). Le recrutement est annulé.").replace(","," ")
@@ -41581,10 +41919,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                         number=next_shirt_number(conn,1)
 
-                        conn.execute("UPDATE player SET club_id=1,is_free_agent=0,transfer_listed=0,shirt_number=?,contract_years=?,salary=?,morale=MIN(100,morale+3) WHERE id=?",
+                        conn.execute("UPDATE player SET club_id=1,is_free_agent=0,transfer_listed=0,shirt_number=?,contract_years=?,salary=?,morale=MIN(100,morale+3),precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",
 
                                      (number,arr_years,arr_salary,prow["id"]))
 
+                        self.clear_player_precontract(conn,int(player_id))
                         self.close_player_dossiers(conn,player_id,keep_id=int(message["id"]))
                         record_player_history(conn,player_id,1,"transfer","Arrivée via le marché des transferts")
 
@@ -41625,8 +41964,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         title="Départ annulé"; body="Effectif trop réduit : la vente est annulée pour conserver cinq joueurs valides."
                     else:
                         dep_number=next_shirt_number(conn,dep_buyer_id)
-                        conn.execute("UPDATE player SET club_id=?,transfer_listed=0,shirt_number=? WHERE id=?",
+                        conn.execute("UPDATE player SET club_id=?,transfer_listed=0,shirt_number=?,precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",
                                      (dep_buyer_id,dep_number,dep_player_id))
+                        self.clear_player_precontract(conn,int(dep_player_id))
+                        self.cancel_player_offers(conn,int(dep_player_id),"Le joueur a été vendu.")
                         self._prepaid_wage_discard(dep_player_id,conn)
                         record_player_history(conn,dep_player_id,dep_buyer_id,"transfer",f"Départ vers {dep_buyer['name']}")
                         conn.execute("UPDATE club SET budget=budget+? WHERE id=1",(dep_fee,))
@@ -41738,6 +42079,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         conn.execute("UPDATE player SET transfer_listed=0 WHERE club_id<>1 AND transfer_listed=1 AND is_free_agent=0")
 
+        reserved=set()
+        try:
+            for row in conn.execute("SELECT action_data FROM manager_message WHERE kind='transfer_arrival' AND status='waiting'").fetchall():
+                try:
+                    _pid=int(json.loads(row["action_data"] or "{}").get("player_id") or 0)
+                    if _pid: reserved.add(_pid)
+                except Exception: pass
+        except Exception: pass
+
         clubs=conn.execute("SELECT c.id,c.name,c.division FROM club c WHERE c.id<>1").fetchall()
 
         for club in clubs:
@@ -41751,8 +42101,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             targets=conn.execute("""SELECT id,first_name,last_name,market_value FROM player
 
                                     WHERE club_id=? AND is_free_agent=0 AND contract_years<=2
+                                      AND COALESCE(loan_from_club,0)=0
+                                      AND COALESCE(precontract_club,0)=0
 
                                     ORDER BY RANDOM() LIMIT ?""",(int(club["id"]),3*quota)).fetchall()
+            targets=[t for t in targets if int(t["id"]) not in reserved]
 
             if not targets: continue
 
@@ -41928,7 +42281,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         try:
             from ai_clubs import interest_weight, buyer_story, plan_for
             listed=conn.execute("""SELECT * FROM player WHERE club_id=1 AND transfer_listed=1
-                                   AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0""").fetchall()
+                                   AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0
+                                   AND COALESCE(loan_from_club,0)=0""").fetchall()
             active=conn.execute("SELECT action_data FROM manager_message WHERE kind IN ('transfer_sale','transfer_sale_counter') AND status IN ('waiting','ready')").fetchall()
             active_ids=set()
             for row in active:
@@ -41958,6 +42312,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 queue_manager_message(conn,"transfer_sale",f"Offre reçue • {buyer['name']}",
                                       f"{buyer['name']} ({story}) propose {fee:,} € pour {data['player_name']} (placé sur la liste) — décision attendue sous {window} jours.".replace(","," "),
                                       current_iso_date,(current+timedelta(days=window)).isoformat(),data,ready=True)
+                active_ids.add(int(player["id"]))
 
             # ---- FIN DE CONTRAT : un club tente de récupérer un joueur à 1 an ----
             try:
@@ -41991,6 +42346,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                                               f"{buyer['name']} ({story}) vise {pname}, à un an de la fin de son contrat : "
                                               f"{fee:,} € — décision attendue sous {window} jours.".replace(","," "),
                                               current_iso_date,(current+timedelta(days=window)).isoformat(),data,ready=True)
+                        active_ids.add(int(player["id"]))
             except Exception:
                 pass
 
@@ -42013,6 +42369,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         _pos=random.choice(_positions)
                         _target=conn.execute("""SELECT * FROM player WHERE club_id=1 AND position=?
                                                 AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0
+                                                AND COALESCE(loan_from_club,0)=0
                                                 ORDER BY market_value DESC LIMIT 1""",(_pos,)).fetchone()
                         if _target:
                             _story=buyer_story(conn,_b)
@@ -42033,7 +42390,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 roster=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=1 AND is_free_agent=0").fetchone()["n"] or 0)
                 if ready and roster>9:
                     cands=conn.execute("""SELECT * FROM player WHERE club_id=1 AND is_free_agent=0
-                                          AND transfer_listed=0 ORDER BY market_value DESC, id""").fetchall()
+                                          AND transfer_listed=0 AND COALESCE(retired,0)=0
+                                          AND COALESCE(loan_from_club,0)=0
+                                          ORDER BY market_value DESC, id""").fetchall()
                     cands=[p for p in cands if int(p["id"]) not in active_ids]
                     if cands:
                         pool=cands[:max(1,min(len(cands),12))]
@@ -42060,6 +42419,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                                                   f"{buyer['name']} ({story}) n'a pas attendu la liste des transferts : {fee:,} € pour {nm} (+{prem} % au-dessus de sa valeur) — décision attendue sous {window} jours.".replace(","," "),
                                                   current_iso_date,(current+timedelta(days=window)).isoformat(),data,ready=True)
                             conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('unsolicited_offer_date',?)",(current_iso_date,))
+                            active_ids.add(int(player["id"]))
                             add_news(conn,"Mercato",f"Offre spontanée de {buyer['name']} pour {nm} : {fee:,} € (+{prem} %).".replace(","," "))
         except Exception as exc:
             self.log_error("transfer_interest",exc)

@@ -365,6 +365,13 @@ def _arena_theme(model, home, away):
             return QColor(fallback)
     home = _col(home, "#2f6fed"); away = _col(away, "#f0a34e")
     raw = getattr(model, "_arena_colors", None)
+    _cache_key = (repr(raw), getattr(model, "_arena_level", 1), getattr(model, "_arena_lighting", 1),
+                  getattr(model, "_arena_vip", 0), getattr(model, "_arena_video", 0),
+                  str(getattr(model, "_arena_club", "") or ""), str(getattr(model, "_arena_name", "") or ""),
+                  str(getattr(model, "_arena_division", 0) or 0), home.rgb(), away.rgb())
+    _cached = getattr(model, "_arena_theme_cache", None)
+    if isinstance(_cached, tuple) and len(_cached) == 2 and _cached[0] == _cache_key:
+        return _cached[1]
     c1 = c2 = None
     if isinstance(raw, dict):
         c1 = raw.get("color1") or raw.get("primary"); c2 = raw.get("color2") or raw.get("secondary")
@@ -393,9 +400,14 @@ def _arena_theme(model, home, away):
     except (TypeError, ValueError): division = 0
     rating = max(1.0, min(5.0, 1.0 + (level - 1) / 7.0 * 4.0
                           + (0.25 if vip else 0.0) + (0.20 if video >= 2 else 0.0)))
-    return {"v1": v1, "v2": v2, "level": level, "lighting": lighting, "vip": vip,
-            "video": video, "club": club, "name": name, "initials": initials[:3],
-            "division": division, "rating": rating}
+    _result = {"v1": v1, "v2": v2, "level": level, "lighting": lighting, "vip": vip,
+               "video": video, "club": club, "name": name, "initials": initials[:3],
+               "division": division, "rating": rating}
+    try:
+        model._arena_theme_cache = (_cache_key, _result)
+    except Exception:
+        pass
+    return _result
 
 
 def _crowd_layout(home, away, fill=0.78):
@@ -1088,8 +1100,8 @@ def _build_dynamic_mesh(model, now, palette_cache):
         flash = getattr(model, "_goal_flash", None)
         goal_live = bool(flash and now < flash[1])
         crowd_fill = _model_fill(model)
-        vtheme = _arena_theme(model, home, away)
         if goal_live:
+            vtheme = _arena_theme(model, home, away)
             for i, sp in enumerate(_cheer_spots(vtheme["v1"], vtheme["v2"], crowd_fill)):
                 s = sp["scale"]
                 x, y, z = sp["x"], sp["y"], sp["z"]
@@ -1487,6 +1499,7 @@ class Pitch3DOverlay(QWidget):
         super().__init__(parent)
         self.view = view
         self.model = view.model
+        self._font_cache = {}
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self.setStyleSheet("background:transparent;")
@@ -1494,6 +1507,16 @@ class Pitch3DOverlay(QWidget):
             view.frame_tick.connect(self.update)
         except Exception:
             pass
+
+    def _font(self, px, bold=True):
+        key = (int(max(6, px)), bool(bold))
+        f = self._font_cache.get(key)
+        if f is None:
+            f = QFont(self.font()); f.setPixelSize(key[0]); f.setBold(key[1])
+            if len(self._font_cache) > 64:
+                self._font_cache.clear()
+            self._font_cache[key] = f
+        return f
 
     def paintEvent(self, event):
         try:
@@ -1523,11 +1546,24 @@ class Pitch3DOverlay(QWidget):
             vign.setColorAt(0.0, QColor(0, 0, 0, 0)); vign.setColorAt(0.72, QColor(0, 0, 0, 16))
             vign.setColorAt(1.0, QColor(0, 0, 0, 150))
             p.setPen(Qt.NoPen); p.setBrush(vign); p.drawRect(QRectF(0, 0, w, h))
+            # fines particules lumineuses qui flottent dans les faisceaux
+            try:
+                p.setPen(Qt.NoPen)
+                for k in range(16):
+                    px = w * (0.10 + 0.80 * ((k * 0.6180339) % 1.0)) + math.sin(now * 0.65 + k * 1.3) * w * 0.010
+                    py = h * (0.08 + 0.68 * ((k * 0.381966) % 1.0)) + math.cos(now * 0.48 + k * 0.9) * h * 0.018
+                    a = int(18 + 24 * (0.5 + 0.5 * math.sin(now * 1.5 + k * 1.7)))
+                    p.setBrush(QColor(214, 234, 255, a))
+                    rr = 0.9 + (0.7 if k % 4 == 0 else 0.0)
+                    p.drawEllipse(QPointF(px, py), rr, rr)
+            except Exception:
+                pass
             # numéros des joueurs projetés
             self._paint_player_badges(p, w, h, now)
             # sponsors peints sur les panneaux LED et bandeaux, HUD d'ambiance
             self._paint_arena_branding(p, w, h)
             self._paint_atmosphere_hud(p, w, h)
+            self._paint_mini_scoreboard(p, w, h)
             # phare de phase, action, but et phase de match
             self._paint_action_chip(p, w, h, now)
             self._paint_phase_badge(p, w, h)
@@ -1693,8 +1729,8 @@ class Pitch3DOverlay(QWidget):
             has_theme = bool(getattr(model, "_arena_colors", None) or theme["club"] or theme["name"]
                              or theme["level"] > 1 or theme["vip"] or theme["video"] > 0)
             if has_theme and (arena or theme["level"] > 1 or theme["vip"] or theme["video"] > 0):
-                ft = QFont(self.font()); ft.setPixelSize(max(8, int(h * 0.028))); ft.setBold(True)
-                fs = QFont(self.font()); fs.setPixelSize(max(7, int(h * 0.022))); fs.setBold(True)
+                ft = self._font(max(8, int(h * 0.028)), True)
+                fs = self._font(max(7, int(h * 0.022)), True)
                 fmb = QFontMetrics(ft); fms = QFontMetrics(fs)
                 title = (arena or theme["name"] or theme["club"] or "SALLE").upper()[:24]
                 lvl_txt = f"NIV. {theme['level']}/8"
@@ -1797,6 +1833,61 @@ class Pitch3DOverlay(QWidget):
                 p.setFont(f2); p.setPen(Qt.NoPen); p.setBrush(QColor(6, 12, 22, 175))
                 p.drawRoundedRect(box2, 7, 7)
                 p.setPen(QColor("#cfe0f4")); p.drawText(box2, Qt.AlignCenter, st)
+        except Exception:
+            pass
+
+    def _paint_mini_scoreboard(self, p, w, h):
+        """Petit tableau d'affichage intégré en haut au centre de la salle 3D."""
+        try:
+            if w < 760:
+                return
+            model = self.model
+            names = list(getattr(model, "_names", ("DOMICILE", "EXTÉRIEUR")) or ("DOMICILE", "EXTÉRIEUR"))
+            while len(names) < 2:
+                names.append("—")
+            colors = getattr(model, "_colors", {}) or {}
+            score = getattr(model, "_score", (0, 0)) or (0, 0)
+            clock = str(getattr(model, "_clock", "00:00") or "00:00")
+
+            def initials(n):
+                parts = [x for x in str(n or "").split() if x]
+                return ("".join(x[0] for x in parts[:2]) or "FC").upper()
+
+            fh = self._font(max(7, int(h * 0.021)), True)
+            fs = self._font(max(11, int(h * 0.040)), True)
+            fmh = QFontMetrics(fh); fms = QFontMetrics(fs)
+            sc_txt = f"{int(score[0])}  —  {int(score[1])}"
+            sw = fms.horizontalAdvance(sc_txt)
+            badge = max(18.0, min(24.0, h * 0.058))
+            gap = 6.0; pad = 9.0
+            box_w = pad * 2.0 + badge * 2.0 + gap * 2.0 + max(sw + 4.0, 38.0)
+            box_h = fms.height() + fmh.height() + 10.0
+            box = QRectF(w * 0.5 - box_w / 2.0, 8.0, box_w, box_h)
+            bg = QLinearGradient(box.topLeft(), box.bottomLeft())
+            bg.setColorAt(0.0, QColor(11, 20, 34, 228)); bg.setColorAt(1.0, QColor(5, 10, 18, 218))
+            p.setPen(QPen(QColor(255, 255, 255, 46), 1.0)); p.setBrush(bg); p.drawRoundedRect(box, 9, 9)
+            p.setPen(QPen(QColor(255, 214, 120, 165), 1.6))
+            p.drawLine(QPointF(box.left() + 16, box.top() + 1.2), QPointF(box.right() - 16, box.top() + 1.2))
+            cy = box.center().y()
+            for idx, (side, xl) in enumerate((("h", box.left() + pad), ("a", box.right() - pad - badge))):
+                col = QColor(colors.get(side, "#2f6fed"))
+                if not col.isValid():
+                    col = QColor("#2f6fed")
+                br = QRectF(xl, cy - badge / 2.0, badge, badge)
+                cg = QLinearGradient(br.topLeft(), br.bottomRight())
+                cg.setColorAt(0.0, col.lighter(145)); cg.setColorAt(1.0, col.darker(140))
+                p.setPen(QPen(col.lighter(168), 1.1)); p.setBrush(cg); p.drawRoundedRect(br, 5, 5)
+                fi = self._font(max(7, int(badge * 0.45)), True)
+                p.setFont(fi); p.setPen(QColor("#fffaf0"))
+                p.drawText(br, Qt.AlignCenter, initials(names[idx])[:2])
+            mid_x = box.left() + pad + badge + gap
+            mid_w = box.width() - 2.0 * (pad + badge + gap)
+            p.setFont(fs); p.setPen(QColor("#f8fbff"))
+            score_rect = QRectF(mid_x, box.top() + 3.0, mid_w, fms.height() + 1.0)
+            p.drawText(score_rect, Qt.AlignCenter, sc_txt)
+            p.setFont(fh); p.setPen(QColor("#c9b8ff"))
+            clock_rect = QRectF(mid_x, score_rect.bottom() - 1.0, mid_w, fmh.height() + 1.0)
+            p.drawText(clock_rect, Qt.AlignCenter, clock)
         except Exception:
             pass
 

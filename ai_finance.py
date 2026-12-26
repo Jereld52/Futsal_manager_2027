@@ -6,6 +6,7 @@ sponsors) et paie la masse salariale de son effectif ainsi que l'entretien de
 ses installations. Un club dans le rouge place ses gros salaires sur le
 marche ; les clubs riches ou ambitieux peuvent les acheter.
 """
+import json
 import random
 
 from club_profiles import profile_for
@@ -136,6 +137,7 @@ def process_ai_monthly_finances(host, conn, current_iso_date):
             if budget < 0 or (income and wages > income * 0.95):
                 top = conn.execute("""SELECT * FROM player WHERE club_id=? AND COALESCE(is_free_agent,0)=0
                                       AND COALESCE(retired,0)=0 AND COALESCE(loan_from_club,0)=0
+                                      AND COALESCE(precontract_club,0)=0
                                       ORDER BY salary DESC, market_value ASC LIMIT 8""", (cid,)).fetchall()
                 for candidate in top:
                     if list_player(host, conn, club, candidate,
@@ -149,6 +151,7 @@ def process_ai_monthly_finances(host, conn, current_iso_date):
             if size > 13 and random.random() < 0.35:
                 spare = conn.execute("""SELECT * FROM player WHERE club_id=? AND COALESCE(is_free_agent,0)=0
                                         AND COALESCE(retired,0)=0 AND COALESCE(transfer_listed,0)=0
+                                        AND COALESCE(loan_from_club,0)=0 AND COALESCE(precontract_club,0)=0
                                         ORDER BY market_value ASC, age DESC LIMIT 1""", (cid,)).fetchone()
                 if spare:
                     list_player(host, conn, club, spare, "effectif trop large")
@@ -177,7 +180,17 @@ def process_ai_transfer_market(host, conn, current_iso_date):
             return 0
         listed = conn.execute("""SELECT * FROM player WHERE COALESCE(transfer_listed,0)=1
                                  AND club_id NOT IN (0,1) AND COALESCE(is_free_agent,0)=0
-                                 AND COALESCE(retired,0)=0 AND COALESCE(loan_from_club,0)=0""").fetchall()
+                                 AND COALESCE(retired,0)=0 AND COALESCE(loan_from_club,0)=0
+                                 AND COALESCE(precontract_club,0)=0""").fetchall()
+        reserved=set()
+        try:
+            for row in conn.execute("SELECT action_data FROM manager_message WHERE kind='transfer_arrival' AND status='waiting'").fetchall():
+                try:
+                    _pid=int(json.loads(row["action_data"] or "{}").get("player_id") or 0)
+                    if _pid: reserved.add(_pid)
+                except Exception: pass
+        except Exception: pass
+        listed=[p for p in listed if int(p["id"]) not in reserved]
         if not listed:
             return 0
         # Chaque club candidat est filtré par son projet : un club animé se
@@ -249,8 +262,11 @@ def process_ai_transfer_market(host, conn, current_iso_date):
             conn.execute("UPDATE club SET budget=budget-? WHERE id=?", (fee, int(buyer["id"])))
             number = next_shirt_number(conn, int(buyer["id"]))
             conn.execute("""UPDATE player SET club_id=?,transfer_listed=0,free_agent_since='',shirt_number=?,
-                                                 contract_years=MAX(2,contract_years) WHERE id=?""",
+                                                 contract_years=MAX(2,contract_years),
+                                                 precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?""",
                          (int(buyer["id"]), number, int(player["id"])))
+            try: conn.execute("DELETE FROM precontract_offer WHERE player_id=? AND status='waiting'",(int(player["id"]),))
+            except Exception: pass
             record_player_history(conn, int(player["id"]), int(buyer["id"]), "transfer",
                                   f"Transfert de {seller['name']} vers {buyer['name']} ({fee:,} €)".replace(",", " "))
             if fee >= 50000 or int(buyer["reputation"] or 0) >= 60:

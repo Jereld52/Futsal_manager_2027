@@ -147,6 +147,12 @@ def request_loan_out(host, player_id, destination_id, promise):
         if any(json.loads(row["action_data"] or "{}").get("player_id") == int(player_id) for row in active):
             host.show_game_message("Demande en cours", "Une demande de prêt est déjà partie pour ce joueur.", "info")
             return False
+        for row in conn.execute("SELECT action_data FROM manager_message WHERE kind IN ('transfer_sale','transfer_sale_counter') AND status IN ('waiting','ready')").fetchall():
+            try: sd=json.loads(row["action_data"] or "{}")
+            except Exception: continue
+            if int(sd.get("player_id") or 0)==int(player_id):
+                host.show_game_message("Offre de vente en cours","Un club a déjà formulé une offre pour ce joueur : termine ou refuse ce dossier avant de le prêter.","info")
+                return False
         current = host._current_date(conn)
         due = (parse_iso(current) + timedelta(days=random.randint(1, 3))).isoformat()
         data = {"player_id": int(player_id), "player_name": f"{player['first_name']} {player['last_name']}",
@@ -186,6 +192,13 @@ def resolve_outgoing_loan(host, conn, data):
     dest = conn.execute("SELECT * FROM club WHERE id=?", (data.get("to_club"),)).fetchone()
     if not dest:
         return "unavailable", "Prêt annulé", "Le club destinataire n'existe plus."
+    if int(player["age"] or 0) > MAX_AGE_LOAN:
+        return "refused", "Prêt refusé", f"{name} dépasse la limite d'âge des prêts sortants."
+    if int(player["injury_days"] or 0) > 0 or int(player["injury_matches"] or 0) > 0:
+        return "refused", "Prêt refusé", f"{name} est blessé et ne peut pas être prêté."
+    _squad=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=1 AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0").fetchone()["n"] or 0)
+    if _squad-1 < MIN_SQUAD_AFTER:
+        return "refused", "Prêt refusé", f"Effectif trop court pour prêter {name} ({_squad} joueurs)."
     if outgoing_count(conn) >= MAX_OUTGOING:
         return "refused", "Prêt refusé", f"Le club a déjà {MAX_OUTGOING} joueurs prêtés : rappelle-en un avant."
     promise = str(data.get("promise") or "ROTATION").upper()
@@ -221,6 +234,10 @@ def resolve_outgoing_loan(host, conn, data):
                           f"Prêt sortant vers {dest['name']}")
     add_news(conn, "Prêt", f"{name} est prêté à {dest['name']} (Ligue {dest['division']}) "
                            f"jusqu'à la fin de la saison — promesse : {promise.lower()}.")
+    try:
+        host.cancel_player_offers(conn, int(player["id"]), "Prêt sortant.")
+    except Exception:
+        pass
     try:
         host.close_player_dossiers(conn, int(player["id"]), reason="Prêt sortant")
     except Exception:

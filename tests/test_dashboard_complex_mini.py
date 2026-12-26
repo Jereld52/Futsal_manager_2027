@@ -42,8 +42,12 @@ try:
     assert isinstance(thumb, app.ComplexMiniView)
     assert isinstance(stars_w, app.StarRatingView)
     assert card.isVisible()
-    assert thumb.width() == 148 and thumb.height() == 85
-    assert card.height() >= 95 and stars_w.width() >= 96
+    assert thumb.width() == 250 and thumb.height() == 140
+    assert card.height() >= 150 and stars_w.width() >= 120
+    # Grande tuile sur la moitié droite de la page, à côté du climat du club.
+    assert card.width() >= 430, card.width()
+    _hero = card.parentWidget()
+    assert card.x() + card.width() // 2 > _hero.width() // 2, (card.x(), _hero.width())
 
     def thumb_digest():
         pix = thumb.grab()
@@ -128,6 +132,7 @@ try:
     w.show_page(0); QTest.qWait(120); q.processEvents(); w.refresh_all(); q.processEvents()
     page = w.stack.currentWidget()
     assert page.height() <= w.stack.height() + 2, (page.height(), w.stack.height())
+    assert card.width() >= 430 and card.x() + card.width() // 2 > card.parentWidget().width() // 2
     check_labels_fit()
     print("4) 1360x900 : page Direction sportive sans défilement, cartouche lisible")
     w.close(); q.processEvents()
