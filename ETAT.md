@@ -10361,3 +10361,54 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_interface_finances.png`, `apercu_interface_direction.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe HX - Démarrage immersif, création de club et sons du match (26/12/2026)
+
+### 1) OUVERTURE ET ÉCRAN DE DÉMARRAGE
+- **Splash enrichi** : calque de finition par-dessus l'image (voile dégradé,
+  légendes JGames / Futsal Manager 2027, compteur, barre de progression dorée,
+  points, balayage lumineux, pilule d'aide). Échap mène au menu.
+- **Fond d'accueil vivant** : complexe en filigrane renforcé, halo de salle,
+  projecteurs, poussières lumineuses dérivantes, terrain en perspective et
+  balayage lent.
+- **Bandeau de promesses** sous la fiche de carrière : 5v5 temps réel, mercato
+  vivant, campus de formation, sauvegarde automatique.
+- Fiche carrière, sauvegardes récentes et conseil tournant conservés.
+
+### 2) CRÉATION DE CLUB
+- En-tête avec **étapes lisibles** (1 Projet, 2 Monde, 3 Identité), fond
+  dégradé nuit et cartes harmonisées.
+- Aperçu en direct enrichi : projecteurs de salle et foule stylisée derrière
+  l'écusson et le maillot.
+- **Objectif du board** affiché et recalculé selon la division ET la difficulté.
+- Boutons **INVERSER LES COULEURS** et **IDENTITÉ ALÉATOIRE** (nom, arena,
+  couleurs, motif) ; le résumé et l'aperçu suivent immédiatement.
+- `ensure_club_setup` transmet désormais les ligues et capacités au dialogue
+  (cohérence des anciennes sauvegardes sans configuration).
+
+### 3) SONS DU MATCH ET OPTIONS
+- **Ambiance supporters** en boucle pendant le match, **son de but** (corne +
+  explosion de la salle + applaudissements), applaudissements, sifflet, buzzer,
+  tirs et arrêts : 7 WAV synthétisés localement dans `data/audio`.
+- Versionnement des assets (`AUDIO_VERSION = 2`, `version.txt`) : les anciens
+  WAV sont régénérés automatiquement sans dépendance externe.
+- Catégories activables séparément : supporters, but, effets (sifflet, buzzer,
+  tirs, arrêts) + interrupteur général + volume 0–100 %.
+- **Options → AUDIO** : cases dédiées, curseur de volume, boutons d'écoute
+  (BUT / FOULE / SIFFLET) et application immédiate ; le bouton **SON : ON/MUET**
+  du centre de match reste synchronisé.
+- `FM2027_NO_AUDIO=1` ou mode hors écran : silence total, aucun WAV créé.
+
+### 4) TESTS ET LIVRAISON
+- Nouveau `tests/test_start_visuals.py` : splash (légendes, progression,
+  calque), accueil (fond animé, promesses), création de club (étapes, objectif,
+  aperçu réactif, inversion, aléatoire).
+- Nouveau `tests/test_audio_options.py` : synthèse locale et version, options
+  par défaut, onglet AUDIO, gating des catégories, branchement coup d'envoi /
+  but / fin de match et synchronisation du bouton SON.
+- Suite complète : **107 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures : `apercu_splash_jgames.png`, `apercu_splash_intro.png`,
+  `apercu_demarrage.png`, `apercu_creation_club.png`, `apercu_options_audio.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

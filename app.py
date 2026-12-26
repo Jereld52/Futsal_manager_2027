@@ -1187,7 +1187,7 @@ def load_game_options():
 
     defaults={"theme":"Nuit violette","font_size":10,"window_mode":"Maximisé","difficulty":"Normale",
 
-              "sound_enabled":True,"sound_volume":55,
+              "sound_enabled":True,"sound_volume":55,"sound_crowd":True,"sound_goal":True,"sound_effects":True,
 
               "brief_cadence":"Hebdomadaire",
 
@@ -9739,8 +9739,8 @@ def _mix_color(color, base="#0b1220", ratio=0.35, alpha=None):
 
 class StartBackdrop(QWidget):
 
-    """Fond de l'ecran de demarrage : complexe en filigrane, projecteurs et
-    balayage lumineux lent. L'animation reste legere (pixmap mis en cache)."""
+    """Fond de l'écran de démarrage : complexe en filigrane, projecteurs,
+    poussières lumineuses et balayage lent. Animation légère et mise en cache."""
 
     light=False
 
@@ -9752,6 +9752,18 @@ class StartBackdrop(QWidget):
 
         self._bg=QPixmap(); self._bg_scaled=QPixmap(); self._bg_tried=False
 
+        rng=random.Random(2027)
+
+        self._bokeh=[]
+        tones=("blue","gold","white","blue","gold")
+        for _ in range(34):
+            self._bokeh.append({
+                "x":rng.random(), "y":rng.random(), "r":rng.uniform(1.1,3.9),
+                "speed":rng.uniform(0.22,0.72), "drift":rng.uniform(0.18,0.62),
+                "phase":rng.uniform(0.0,6.283), "alpha":rng.randint(18,64),
+                "tone":rng.choice(tones),
+            })
+
     def tick(self, step=0.035):
 
         self.phase=(self.phase+step)%6.283185
@@ -9761,6 +9773,7 @@ class StartBackdrop(QWidget):
     def _cache_background(self):
 
         if self._bg_tried and not self._bg.isNull() and not self._bg_scaled.isNull():
+
             return
 
         self._bg_tried=True
@@ -9807,34 +9820,42 @@ class StartBackdrop(QWidget):
 
         else:
 
-            base.setColorAt(0,QColor("#060a12")); base.setColorAt(.45,QColor("#0a1424")); base.setColorAt(1,QColor("#0d2444"))
+            base.setColorAt(0,QColor("#050912")); base.setColorAt(.42,QColor("#091426")); base.setColorAt(.78,QColor("#0b2038")); base.setColorAt(1,QColor("#0d2a48"))
 
         p.fillRect(r,base)
 
         # Complexe en filigrane (image mise en cache, jamais étirée).
         if not self._bg_scaled.isNull():
 
-            p.setOpacity(0.10 if self.light else 0.17)
+            p.setOpacity(0.11 if self.light else 0.23)
 
             p.drawPixmap((w-self._bg_scaled.width())//2,(h-self._bg_scaled.height())//2,self._bg_scaled)
 
             p.setOpacity(1.0)
+
+        # Halo de salle en bas (ambiance matchday).
+        glow=QRadialGradient(QPointF(w*.5,h*1.02),max(w*.55,h*.55))
+        if self.light:
+            glow.setColorAt(0,QColor(120,170,220,40)); glow.setColorAt(1,QColor(120,170,220,0))
+        else:
+            glow.setColorAt(0,QColor(46,132,210,58)); glow.setColorAt(.55,QColor(18,64,118,30)); glow.setColorAt(1,QColor(0,0,0,0))
+        p.setPen(Qt.NoPen); p.setBrush(glow); p.fillRect(r,glow)
 
         # Voile gauche : lisibilité du logo et de la fiche carrière.
         veil=QLinearGradient(QPointF(0,0),QPointF(w,0))
 
         if self.light:
 
-            veil.setColorAt(0,QColor(255,255,255,190)); veil.setColorAt(.55,QColor(255,255,255,70)); veil.setColorAt(1,QColor(255,255,255,0))
+            veil.setColorAt(0,QColor(255,255,255,195)); veil.setColorAt(.55,QColor(255,255,255,75)); veil.setColorAt(1,QColor(255,255,255,0))
 
         else:
 
-            veil.setColorAt(0,QColor(4,8,16,210)); veil.setColorAt(.55,QColor(4,8,16,90)); veil.setColorAt(1,QColor(4,8,16,0))
+            veil.setColorAt(0,QColor(4,8,16,220)); veil.setColorAt(.55,QColor(4,8,16,100)); veil.setColorAt(1,QColor(4,8,16,10))
 
         p.fillRect(r,veil)
 
-        # Halos de projecteurs (deux cones lateraux).
-        beam_alpha=7 if self.light else 12
+        # Halos de projecteurs (deux cônes latéraux).
+        beam_alpha=6 if self.light else 14
 
         for side in (0,1):
 
@@ -9844,7 +9865,7 @@ class StartBackdrop(QWidget):
 
             x1=w*(0.26+shift if side==0 else 0.74-shift)
 
-            cone=QPolygonF([QPointF(x0,0),QPointF(x1+ (w*.10 if side==0 else -w*.10),h*0.72),QPointF(x1+(w*.24 if side==0 else -w*.24),h*0.72)])
+            cone=QPolygonF([QPointF(x0,0),QPointF(x1+(w*.10 if side==0 else -w*.10),h*.72),QPointF(x1+(w*.24 if side==0 else -w*.24),h*.72)])
 
             grad=QLinearGradient(QPointF(x0,0),QPointF(x1,h*.7))
 
@@ -9852,17 +9873,33 @@ class StartBackdrop(QWidget):
 
             p.setPen(Qt.NoPen); p.setBrush(grad); p.drawPolygon(cone)
 
+            lamp=QRadialGradient(QPointF(x0,h*.015),h*.16)
+            lamp.setColorAt(0,QColor(190,225,255,90 if not self.light else 45)); lamp.setColorAt(1,QColor(190,225,255,0))
+            p.setBrush(lamp); p.drawEllipse(QPointF(x0,h*.015),h*.16,h*.16)
+
+        # Poussières lumineuses dérivant lentement.
+        p.setPen(Qt.NoPen)
+        palette={"blue":(120,190,255),"gold":(232,196,120),"white":(230,240,255)}
+        for b in self._bokeh:
+            yy=(b["y"]-(self.phase/math.pi)*b["speed"]*0.08)%1.0
+            xx=(b["x"]+math.sin(self.phase*b["drift"]+b["phase"])*0.025)*w
+            pulse=0.45+0.55*(0.5+0.5*math.sin(self.phase*1.25+b["phase"]))
+            rr,gg,bb=palette.get(b["tone"],(220,235,255))
+            alpha=int(b["alpha"]*pulse*(0.55 if self.light else 1.0))
+            p.setBrush(QColor(rr,gg,bb,alpha))
+            p.drawEllipse(QPointF(xx,yy*h),b["r"],b["r"])
+
         # Balayage lumineux diagonal.
         sweep=w*(0.12+0.76*(0.5+0.5*math.sin(self.phase*0.9)))
 
         band=QLinearGradient(QPointF(sweep-150,0),QPointF(sweep+150,0))
 
-        band.setColorAt(0,QColor(90,190,255,0)); band.setColorAt(.5,QColor(90,190,255,10 if self.light else 18)); band.setColorAt(1,QColor(90,190,255,0))
+        band.setColorAt(0,QColor(90,190,255,0)); band.setColorAt(.5,QColor(90,190,255,10 if self.light else 20)); band.setColorAt(1,QColor(90,190,255,0))
 
         p.fillRect(QRectF(sweep-150,0,300,h),band)
 
-        # Cour de futsal en perspective, tres discrete.
-        p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(110,170,235,20 if self.light else 28),2))
+        # Cour de futsal en perspective, discrète mais lisible.
+        p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(110,170,235,26 if self.light else 38),2))
 
         top=h*0.60; bottom=h*0.96
 
@@ -9874,19 +9911,19 @@ class StartBackdrop(QWidget):
 
         p.drawEllipse(QPointF(w*.5,h*.78),w*.075,h*.085)
 
-        p.setPen(QPen(QColor(110,170,235,12 if self.light else 18),1))
+        p.setPen(QPen(QColor(110,170,235,14 if self.light else 22),1))
 
         p.drawLine(QPointF(w*.24,h*.70),QPointF(w*.76,h*.70))
+        p.drawLine(QPointF(w*.36,h*.70),QPointF(w*.26,h*.96)); p.drawLine(QPointF(w*.64,h*.70),QPointF(w*.74,h*.96))
 
         # Vignettage.
         vig=QRadialGradient(QPointF(w*.5,h*.44),max(w,h)*.82)
 
-        vig.setColorAt(0,QColor(0,0,0,0)); vig.setColorAt(1,QColor(0,0,0,10) if self.light else QColor(0,0,0,145))
+        vig.setColorAt(0,QColor(0,0,0,0)); vig.setColorAt(1,QColor(0,0,0,10) if self.light else QColor(0,0,0,150))
 
         p.fillRect(r,vig)
 
         p.end()
-
 
 
 class AspectLogo(QWidget):
@@ -10172,8 +10209,72 @@ class AcademyTrialDialog(QDialog):
         self.rows.addWidget(card)
 
 
+class SplashOverlay(QWidget):
+    """Calque de finition de l'ouverture : voile, légende, progression, balayage."""
+
+    def __init__(self,splash):
+        super().__init__(splash)
+        self.splash=splash
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+
+    def paintEvent(self,event):
+        p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        try:
+            w,h=self.width(),self.height()
+            if w<10 or h<10: return
+            sp=self.splash
+            bottom=QLinearGradient(0,h*0.55,0,h)
+            bottom.setColorAt(0.0,QColor(2,6,12,0)); bottom.setColorAt(0.55,QColor(2,6,12,150)); bottom.setColorAt(1.0,QColor(2,6,12,235))
+            p.fillRect(QRectF(0,h*0.55,w,h*0.45),bottom)
+            top=QLinearGradient(0,0,0,h*0.28)
+            top.setColorAt(0.0,QColor(2,6,12,150)); top.setColorAt(1.0,QColor(2,6,12,0))
+            p.fillRect(QRectF(0,0,w,h*0.28),top)
+            # Balayage lumineux discret.
+            sweep_x=w*(0.15+0.70*((float(getattr(sp,"_pulse",0.0))+0.20)%1.0))
+            band=QLinearGradient(sweep_x-180,0,sweep_x+180,0)
+            band.setColorAt(0.0,QColor(120,200,255,0)); band.setColorAt(0.5,QColor(120,200,255,14)); band.setColorAt(1.0,QColor(120,200,255,0))
+            p.setPen(Qt.NoPen); p.setBrush(band); p.drawRect(QRectF(sweep_x-180,0,360,h))
+            # Signature du studio en haut.
+            p.setPen(QColor(220,235,255,170)); f=QFont(self.font()); f.setPixelSize(max(8,int(h*0.017))); f.setBold(True)
+            try: f.setLetterSpacing(QFont.AbsoluteSpacing, 2.0)
+            except Exception: pass
+            p.setFont(f)
+            p.drawText(QRectF(w*0.045,h*0.03,w*0.62,h*0.055),Qt.AlignLeft|Qt.AlignVCenter,
+                       "FUTSAL MANAGER 2027  •  JGames")
+            # Légende de l'image courante.
+            title,sub=sp._caption_for(sp._index)
+            p.setPen(QColor("#f4f8ff")); ft=QFont(self.font()); ft.setPixelSize(max(15,int(h*0.044))); ft.setBold(True); p.setFont(ft)
+            p.drawText(QRectF(w*0.052,h*0.735,w*0.68,h*0.075),Qt.AlignLeft|Qt.AlignVCenter,title)
+            p.setPen(QColor(168,196,228,230)); fs=QFont(self.font()); fs.setPixelSize(max(8,int(h*0.018))); fs.setBold(True)
+            try: fs.setLetterSpacing(QFont.AbsoluteSpacing, 1.0)
+            except Exception: pass
+            p.setFont(fs)
+            p.drawText(QRectF(w*0.052,h*0.81,w*0.68,h*0.05),Qt.AlignLeft|Qt.AlignVCenter,sub.upper())
+            # Filet doré.
+            p.setPen(QPen(QColor(216,193,138,200),2))
+            p.drawLine(QPointF(w*0.052,h*0.715),QPointF(w*0.052+w*0.095,h*0.715))
+            # Progression.
+            total=max(1,len(sp._paths)); idx=max(0,min(total-1,sp._index))
+            track=QRectF(w*0.052,h*0.90,w*0.56,max(4.0,h*0.006))
+            p.setPen(Qt.NoPen); p.setBrush(QColor(255,255,255,32)); p.drawRoundedRect(track,3,3)
+            fill_w=max(6.0,track.width()*(idx+1)/total)
+            fill=QLinearGradient(track.left(),0,track.left()+fill_w,0)
+            fill.setColorAt(0.0,QColor("#d8c18a")); fill.setColorAt(1.0,QColor("#f6e3af"))
+            p.setBrush(fill); p.drawRoundedRect(QRectF(track.left(),track.top(),fill_w,track.height()),3,3)
+            dot_y=track.top()-14
+            start=w*0.052+4
+            for i in range(total):
+                p.setBrush(QColor("#f0d799") if i==idx else QColor(255,255,255,45))
+                p.drawEllipse(QPointF(start+i*14,dot_y),3.0,3.0)
+            p.setPen(QColor(190,210,235,200)); fc=QFont(self.font()); fc.setPixelSize(max(8,int(h*0.016))); fc.setBold(True); p.setFont(fc)
+            p.drawText(QRectF(w*0.63,h*0.88,w*0.12,h*0.05),Qt.AlignRight|Qt.AlignVCenter,f"{idx+1} / {total}")
+        finally:
+            p.end()
+
+
 class SplashWindow(QWidget):
-    """Ouverture du jeu : logo du studio puis image d'introduction, avec fondus."""
+    """Ouverture immersive : logo du studio puis image d'introduction, avec fondus."""
 
     finished = Signal()
 
@@ -10185,7 +10286,7 @@ class SplashWindow(QWidget):
         self.setWindowTitle("JGames")
         self._paths=[path for path in (images or []) if path and os.path.exists(path)]
         self._index=0; self._busy=False; self._closing=False; self._pending=False
-        self._emitted=False; self._current=None
+        self._emitted=False; self._current=None; self._pulse=0.0
         self.image=QLabel(self); self.image.setAlignment(Qt.AlignCenter)
         self.image.setStyleSheet("background:transparent;")
         self.effect=QGraphicsOpacityEffect(self.image); self.effect.setOpacity(0.0)
@@ -10195,12 +10296,39 @@ class SplashWindow(QWidget):
         self.anim.finished.connect(self._fade_done)
         self._auto_timer=QTimer(self); self._auto_timer.setSingleShot(True)
         self._auto_timer.timeout.connect(self.advance)
-        self.hint=QLabel("CLIQUEZ POUR PASSER", self)
+        self.overlay=SplashOverlay(self); self.overlay.setGeometry(self.rect())
+        self.hint=QLabel("CLIQUEZ / ESPACE POUR PASSER  •  ÉCHAP : ALLER AU MENU", self)
         self.hint.setAlignment(Qt.AlignCenter)
-        self.hint.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:3px;color:#b9c8d8;background:transparent;")
+        self.hint.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:1.6px;color:#e8f1ff;"
+                                "background:rgba(6,12,22,190);border:1px solid rgba(160,190,230,80);"
+                                "border-radius:12px;padding:5px 12px;")
+        self._pulse_timer=QTimer(self); self._pulse_timer.setInterval(50)
+        self._pulse_timer.timeout.connect(self._tick_overlay)
         screen=QApplication.primaryScreen()
         if screen is not None: self.resize(screen.availableGeometry().size())
         QTimer.singleShot(0, self._load_current)
+
+    def _caption_for(self,index):
+        try: name=os.path.basename(str(self._paths[int(index)] or "")).lower()
+        except Exception: name=""
+        if "jgames" in name:
+            return "JGames", "Studio de création • Présente"
+        if "intro" in name:
+            return "Futsal Manager 2027", "Édition Carrière • Vivez le futsal autrement"
+        return "Futsal Manager 2027", "Édition Carrière"
+
+    def progress(self):
+        total=max(1,len(self._paths)); idx=max(0,min(total-1,self._index))
+        return (idx+1)/total
+
+    def _tick_overlay(self):
+        self._pulse=(self._pulse+0.035)%1.0
+        try: self.overlay.update()
+        except Exception: pass
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        if not self._pulse_timer.isActive(): self._pulse_timer.start()
 
     def _apply_pixmap(self):
         if self._current is None: return
@@ -10210,7 +10338,11 @@ class SplashWindow(QWidget):
     def resizeEvent(self,event):
         super().resizeEvent(event)
         self.image.setGeometry(self.rect())
-        self.hint.setGeometry(0, max(0,self.height()-62), self.width(), 24)
+        if hasattr(self,"overlay"): self.overlay.setGeometry(self.rect())
+        if hasattr(self,"hint"):
+            hw=min(380,max(260,self.width()//3))
+            self.hint.setGeometry(max(12,self.width()-hw-26), max(0,self.height()-58), hw, 30)
+            self.hint.raise_()
         self._apply_pixmap()
 
     def paintEvent(self,event):
@@ -10221,12 +10353,6 @@ class SplashWindow(QWidget):
         vign=QRadialGradient(QPointF(self.width()/2,self.height()/2),max(self.width(),self.height())*0.62)
         vign.setColorAt(0,QColor(0,0,0,0)); vign.setColorAt(1,QColor(0,0,0,130))
         p.fillRect(self.rect(),vign)
-        total=max(1,len(self._paths)); dot_y=self.height()-26
-        start=self.width()/2-(total-1)*8
-        for i in range(total):
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#d8c18a") if i==self._index else QColor(255,255,255,42))
-            p.drawEllipse(QPointF(start+i*16,dot_y),3.2,3.2)
         p.end()
 
     def mousePressEvent(self,event):
@@ -10262,7 +10388,10 @@ class SplashWindow(QWidget):
             pix=QPixmap(self._paths[self._index])
             if not pix.isNull():
                 self._current=pix; self._apply_pixmap()
-                self.effect.setOpacity(0.0); self._fade(1.0); return
+                self.effect.setOpacity(0.0); self._fade(1.0)
+                try: self.overlay.update()
+                except Exception: pass
+                return
             self._index+=1
         self._finish()
 
@@ -10281,7 +10410,7 @@ class SplashWindow(QWidget):
             self._pending=False; self._index+=1; self._load_current(); return
         try:
             if self.effect.opacity()>0.99:
-                self._auto_timer.start(1400)
+                self._auto_timer.start(1500)
         except Exception:
             pass
 
@@ -10289,11 +10418,15 @@ class SplashWindow(QWidget):
         if self._emitted: return
         try: self._auto_timer.stop()
         except Exception: pass
+        try: self._pulse_timer.stop()
+        except Exception: pass
         self._emitted=True
         self.finished.emit()
         self.close()
 
     def closeEvent(self,event):
+        try: self._pulse_timer.stop()
+        except Exception: pass
         if not self._emitted:
             self._emitted=True
             self.finished.emit()
@@ -10337,7 +10470,10 @@ class MainWindow(QMainWindow):
         self.arena_sound = ArenaSound(
             DATA_DIR,
             enabled=bool(self.game_options.get("sound_enabled", True)),
-            volume=float(self.game_options.get("sound_volume", 55) or 55) / 100.0)
+            volume=float(self.game_options.get("sound_volume", 55) or 55) / 100.0,
+            crowd_enabled=bool(self.game_options.get("sound_crowd", True)),
+            goal_enabled=bool(self.game_options.get("sound_goal", True)),
+            effects_enabled=bool(self.game_options.get("sound_effects", True)))
 
         self.timer = QTimer(self); self.timer.timeout.connect(self.advance_minute)
 
@@ -12468,7 +12604,7 @@ class MainWindow(QMainWindow):
 
         conn.close()
 
-        dlg = ClubSetupDialog(self)
+        dlg = ClubSetupDialog(self, LEAGUE_DEFINITIONS, facility_capacity)
 
         if dlg.exec() != QDialog.Accepted:
 
@@ -12478,7 +12614,9 @@ class MainWindow(QMainWindow):
 
         conn = db()
 
-        conn.execute("UPDATE club SET name=?, color1=?, color2=? WHERE id=1", (v["name"], v["color1"], v["color2"]))
+        conn.execute("UPDATE club SET name=?, color1=?, color2=?, arena_name=?, division=?, kit_pattern=? WHERE id=1",
+                     (v["name"], v["color1"], v["color2"], v["arena_name"], int(v.get("division") or 3),
+                      v.get("kit_pattern") or "vertical"))
 
         conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('club_setup_done','1')")
 
@@ -13088,6 +13226,24 @@ class MainWindow(QMainWindow):
         for fr in (_f1,_f2,_f3): hero_kpis.addWidget(fr,1)
         hero.addLayout(hero_kpis)
         left.addWidget(self.start_hero_card)
+
+        self.start_feature_strip=QFrame(); self.start_feature_strip.setObjectName("StartFeatureStrip")
+        self.start_feature_strip.setStyleSheet("QFrame#StartFeatureStrip{background:rgba(7,13,24,145);border:1px solid #22324a;border-radius:12px;}")
+        fsl=QHBoxLayout(self.start_feature_strip); fsl.setContentsMargins(10,7,10,7); fsl.setSpacing(8)
+        self.start_feature_chips=[]
+        for kicker,label,accent in (("5v5","TEMPS RÉEL","#5fd39a"),("MERCATO","VIVANT","#6bb7ff"),
+                                    ("CAMPUS","FORMATION","#cbb6ff"),("SAUVEGARDE","AUTOMATIQUE","#f0c469")):
+            chip=QFrame(); chip.setObjectName("StartFeatureChip")
+            chip.setStyleSheet(f"QFrame#StartFeatureChip{{background:#0b1524;border:1px solid #243650;border-left:3px solid {accent};border-radius:9px;}}")
+            cl=QVBoxLayout(chip); cl.setContentsMargins(9,5,9,5); cl.setSpacing(0)
+            k=QLabel(kicker); k.setMinimumWidth(0); k.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            k.setStyleSheet("font-size:8.5pt;font-weight:1000;color:#eef5ff;letter-spacing:.4px;")
+            v=QLabel(label); v.setMinimumWidth(0); v.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            v.setStyleSheet(f"font-size:6.3pt;font-weight:900;color:{accent};letter-spacing:1px;")
+            cl.addWidget(k); cl.addWidget(v)
+            chip.setMinimumWidth(0); chip.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            fsl.addWidget(chip,1); self.start_feature_chips.append(chip)
+        left.addWidget(self.start_feature_strip)
 
         self.start_save_count=QLabel("Aucune sauvegarde détectée.")
         self.start_save_count.setStyleSheet("font-size:8pt;font-weight:800;color:#70819b;")
@@ -14315,11 +14471,12 @@ class MainWindow(QMainWindow):
 
         thème, taille du texte et mode de fenêtre sans charger une carrière."""
 
-        dlg=GameOptionsDialog(self.game_options,self,bug_cb=self.open_bug_report)
+        dlg=GameOptionsDialog(self.game_options,self,bug_cb=self.open_bug_report,sound_cb=self._preview_sound)
 
         if dlg.exec()!=QDialog.Accepted: return
 
         self.game_options.update(dlg.values()); save_game_options(self.game_options)
+        self.apply_sound_options()
 
         app=QApplication.instance()
 
@@ -14362,13 +14519,14 @@ class MainWindow(QMainWindow):
             _c=db(); _r=_c.execute("SELECT kit_pattern FROM club WHERE id=1").fetchone(); _c.close()
             if _r and _r["kit_pattern"]: opts["kit_pattern"]=_r["kit_pattern"]
         except Exception: pass
-        dlg=GameOptionsDialog(opts,self,cheat_cb=self.apply_cheat,kit_cb=self.set_club_kit,bug_cb=self.open_bug_report)
+        dlg=GameOptionsDialog(opts,self,cheat_cb=self.apply_cheat,kit_cb=self.set_club_kit,bug_cb=self.open_bug_report,sound_cb=self._preview_sound)
 
         if dlg.exec()!=QDialog.Accepted: return
 
         values=dlg.values(); self.game_options.update(values)
 
         save_game_options(self.game_options)
+        self.apply_sound_options()
         try:
             _dc=db(); _dc.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('difficulty_mode',?)",(self.game_options.get("difficulty","Normale"),)); _dc.commit(); _dc.close()
             self._difficulty_mode_cache=None
@@ -40911,16 +41069,44 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         sound=getattr(self,"arena_sound",None)
         if sound is None:
             return
-        enabled=not sound.enabled
-        sound.set_enabled(enabled)
+        enabled=not bool(sound.enabled)
         self.game_options["sound_enabled"]=bool(enabled)
         try: save_game_options(self.game_options)
         except Exception as exc: self.log_error("save_sound_option",exc)
-        if hasattr(self,"match_sound_btn"):
-            self.match_sound_btn.setText("SON : ON" if enabled else "SON : MUET")
-        if enabled and self.match_state and not self.match_state.get("finished",True):
-            sound.start_ambience()
+        self.apply_sound_options()
         self.show_game_message("Ambiance","Sons de salle activés." if enabled else "Sons de salle coupés.","info")
+
+    def apply_sound_options(self):
+        """Applique immédiatement les options audio (sons, catégories, volume)."""
+        opts=dict(self.game_options or {})
+        sound=getattr(self,"arena_sound",None)
+        if sound is not None:
+            sound.set_options(
+                enabled=bool(opts.get("sound_enabled",True)),
+                volume=float(opts.get("sound_volume",55) or 0)/100.0,
+                crowd_enabled=bool(opts.get("sound_crowd",True)),
+                goal_enabled=bool(opts.get("sound_goal",True)),
+                effects_enabled=bool(opts.get("sound_effects",True)))
+            live=bool(self.match_state and not self.match_state.get("finished",True))
+            if live and sound.enabled and sound.crowd_enabled:
+                sound.start_ambience()
+            elif not live or not sound.enabled or not sound.crowd_enabled:
+                sound.stop_ambience()
+        if hasattr(self,"match_sound_btn"):
+            self.match_sound_btn.setText("SON : ON" if sound is not None and sound.enabled else "SON : MUET")
+            self.match_sound_btn.setToolTip("Activer/couper les sons du match (réglage détaillé dans Options → AUDIO)")
+
+    def _preview_sound(self, name="goal"):
+        sound=getattr(self,"arena_sound",None)
+        if sound is None:
+            return
+        if not sound.enabled:
+            self.show_game_message("Ambiance","Activez d'abord les sons du match dans Options.","info")
+            return
+        if not sound.can_play(name):
+            self.show_game_message("Ambiance","Ce son est désactivé dans les options.","info")
+            return
+        sound.play(name)
 
     def _append_commentary(self, line, category, elapsed):
         if not line or not hasattr(self, "commentary_label"):

@@ -203,6 +203,23 @@ class ClubIdentityPreview(QFrame):
         halo.setColorAt(0.0,hc); halo.setColorAt(1.0,QColor(0,0,0,0))
         p.setPen(Qt.NoPen); p.setBrush(halo)
         p.drawRoundedRect(outer.adjusted(2,2,-2,-2),15,15)
+        # projecteurs de salle (halos doux en haut)
+        for lx in (outer.left()+outer.width()*0.16, outer.left()+outer.width()*0.84):
+            lamp=QRadialGradient(QPointF(lx,outer.top()+outer.height()*0.04),outer.height()*0.48)
+            lamp.setColorAt(0.0,QColor(220,238,255,86))
+            lamp.setColorAt(0.35,QColor(160,210,255,28))
+            lamp.setColorAt(1.0,QColor(160,210,255,0))
+            p.setPen(Qt.NoPen); p.setBrush(lamp)
+            p.drawEllipse(QPointF(lx,outer.top()+outer.height()*0.04),outer.height()*0.48,outer.height()*0.48)
+        # foule stylisée discrète dans les tribunes
+        crowd_rng=__import__("random").Random(2027)
+        for _ in range(52):
+            fx=outer.left()+outer.width()*crowd_rng.random()
+            fy=outer.bottom()-outer.height()*crowd_rng.uniform(0.03,0.17)
+            rr=crowd_rng.uniform(0.9,2.3)
+            col=QColor(crowd_rng.choice(("#e8f1ff","#ffd166","#8fd8ff","#c8b6ff","#ff9b7a")))
+            col.setAlpha(crowd_rng.randint(45,115))
+            p.setPen(Qt.NoPen); p.setBrush(col); p.drawEllipse(QPointF(fx,fy),rr,rr)
         # lignes de terrain très discrètes
         p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor(255,255,255,14),1))
         p.drawEllipse(QPointF(outer.center().x(),outer.center().y()),outer.height()*0.42,outer.height()*0.42)
@@ -331,10 +348,33 @@ class ClubSetupDialog(QDialog):
         except Exception:
             self.resize(1140,700)
         self.setMinimumSize(900,520)
+        self.setStyleSheet("""
+            QDialog { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #070d17,stop:0.55 #0b1524,stop:1 #0a1c2e); }
+            QFrame#HeroPanel { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #132338,stop:1 #0c1727);
+                border:1px solid #2b4568; border-radius:14px; }
+            QFrame#Panel { background:#0d1725; border:1px solid #23364e; border-radius:14px; }
+            QFrame#FixtureCard { background:#0c1624; border:1px solid #263b55; border-radius:11px; }
+            QPushButton#Primary { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #3b74a8,stop:1 #28517a);
+                border:1px solid #5c8ec0; color:#f2f8ff; font-weight:900; }
+            QPushButton#Primary:hover { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #4a88bf,stop:1 #2f5d8a); }
+            QPushButton#TileButton { background:#131f30; border:1px solid #2b4668; border-radius:8px;
+                padding:5px 9px; font-weight:800; color:#cfe0f5; }
+            QPushButton#TileButton:hover { background:#192a40; border-color:#466c99; }
+        """)
         root=QVBoxLayout(self); root.setContentsMargins(18,14,18,14); root.setSpacing(8)
-        hero=QFrame(); hero.setObjectName("HeroPanel"); hl=QHBoxLayout(hero); hl.setContentsMargins(18,10,18,10)
+        hero=QFrame(); hero.setObjectName("HeroPanel"); hl=QHBoxLayout(hero); hl.setContentsMargins(18,10,18,10); hl.setSpacing(12)
+        hero_text=QVBoxLayout(); hero_text.setSpacing(2)
         title=QLabel("NOUVELLE CARRIÈRE  •  <font color='#c7d8e8'><b>construisez une identité qui vous ressemble</b></font>"); title.setTextFormat(Qt.RichText); title.setStyleSheet("font-size:13pt;color:#f4f8fc;font-weight:900;letter-spacing:.5px;")
-        hl.addWidget(title); hl.addStretch(); h=QLabel("PRÉ-SAISON  •  ÉTÉ 2026"); h.setObjectName("Muted"); hl.addWidget(h); root.addWidget(hero)
+        hero_text.addWidget(title)
+        steps_row=QHBoxLayout(); steps_row.setSpacing(6)
+        for index,(label,accent) in enumerate((("1  PROJET DE CLUB","#6bd0f2"),("2  LE MONDE","#8fc4a8"),("3  IDENTITÉ","#cbb6ff"))):
+            step=QLabel(label); step.setStyleSheet(f"font-size:6.6pt;font-weight:900;letter-spacing:.8px;color:{accent};"
+                                                   "background:rgba(18,32,50,170);border:1px solid rgba(110,140,175,70);"
+                                                   "border-radius:8px;padding:2px 8px;")
+            steps_row.addWidget(step)
+        steps_row.addStretch(1); hero_text.addLayout(steps_row)
+        hl.addLayout(hero_text,1)
+        h=QLabel("PRÉ-SAISON  •  ÉTÉ 2026"); h.setObjectName("Muted"); hl.addWidget(h,0,Qt.AlignTop); root.addWidget(hero)
         columns=QHBoxLayout(); columns.setSpacing(16)
 
         # ---------- Colonne gauche : formulaire en 3 étapes ----------
@@ -425,7 +465,11 @@ class ClubSetupDialog(QDialog):
         self.summary_name=QLabel("VOTRE CLUB"); self.summary_name.setWordWrap(True); self.summary_name.setStyleSheet("font-size:13pt;font-weight:1000;color:#f2f6fb;letter-spacing:.5px;")
         self.summary_meta=QLabel("Ligue 3  •  pré-saison été 2026"); self.summary_meta.setWordWrap(True); self.summary_meta.setStyleSheet("font-weight:800;color:#6bd0f2;letter-spacing:.5px;")
         self.summary_details=QLabel(""); self.summary_details.setObjectName("Muted"); self.summary_details.setWordWrap(True)
-        sl.addWidget(self.summary_name); sl.addWidget(self.summary_meta); sl.addWidget(self.summary_details); rl.addWidget(summary)
+        self.summary_objective=QLabel(""); self.summary_objective.setWordWrap(True)
+        self.summary_objective.setStyleSheet("background:rgba(107,208,242,18);border-left:3px solid #6bd0f2;"
+                                             "border-radius:6px;padding:5px 8px;color:#b8d8ea;font-size:8pt;font-weight:700;")
+        sl.addWidget(self.summary_name); sl.addWidget(self.summary_meta); sl.addWidget(self.summary_details)
+        sl.addWidget(self.summary_objective); rl.addWidget(summary)
         rl.addStretch(1)
         hint=QLabel("Le blason, le maillot et les couleurs seront enregistrés dans votre carrière."); hint.setObjectName("Muted"); hint.setWordWrap(True); rl.addWidget(hint)
         columns.addWidget(right,1)
@@ -434,7 +478,16 @@ class ClubSetupDialog(QDialog):
         scroll=QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(columns_host); scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         root.addWidget(scroll,1)
-        buttons=QHBoxLayout(); buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.clicked.connect(self.reject); buttons.addWidget(cancel); ok=QPushButton("CRÉER LA CARRIÈRE  →"); ok.setObjectName("Primary"); ok.setMinimumWidth(190); ok.clicked.connect(self.accept); buttons.addWidget(ok); root.addLayout(buttons)
+        buttons=QHBoxLayout(); buttons.setSpacing(8)
+        self.swap_colors_btn=QPushButton("INVERSER LES COULEURS"); self.swap_colors_btn.setObjectName("TileButton")
+        self.swap_colors_btn.setMinimumHeight(34); self.swap_colors_btn.setCursor(Qt.PointingHandCursor)
+        self.swap_colors_btn.setToolTip("Échange la couleur principale et la couleur secondaire.")
+        self.swap_colors_btn.clicked.connect(self.swap_colors); buttons.addWidget(self.swap_colors_btn)
+        self.randomize_btn=QPushButton("IDENTITÉ ALÉATOIRE"); self.randomize_btn.setObjectName("TileButton")
+        self.randomize_btn.setMinimumHeight(34); self.randomize_btn.setCursor(Qt.PointingHandCursor)
+        self.randomize_btn.setToolTip("Tire un nom, une arena, des couleurs et un motif au hasard.")
+        self.randomize_btn.clicked.connect(self.randomize_identity); buttons.addWidget(self.randomize_btn)
+        buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.clicked.connect(self.reject); buttons.addWidget(cancel); ok=QPushButton("CRÉER LA CARRIÈRE  →"); ok.setObjectName("Primary"); ok.setMinimumWidth(190); ok.clicked.connect(self.accept); buttons.addWidget(ok); root.addLayout(buttons)
         self.color1.currentIndexChanged.connect(self.update_preview); self.color2.currentIndexChanged.connect(self.update_preview); self.name_input.textChanged.connect(self.update_preview); self.name_input.textChanged.connect(self.update_summary); self.arena_name.textChanged.connect(self.update_summary); self.division_box.currentIndexChanged.connect(self.update_division_description); self.difficulty_box.currentIndexChanged.connect(self.update_difficulty_description)
         self.primary_color_btn.clicked.connect(lambda: self._choose_color(self.color1)); self.secondary_color_btn.clicked.connect(lambda: self._choose_color(self.color2))
         self._refresh_color_buttons(); self.update_division_description(); self.update_difficulty_description(); self.update_preview()
@@ -449,6 +502,17 @@ class ClubSetupDialog(QDialog):
         self.summary_meta.setText(f"{league[1]}  •  {difficulty}  •  pré-saison été 2026")
         arena=self.arena_name.text().strip() or "Arena Horizon"
         self.summary_details.setText(f"Budget ≈ {budget:,} €  •  salle ≈ {capacity:,} places  •  {arena}".replace(","," "))
+        if difficulty=="Difficile":
+            objective="Objectif : chaque point comptera — bâtissez vite un collectif solide."
+        elif difficulty=="Facile":
+            objective="Objectif : installez votre style et visez le haut du tableau."
+        elif division<=2:
+            objective="Objectif : jouer le haut de tableau et faire vibrer la salle."
+        elif division<=4:
+            objective="Objectif : se maintenir et construire un projet ambitieux."
+        else:
+            objective="Objectif : surprendre et gravir les divisions saison après saison."
+        self.summary_objective.setText(objective)
 
     def _choose_color(self, combo):
         current=QColor(combo.currentData() or "#1f8a4d")
@@ -470,6 +534,33 @@ class ClubSetupDialog(QDialog):
     def _set_kit(self,key):
         self.kit_state=key
         self.update_preview()
+
+    def swap_colors(self):
+        """Échange les rôles de la couleur principale et secondaire."""
+        i1=self.color1.currentIndex(); i2=self.color2.currentIndex()
+        self.color1.setCurrentIndex(i2); self.color2.setCurrentIndex(i1)
+        self._refresh_color_buttons(); self.update_preview()
+
+    def randomize_identity(self):
+        """Tire une identité complète pour inspirer une nouvelle carrière."""
+        import random as _random
+        rng=_random.Random()
+        names=("Horizon Futsal","Atelier Nord","Union Lumière","Racing Étoile","Pulse Arena",
+               "Cercle Azur","Tempo Futsal","Élan Métropole","Nova United","Sporting Rive")
+        arenas=("Arena Horizon","Halle Boréale","Dôme Lumière","Gymnase Central",
+                "Arena des Vents","Complexe Azur")
+        self.name_input.setText(rng.choice(names))
+        self.arena_name.setText(rng.choice(arenas))
+        palette=[color for _label,color in self.PALETTE]
+        primary=rng.choice(palette)
+        secondary=rng.choice([color for color in palette if color!=primary])
+        idx=self.color1.findData(primary); self.color1.setCurrentIndex(idx if idx>=0 else 0)
+        idx=self.color2.findData(secondary); self.color2.setCurrentIndex(idx if idx>=0 else 1)
+        kit=rng.choice(("vertical","horizontal","diagonal","checker","gradient"))
+        self.kit_state=kit
+        btn=getattr(self,"kit_buttons",{}).get(kit)
+        if btn is not None: btn.setChecked(True)
+        self._refresh_color_buttons(); self.update_preview(); self.update_summary()
 
     def update_preview(self):
         kit=getattr(self,"kit_state","vertical")
@@ -494,6 +585,7 @@ class ClubSetupDialog(QDialog):
             "Difficile":"Le vrai défi : effectif plus faible (-6 de niveau), budget réduit (-28 %), infrastructure vieillissante. Pour managers aguerris.",
         }[key]
         self.difficulty_description.setText(f"{key.upper()}  —  {descriptions}")
+        self.update_summary()
     def values(self):
         return {"name":self.name_input.text().strip() or "Mon Club Futsal","arena_name":self.arena_name.text().strip() or "Arena Horizon","color1":self.color1.currentData(),"color2":self.color2.currentData(),"kit_pattern":getattr(self,"kit_state","vertical"),"logo_pattern":"shield","database_size":self.database_size.currentData(),"division":int(self.division_box.currentData() or 3),"difficulty":self.difficulty_box.currentData() or "Normal"}
 
@@ -1399,7 +1491,7 @@ class GameOptionsDialog(QDialog):
     """Options du jeu : presentation sobre, cartes lisibles et onglets clairs."""
 
     def __init__(self, options, club, parent=None, cheat_cb=None, kit_cb=None,
-                 bug_cb=None):
+                 bug_cb=None, sound_cb=None):
         super().__init__(parent)
         self.setWindowTitle("Options du jeu")
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
@@ -1578,6 +1670,66 @@ class GameOptionsDialog(QDialog):
         al.addStretch(1)
         tabs.addTab(appearance, "APPARENCE")
 
+        # ---------------- AUDIO ----------------
+        audio, aul = scroll_page()
+        section(aul, "SONS DU MATCH")
+        master_card = QFrame(); master_card.setObjectName("OptionRow")
+        mc = QVBoxLayout(master_card); mc.setContentsMargins(12, 8, 12, 8); mc.setSpacing(2)
+        self.sound_enabled_box = QCheckBox("Activer les sons et l'ambiance de salle")
+        self.sound_enabled_box.setChecked(bool(options.get("sound_enabled", True)))
+        master_hint = QLabel("Supporters pendant le match, son de but et effets (sifflet, buzzer, tirs, arrêts). "
+                             "Décocher pour jouer en silence.")
+        master_hint.setObjectName("OptionHint"); master_hint.setWordWrap(True)
+        master_hint.setMinimumWidth(0); master_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        mc.addWidget(self.sound_enabled_box); mc.addWidget(master_hint)
+        aul.addWidget(master_card)
+
+        volume_box = QWidget(); vb = QHBoxLayout(volume_box); vb.setContentsMargins(0, 0, 0, 0); vb.setSpacing(8)
+        self.sound_volume = QSlider(Qt.Horizontal); self.sound_volume.setRange(0, 100)
+        self.sound_volume.setValue(max(0, min(100, int(options.get("sound_volume", 55) or 0))))
+        self.sound_volume.setMinimumWidth(130); self.sound_volume.setCursor(Qt.PointingHandCursor)
+        self.sound_volume_label = QLabel(f"{self.sound_volume.value()} %")
+        self.sound_volume_label.setMinimumWidth(42); self.sound_volume_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.sound_volume_label.setStyleSheet("font-weight:900;color:#cfe0f5;")
+        self.sound_volume.valueChanged.connect(lambda v: self.sound_volume_label.setText(f"{int(v)} %"))
+        vb.addWidget(self.sound_volume, 1); vb.addWidget(self.sound_volume_label)
+        option_row(aul, "VOLUME GÉNÉRAL", "Volume des effets et de l'ambiance des supporters.", volume_box)
+
+        section(aul, "CATÉGORIES")
+        cat_card = QFrame(); cat_card.setObjectName("OptionRow")
+        cat_lay = QVBoxLayout(cat_card); cat_lay.setContentsMargins(12, 8, 12, 8); cat_lay.setSpacing(4)
+        self.sound_crowd_box = QCheckBox("Ambiance des supporters (foule, applaudissements)")
+        self.sound_crowd_box.setChecked(bool(options.get("sound_crowd", True)))
+        self.sound_goal_box = QCheckBox("Son de but (corne + explosion de la salle)")
+        self.sound_goal_box.setChecked(bool(options.get("sound_goal", True)))
+        self.sound_effects_box = QCheckBox("Effets de match (sifflet, buzzer, tirs, arrêts)")
+        self.sound_effects_box.setChecked(bool(options.get("sound_effects", True)))
+        for box in (self.sound_crowd_box, self.sound_goal_box, self.sound_effects_box):
+            cat_lay.addWidget(box)
+        cat_hint = QLabel("Chaque catégorie peut être retirée séparément. Le bouton SON du centre de match coupe tout d'un clic.")
+        cat_hint.setObjectName("OptionHint"); cat_hint.setWordWrap(True)
+        cat_hint.setMinimumWidth(0); cat_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        cat_lay.addWidget(cat_hint)
+        aul.addWidget(cat_card)
+
+        if sound_cb is not None:
+            section(aul, "TEST")
+            test_box = QWidget(); tb = QHBoxLayout(test_box); tb.setContentsMargins(0, 0, 0, 0); tb.setSpacing(5)
+            for label, key in (("BUT", "goal"), ("FOULE", "crowd"), ("SIFFLET", "whistle")):
+                btn = QPushButton(label); btn.setMinimumHeight(32); btn.setMinimumWidth(62)
+                btn.setCursor(Qt.PointingHandCursor); btn.setToolTip("Écouter un extrait avec les options enregistrées.")
+                btn.clicked.connect(lambda _=False, k=key: sound_cb(k))
+                tb.addWidget(btn)
+            option_row(aul, "TESTER LES SONS", "Écoute un extrait avec les réglages actuellement enregistrés.", test_box)
+
+        def _sync_audio_controls(checked):
+            for widget in (self.sound_crowd_box, self.sound_goal_box, self.sound_effects_box, self.sound_volume):
+                widget.setEnabled(bool(checked))
+        self.sound_enabled_box.toggled.connect(_sync_audio_controls)
+        _sync_audio_controls(self.sound_enabled_box.isChecked())
+        aul.addStretch(1)
+        tabs.addTab(audio, "AUDIO")
+
         # ---------------- MESSAGERIE ----------------
         messaging, ml = scroll_page()
         section(ml, "BRIEF DU CLUB")
@@ -1725,6 +1877,12 @@ class GameOptionsDialog(QDialog):
             values["msg_mark_read"] = bool(self.mark_read_box.isChecked())
         if hasattr(self, "media_gate_box"):
             values["msg_media"] = bool(self.media_gate_box.isChecked())
+        if hasattr(self, "sound_enabled_box"):
+            values["sound_enabled"] = bool(self.sound_enabled_box.isChecked())
+            values["sound_volume"] = int(self.sound_volume.value())
+            values["sound_crowd"] = bool(self.sound_crowd_box.isChecked())
+            values["sound_goal"] = bool(self.sound_goal_box.isChecked())
+            values["sound_effects"] = bool(self.sound_effects_box.isChecked())
         return values
 
 

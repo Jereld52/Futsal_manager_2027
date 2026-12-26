@@ -127,6 +127,26 @@ bouton de sauvegarde crée un point de reprise compacté.
 - Les icônes de navigation, de pages et de gestion restent dessinées en
   vectoriel (aucune dépendance à une police d'icônes externe).
 
+## Démarrage, création de club et sons du match
+
+- **Ouverture immersive** : logo du studio puis image d'introduction avec
+  légendes, compteur, barre de progression dorée, balayage lumineux et aide
+  « CLIQUEZ / ESPACE POUR PASSER ». Échap passe directement au menu.
+- **Écran d'accueil vivant** : fond de salle en perspective, projecteurs,
+  poussières lumineuses, fiche de carrière, dernier bilan et bandeau de
+  promesses (5v5 temps réel, mercato vivant, campus, sauvegarde automatique).
+- **Création de club** : étapes lisibles, aperçu en direct avec projecteurs et
+  foule stylisée, objectif du board adapté à la division et à la difficulté,
+  inversion des couleurs et bouton **IDENTITÉ ALÉATOIRE**.
+- **Sons du match** : ambiance des supporters en boucle pendant la rencontre,
+  son de but (corne + explosion de la salle), applaudissements, sifflet,
+  buzzer, tirs et arrêts. Tous les WAV sont synthétisés localement dans
+  `data/audio`, sans asset externe.
+- **Réglages dans Options → AUDIO** : interrupteur général, volume 0–100 %,
+  activation séparée des supporters, du son de but et des effets, boutons
+  d'écoute, et bouton **SON : ON/MUET** toujours synchronisé dans le match.
+  `FM2027_NO_AUDIO=1` ou le mode hors écran coupent tout.
+
 ## Entraînement : simple, visuel et cohérent
 
 - **Calendrier compact** : 14 cases lisibles avec un atelier coloré, l'intensité
@@ -150,7 +170,7 @@ bouton de sauvegarde crée un point de reprise compacté.
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (105 suites)
+python tests\run_tests.py            # suite complète (107 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
