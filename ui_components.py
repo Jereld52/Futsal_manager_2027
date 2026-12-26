@@ -5,8 +5,9 @@ Ce module contient les widgets dessinés en Qt qui ne portent pas la logique mé
 import re
 import unicodedata
 import math
+import hashlib
 
-from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSize, Signal, QMimeData
+from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSize, Signal, QMimeData, QEvent
 from PySide6.QtGui import QFont, QPainter, QColor, QPen, QLinearGradient, QRadialGradient, QPolygonF, QPainterPath, QBrush, QFontMetrics, QDrag, QIcon, QPixmap, QPalette
 from PySide6.QtWidgets import *
 
@@ -14,6 +15,251 @@ from help_content import HELP_THEMES, HELP_TOPICS, THEME_INDEX, TOPIC_INDEX
 
 
 _STAR_CACHE = {}
+
+
+class GameComboBox(QComboBox):
+    """Liste déroulante entièrement stylée : popup sans cadre Windows, coins arrondis."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMaxVisibleItems(12)
+        self._popup_shadow=None
+        try:
+            view=QListView(self)
+            view.setMouseTracking(True)
+            view.setSpacing(1)
+            view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.setView(view)
+        except Exception:
+            pass
+        self._apply_popup_style()
+
+    def _apply_popup_style(self):
+        try:
+            view=self.view()
+            if view is None: return
+            container=view.window()
+            if container is not None:
+                container.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+                container.setAttribute(Qt.WA_TranslucentBackground, True)
+                container.setStyleSheet("background:transparent;border:0;")
+            view.setStyleSheet(
+                "QListView{background:#0d1725;color:#eaf1fa;border:1px solid #344963;"
+                "border-radius:11px;padding:6px;outline:0;selection-background-color:#284a63;"
+                "selection-color:#ffffff;}"
+                "QListView::item{min-height:29px;padding:5px 10px;border-radius:7px;margin:1px 2px;}"
+                "QListView::item:hover{background:#182b42;}"
+                "QListView::item:selected{background:#284a63;color:#ffffff;}")
+            if self._popup_shadow is None:
+                try:
+                    shadow=QGraphicsDropShadowEffect(view)
+                    shadow.setBlurRadius(26); shadow.setOffset(0,8); shadow.setColor(QColor(0,0,0,155))
+                    view.setGraphicsEffect(shadow)
+                    self._popup_shadow=shadow
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def showPopup(self):
+        self._apply_popup_style()
+        super().showPopup()
+        self._apply_popup_style()
+
+    def wheelEvent(self,event):
+        # La molette ne doit pas changer une tactique par erreur pendant le défilement.
+        event.ignore()
+
+
+QComboBox = GameComboBox
+
+
+class WindowControlButton(QPushButton):
+    """Bouton de fenêtre dessiné en vectoriel (réduire / agrandir / fermer)."""
+
+    def __init__(self, kind="min", parent=None):
+        super().__init__(parent)
+        self.kind=str(kind)
+        self.setFixedSize(34,28)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setFlat(True)
+        self.setStyleSheet(
+            "QPushButton{background:transparent;border:0;padding:0;}"
+            "QPushButton:hover{background:rgba(255,255,255,18);border-radius:7px;}"
+            "QPushButton:pressed{background:rgba(255,255,255,32);border-radius:7px;}")
+
+    def enterEvent(self,event):
+        self.update(); super().enterEvent(event)
+
+    def leaveEvent(self,event):
+        self.update(); super().leaveEvent(event)
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        try:
+            w,h=self.width(),self.height(); cx,cy=w/2.0,h/2.0
+            if self.kind=="close" and self.underMouse():
+                p.setPen(Qt.NoPen); p.setBrush(QColor(190,52,52,235))
+                p.drawRoundedRect(QRectF(4,3,w-8,h-6),7,7)
+                col=QColor("#ffffff")
+            else:
+                col=QColor("#e4edf9")
+            pen=QPen(col,1.6); pen.setCapStyle(Qt.RoundCap); pen.setJoinStyle(Qt.RoundJoin)
+            p.setPen(pen); p.setBrush(Qt.NoBrush)
+            if self.kind=="min":
+                p.drawLine(QPointF(cx-5,cy+3),QPointF(cx+5,cy+3))
+            elif self.kind=="max":
+                p.drawRoundedRect(QRectF(cx-5,cy-5,10,10),1.6,1.6)
+            elif self.kind=="restore":
+                p.drawRoundedRect(QRectF(cx-5,cy-2,8,7),1.4,1.4)
+                p.drawLine(QPointF(cx-1.5,cy-4.5),QPointF(cx+4.5,cy-4.5))
+                p.drawLine(QPointF(cx+4.5,cy-4.5),QPointF(cx+4.5,cy+1.5))
+            else:
+                p.drawLine(QPointF(cx-5,cy-5),QPointF(cx+5,cy+5))
+                p.drawLine(QPointF(cx+5,cy-5),QPointF(cx-5,cy+5))
+        finally:
+            p.end()
+
+
+class WindowControlBar(QWidget):
+    """Barre flottante de contrôle de fenêtre (hors cadre Windows)."""
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        self.setObjectName("WindowControlBar")
+        self.setAttribute(Qt.WA_StyledBackground,True)
+        self.setStyleSheet("QWidget#WindowControlBar{background:rgba(7,13,23,196);"
+                           "border:1px solid rgba(120,150,190,62);border-radius:11px;}")
+        lay=QHBoxLayout(self); lay.setContentsMargins(4,1,4,1); lay.setSpacing(1)
+        self.min_btn=WindowControlButton("min",self)
+        self.max_btn=WindowControlButton("max",self)
+        self.close_btn=WindowControlButton("close",self)
+        self.min_btn.setToolTip("Réduire"); self.max_btn.setToolTip("Agrandir"); self.close_btn.setToolTip("Fermer")
+        for btn in (self.min_btn,self.max_btn,self.close_btn): lay.addWidget(btn)
+        self.setFixedSize(112,30)
+        self.min_btn.clicked.connect(lambda: self.window().showMinimized())
+        self.max_btn.clicked.connect(self.toggle_max)
+        self.close_btn.clicked.connect(lambda: self.window().close())
+
+    def toggle_max(self):
+        win=self.window()
+        if win.isFullScreen() or win.isMaximized(): win.showNormal()
+        else: win.showMaximized()
+        self.sync_buttons()
+
+    def sync_buttons(self):
+        win=self.window()
+        maximized=bool(win.isMaximized() or win.isFullScreen())
+        self.max_btn.kind="restore" if maximized else "max"
+        self.max_btn.setToolTip("Restaurer" if maximized else "Agrandir")
+        self.max_btn.update()
+
+
+class WindowResizeHandle(QWidget):
+    """Poignée de redimensionnement invisible sur les bords d'une fenêtre sans cadre."""
+
+    def __init__(self,parent,edges,cursor_shape):
+        super().__init__(parent)
+        self.edges=edges
+        self._active=False
+        self.setCursor(cursor_shape)
+        self.setStyleSheet("background:transparent;")
+
+    def mousePressEvent(self,event):
+        if event.button()==Qt.LeftButton:
+            win=self.window()
+            handle=win.windowHandle() if win is not None else None
+            if handle is not None:
+                try:
+                    if handle.startSystemResize(self.edges):
+                        event.accept(); return
+                except Exception:
+                    pass
+            if hasattr(win,"_manual_resize_start"):
+                win._manual_resize_start(event.globalPosition().toPoint(),self.edges)
+                self._active=True; event.accept(); return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self,event):
+        win=self.window()
+        if self._active and hasattr(win,"_manual_resize_to"):
+            win._manual_resize_to(event.globalPosition().toPoint()); event.accept(); return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self,event):
+        self._active=False; event.accept()
+
+
+_BaseQDialog = QDialog
+
+
+class GameDialog(_BaseQDialog):
+    """Dialogue sans cadre natif : déplaçable en glissant son contenu non interactif."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._drag_active=False
+        self._dialog_drag_installed=False
+
+    def _install_dialog_drag(self):
+        if self._dialog_drag_installed: return
+        self._dialog_drag_installed=True
+        try:
+            skip=(QAbstractButton,QLineEdit,QAbstractItemView,QSlider,QSpinBox,
+                  QTextEdit,QPlainTextEdit,QComboBox,QTabBar,QToolButton)
+            targets=[self]+list(self.findChildren(QWidget))
+            for widget in targets:
+                if isinstance(widget,skip): continue
+                try:
+                    widget.setProperty("dialogDragArea",True)
+                    widget.installEventFilter(self)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        try: self._install_dialog_drag()
+        except Exception: pass
+
+    def eventFilter(self,obj,event):
+        try:
+            if (obj is not None and obj.property("dialogDragArea")
+                    and (self.windowFlags() & Qt.FramelessWindowHint)
+                    and event.type() in (QEvent.MouseButtonPress,QEvent.MouseMove,QEvent.MouseButtonRelease)):
+                if self._handle_dialog_drag(event):
+                    return True
+        except Exception:
+            pass
+        return super().eventFilter(obj,event)
+
+    def _handle_dialog_drag(self,event):
+        et=event.type()
+        if et==QEvent.MouseButtonPress and event.button()==Qt.LeftButton:
+            handle=self.windowHandle()
+            if handle is not None:
+                try:
+                    if handle.startSystemMove(): return True
+                except Exception:
+                    pass
+            self._drag_offset=event.globalPosition().toPoint()-self.frameGeometry().topLeft()
+            self._drag_active=True
+            return True
+        if et==QEvent.MouseMove and self._drag_active:
+            if event.buttons() & Qt.LeftButton:
+                try: self.move(event.globalPosition().toPoint()-self._drag_offset)
+                except Exception: pass
+            return True
+        if et==QEvent.MouseButtonRelease:
+            self._drag_active=False
+            return True
+        return False
+
+
+QDialog = GameDialog
 
 
 def _star_path(cx, cy, radius):
@@ -286,7 +532,7 @@ class PlayerRadar(QWidget):
 
 
 class ColorNuancier(QDialog):
-    """Nuancier compact pour choisir la couleur du club (remplace le dialogue système)."""
+    """Nuancier et créateur de couleur entièrement intégrés au thème du jeu."""
 
     SWATCHES = [
         "#1f8a4d", "#0d7a3f", "#2fae66", "#74c69d", "#0f4c81", "#2f6cb3", "#3fb6e8", "#4ea8de",
@@ -301,8 +547,19 @@ class ColorNuancier(QDialog):
         self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.chosen = None
         current_name = QColor(current).name() if QColor(current).isValid() else "#1f8a4d"
+        self._current = QColor(current_name)
+        self.setStyleSheet("""
+            QDialog { background:#0a121c; }
+            QLabel { color:#c9d6e6; }
+            QSlider::groove:horizontal { height:6px; background:#1a2638; border-radius:3px; }
+            QSlider::sub-page:horizontal { background:#3b6fa0; border-radius:3px; }
+            QSlider::add-page:horizontal { background:#1a2638; border-radius:3px; }
+            QSlider::handle:horizontal { width:14px; height:14px; margin:-5px 0; border-radius:7px;
+                background:#dbe9fb; border:1px solid #6b95c4; }
+        """)
         root = QVBoxLayout(self); root.setContentsMargins(18, 14, 18, 14); root.setSpacing(10)
-        tip = QLabel("Choisis une couleur dans le nuancier"); tip.setStyleSheet("font-weight:900;color:#6bd0f2;letter-spacing:1.5px;")
+        tip = QLabel("Choisis une couleur dans le nuancier")
+        tip.setStyleSheet("font-weight:900;color:#6bd0f2;letter-spacing:1.5px;")
         root.addWidget(tip)
         grid = QGridLayout(); grid.setSpacing(6)
         for index, color in enumerate(self.SWATCHES):
@@ -316,17 +573,62 @@ class ColorNuancier(QDialog):
             button.clicked.connect(lambda _=False, c=color: self._pick(c))
             grid.addWidget(button, index // 8, index % 8)
         root.addLayout(grid)
-        other_row = QHBoxLayout(); other_row.addStretch()
-        other = QPushButton("AUTRE COULEUR…"); other.clicked.connect(self._other_color)
-        other_row.addWidget(other); root.addLayout(other_row)
+        # Créateur personnalisé (remplace le dialogue système Windows).
+        custom = QFrame(); custom.setObjectName("FixtureCard")
+        custom.setStyleSheet("QFrame#FixtureCard{background:#0c1624;border:1px solid #263b55;border-radius:11px;}")
+        cl = QVBoxLayout(custom); cl.setContentsMargins(11, 9, 11, 9); cl.setSpacing(6)
+        head = QHBoxLayout(); head.setSpacing(10)
+        self.preview = QLabel(); self.preview.setFixedSize(58, 36)
+        self.preview.setStyleSheet("background:#1f8a4d;border:1px solid #ffffff;border-radius:7px;")
+        self.hex_label = QLabel(current_name.upper())
+        self.hex_label.setStyleSheet("font-size:10pt;font-weight:1000;color:#f1f6ff;letter-spacing:.6px;")
+        head.addWidget(self.preview); head.addWidget(self.hex_label); head.addStretch()
+        cl.addLayout(head)
+        def _slider_row(label, maximum, value, callback):
+            row = QHBoxLayout(); row.setSpacing(8)
+            lab = QLabel(label); lab.setFixedWidth(78)
+            lab.setStyleSheet("font-size:7pt;font-weight:900;color:#8fa4bf;letter-spacing:.7px;")
+            slider = QSlider(Qt.Horizontal); slider.setRange(0, maximum); slider.setValue(value)
+            slider.setMinimumWidth(180); slider.setCursor(Qt.PointingHandCursor)
+            val = QLabel(str(value)); val.setFixedWidth(34); val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            val.setStyleSheet("font-size:8pt;font-weight:900;color:#cfe0f5;")
+            slider.valueChanged.connect(lambda v, lbl=val: lbl.setText(str(int(v))))
+            slider.valueChanged.connect(callback)
+            row.addWidget(lab); row.addWidget(slider, 1); row.addWidget(val)
+            cl.addLayout(row)
+            return slider
+        hue = max(0, self._current.hue())
+        sat = max(0, self._current.saturation())
+        val = max(0, self._current.value())
+        self.hue_slider = _slider_row("TEINTE", 359, hue, self._update_custom)
+        self.sat_slider = _slider_row("SATURATION", 255, sat, self._update_custom)
+        self.val_slider = _slider_row("LUMIÈRE", 255, val, self._update_custom)
+        root.addWidget(custom)
+        buttons = QHBoxLayout(); buttons.setSpacing(8); buttons.addStretch()
+        cancel = QPushButton("ANNULER"); cancel.clicked.connect(self.reject)
+        other = QPushButton("VALIDER LA COULEUR"); other.setObjectName("Primary")
+        other.clicked.connect(self._pick_custom)
+        buttons.addWidget(cancel); buttons.addWidget(other)
+        root.addLayout(buttons)
+        self._update_custom()
+
+    def _custom_color(self):
+        return QColor.fromHsv(int(self.hue_slider.value()), int(self.sat_slider.value()), int(self.val_slider.value()))
+
+    def _update_custom(self, *_):
+        color = self._custom_color()
+        self._current = color
+        self.hex_label.setText(color.name().upper())
+        self.preview.setStyleSheet(f"background:{color.name()};border:1px solid #ffffff;border-radius:7px;")
+
+    def _pick_custom(self):
+        self._pick(self._custom_color().name())
 
     def _pick(self, color):
         self.chosen = QColor(color); self.accept()
 
     def _other_color(self):
-        chosen = QColorDialog.getColor(QColor(self.SWATCHES[0]), self, "Couleur personnalisée")
-        if chosen.isValid() and chosen.alpha() >= 255:
-            self.chosen = chosen; self.accept()
+        self._pick_custom()
 
 
 class ClubSetupDialog(QDialog):
@@ -833,21 +1135,54 @@ def _crest_lum(color):
     return (0.299*c.red()+0.587*c.green()+0.114*c.blue())/255.0
 
 
-def _crest_seed(initials="", bg1="", bg2=""):
-    text=f"{initials}|{bg1}|{bg2}"
-    return sum((i+1)*ord(ch) for i,ch in enumerate(text)) % 100000
+def _crest_seed(initials="", bg1="", bg2="", pattern=""):
+    """Empreinte stable et bien dispersée de l'identité du club."""
+    text=f"{initials}|{bg1}|{bg2}|{pattern}"
+    return int(hashlib.md5(text.encode("utf-8")).hexdigest()[:12],16) % 1_000_000
+
+
+def _crest_shape_variant(pattern, seed):
+    """Variante de silhouette : les clubs « shield » reçoivent aussi des formes variées."""
+    p=str(pattern or "shield")
+    if p in ("shield",""):
+        return ("shield","shield","shield","round","diamond","modern")[int(seed//3)%6]
+    return p
+
+
+def _crest_medallion_path(cx, cy, rx, ry, kind):
+    """Médaillon central : cercle, écu, losange ou carré arrondi."""
+    path=QPainterPath()
+    k=int(kind)%4
+    if k==0:
+        path.addEllipse(QPointF(cx,cy),rx,ry)
+    elif k==1:
+        path.moveTo(cx,cy-ry)
+        path.lineTo(cx+rx,cy-ry*0.52)
+        path.lineTo(cx+rx,cy+ry*0.12)
+        path.cubicTo(cx+rx,cy+ry*0.70,cx+rx*0.36,cy+ry,cx,cy+ry)
+        path.cubicTo(cx-rx*0.36,cy+ry,cx-rx,cy+ry*0.70,cx-rx,cy+ry*0.12)
+        path.lineTo(cx-rx,cy-ry*0.52)
+        path.closeSubpath()
+    elif k==2:
+        path.moveTo(cx,cy-ry)
+        path.lineTo(cx+rx,cy)
+        path.lineTo(cx,cy+ry)
+        path.lineTo(cx-rx,cy)
+        path.closeSubpath()
+    else:
+        path.addRoundedRect(QRectF(cx-rx,cy-ry,rx*2,ry*2),rx*0.34,rx*0.34)
+    return path
 
 
 def _draw_crest_emblem(painter, cx, cy, radius, kind, color):
-    """Emblème distinct par club : ballon, étoile, tour, éclair, couronne,
-    montagne, aile ou losange. Dessiné en vectoriel, jamais une image externe."""
+    """Emblème distinct par club (16 motifs vectoriels, jamais une image externe)."""
     from PySide6.QtGui import QColor, QPen, QBrush, QPainterPath, QPolygonF
     from PySide6.QtCore import Qt, QPointF
     col=QColor(color)
     painter.save()
     painter.setPen(QPen(col, max(1.0, radius*0.12)))
     painter.setBrush(Qt.NoBrush)
-    k=int(kind)%8
+    k=int(kind)%16
     if k==0:  # ballon de futsal
         painter.drawEllipse(QPointF(cx,cy),radius,radius)
         path=QPainterPath()
@@ -901,25 +1236,102 @@ def _draw_crest_emblem(painter, cx, cy, radius, kind, color):
             path.cubicTo(cx+sign*radius*.55,cy-radius*.08,cx+sign*radius*.30,cy+radius*.10,
                          cx,cy+radius*.30)
             painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen); painter.drawPath(path)
-    else:  # losange / diamant
+    elif k==7:  # losange / diamant
         painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
         painter.drawPolygon(QPolygonF([QPointF(cx,cy-radius),QPointF(cx+radius*.72,cy),
                                        QPointF(cx,cy+radius),QPointF(cx-radius*.72,cy)]))
+    elif k==8:  # flamme
+        path=QPainterPath()
+        path.moveTo(cx,cy-radius)
+        path.cubicTo(cx+radius*.72,cy-radius*.30,cx+radius*.56,cy+radius*.46,cx,cy+radius)
+        path.cubicTo(cx-radius*.64,cy+radius*.46,cx-radius*.74,cy-radius*.12,cx,cy-radius)
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen); painter.drawPath(path)
+        inner=QPainterPath()
+        inner.moveTo(cx,cy-radius*.22)
+        inner.cubicTo(cx+radius*.28,cy+radius*.06,cx+radius*.18,cy+radius*.48,cx,cy+radius*.78)
+        inner.cubicTo(cx-radius*.30,cy+radius*.46,cx-radius*.24,cy+radius*.02,cx,cy-radius*.22)
+        painter.setBrush(QColor(255,255,255,110)); painter.drawPath(inner)
+    elif k==9:  # soleil
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
+        painter.drawEllipse(QPointF(cx,cy),radius*.40,radius*.40)
+        painter.setPen(QPen(col,max(1.0,radius*.13)))
+        for i in range(8):
+            a=i*math.pi/4
+            painter.drawLine(QPointF(cx+math.cos(a)*radius*.58,cy+math.sin(a)*radius*.58),
+                             QPointF(cx+math.cos(a)*radius*.94,cy+math.sin(a)*radius*.94))
+    elif k==10:  # boussole
+        painter.setBrush(Qt.NoBrush); painter.setPen(QPen(col,max(1.0,radius*.12)))
+        painter.drawEllipse(QPointF(cx,cy),radius*.86,radius*.86)
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
+        painter.drawPolygon(QPolygonF([QPointF(cx,cy-radius*.82),QPointF(cx+radius*.20,cy),
+                                       QPointF(cx,cy+radius*.82),QPointF(cx-radius*.20,cy)]))
+    elif k==11:  # roue
+        painter.setBrush(Qt.NoBrush); painter.setPen(QPen(col,max(1.0,radius*.12)))
+        painter.drawEllipse(QPointF(cx,cy),radius*.86,radius*.86)
+        for i in range(8):
+            a=i*math.pi/4
+            painter.drawLine(QPointF(cx+math.cos(a)*radius*.24,cy+math.sin(a)*radius*.24),
+                             QPointF(cx+math.cos(a)*radius*.82,cy+math.sin(a)*radius*.82))
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen)
+        painter.drawEllipse(QPointF(cx,cy),radius*.20,radius*.20)
+    elif k==12:  # rameau / feuille
+        painter.setPen(QPen(col,max(1.0,radius*.11)))
+        painter.drawLine(QPointF(cx,cy+radius*.90),QPointF(cx,cy-radius*.55))
+        for sign in (-1,1):
+            for offset in (-0.35,0.10,0.52):
+                leaf=QPainterPath()
+                bx=cx; by=cy+radius*offset
+                leaf.moveTo(bx,by)
+                leaf.cubicTo(bx+sign*radius*.26,by-radius*.34,bx+sign*radius*.72,by-radius*.30,
+                             bx+sign*radius*.78,by-radius*.02)
+                leaf.cubicTo(bx+sign*radius*.44,by+radius*.10,bx+sign*radius*.14,by+radius*.06,bx,by)
+                painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen); painter.drawPath(leaf)
+    elif k==13:  # ancre
+        painter.setBrush(Qt.NoBrush); painter.setPen(QPen(col,max(1.0,radius*.12)))
+        painter.drawEllipse(QPointF(cx,cy-radius*.66),radius*.18,radius*.18)
+        painter.drawLine(QPointF(cx,cy-radius*.48),QPointF(cx,cy+radius*.84))
+        painter.drawLine(QPointF(cx-radius*.38,cy-radius*.16),QPointF(cx+radius*.38,cy-radius*.16))
+        arc=QPainterPath(); arc.moveTo(cx-radius*.72,cy+radius*.24)
+        arc.cubicTo(cx-radius*.60,cy+radius*.82,cx+radius*.60,cy+radius*.82,cx+radius*.72,cy+radius*.24)
+        painter.drawPath(arc)
+    elif k==14:  # double chevron
+        for off in (0.0,0.42):
+            path=QPainterPath()
+            path.moveTo(cx-radius*(0.72-off*.15),cy+radius*(0.34-off*.42))
+            path.lineTo(cx,cy-radius*(0.62-off*.30))
+            path.lineTo(cx+radius*(0.72-off*.15),cy+radius*(0.34-off*.42))
+            painter.setBrush(Qt.NoBrush); painter.setPen(QPen(col,max(1.0,radius*.15)))
+            painter.drawPath(path)
+    else:  # croix pattée
+        a=radius*.34; b=radius*.90; e=radius*.20
+        poly=QPolygonF([QPointF(cx-a,cy-b),QPointF(cx+a,cy-b),QPointF(cx+e,cy-a),
+                        QPointF(cx+b,cy-a),QPointF(cx+b,cy+a),QPointF(cx+e,cy+a),
+                        QPointF(cx+a,cy+b),QPointF(cx-a,cy+b),QPointF(cx-e,cy+a),
+                        QPointF(cx-b,cy+a),QPointF(cx-b,cy-a),QPointF(cx-e,cy-a)])
+        painter.setBrush(QBrush(col)); painter.setPen(Qt.NoPen); painter.drawPolygon(poly)
     painter.restore()
 
 
 def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", pattern="shield", shadow=True):
-    """Blason premium : ombre, émail en dégradé, reflet, médaillon central,
-    anneau métallique et monogramme contrasté."""
+    """Blason premium : ombre, émail, reflets, motif, emblème, médaillon, étoiles et ruban.
+
+    L'identité complète du club (initiales, couleurs, forme, motif) pilote
+    16 emblèmes, 8 motifs de fond, 4 cadres, 4 médaillons, 4 accents et une
+    silhouette potentiellement différente : chaque blason reste très distinct."""
     from PySide6.QtGui import QColor, QPen, QBrush, QLinearGradient, QRadialGradient, QPainterPath, QFont
     from PySide6.QtCore import Qt, QPointF
     c1=QColor(bg1 if QColor(bg1).isValid() else "#2f6b4c")
     c2=QColor(bg2 if QColor(bg2).isValid() else c1.darker(165).name())
-    seed=_crest_seed(initials,bg1,bg2)
-    emblem=seed%8
-    star_count=1+seed%3
-    ornament=(seed//7)%3
-    path=_crest_shape(rect,pattern)
+    seed=_crest_seed(initials,bg1,bg2,pattern)
+    emblem=seed%16
+    star_count=1+(seed//16)%4
+    ornament=(seed//64)%8
+    frame=(seed//512)%4
+    medallion=(seed//2048)%4
+    ribbon=bool((seed//8192)%2)
+    accent=QColor(("#ffe08a","#e8eef8","#f0b27a","#9fe8d8")[(seed//16384)%4])
+    shape_pattern=_crest_shape_variant(pattern,seed)
+    path=_crest_shape(rect,shape_pattern)
     # Ombre portée
     if shadow:
         painter.save(); painter.translate(rect.width()*0.02,rect.height()*0.042)
@@ -943,28 +1355,68 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
     halo=QRadialGradient(QPointF(rect.center().x(),rect.top()+rect.height()*0.08),rect.width()*0.62)
     halo.setColorAt(0.0,QColor(255,255,255,64)); halo.setColorAt(1.0,QColor(255,255,255,0))
     painter.setBrush(halo); painter.drawRect(rect)
-    # Motif de fond unique par club (rayures, chevrons ou diagonales).
-    if ornament==0:
+    # Motifs de fond : 8 variantes bien distinctes.
+    if ornament==0:  # diagonales
         for off in (0.2,0.38,0.56,0.74):
             painter.setPen(QPen(QColor(255,255,255,26),max(1.0,rect.width()*0.035)))
             painter.drawLine(QPointF(rect.left(),rect.top()+rect.height()*off),
                              QPointF(rect.right(),rect.top()+rect.height()*(off-0.14)))
-    elif ornament==1:
+    elif ornament==1:  # bandes verticales
         for off in (0.18,0.34,0.50,0.66,0.82):
             painter.setPen(QPen(QColor(0,0,0,32),max(1.0,rect.width()*0.045)))
             painter.drawLine(QPointF(rect.left()+rect.width()*off,rect.top()),
                              QPointF(rect.left()+rect.width()*off,rect.bottom()))
-    else:
+    elif ornament==2:  # chevrons
         for j in range(3):
             yy=rect.top()+rect.height()*(0.20+0.22*j)
             painter.setPen(QPen(QColor(255,255,255,30),max(1.0,rect.width()*0.040)))
             painter.drawLine(QPointF(rect.left(),yy),QPointF(rect.center().x(),yy+rect.height()*0.10))
             painter.drawLine(QPointF(rect.center().x(),yy+rect.height()*0.10),QPointF(rect.right(),yy))
+    elif ornament==3:  # damier discret
+        cell=rect.width()/6.0
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(255,255,255,18))
+        for ix in range(-1,8):
+            for iy in range(-1,9):
+                if (ix+iy)%2==0:
+                    painter.drawRect(QRectF(rect.left()+ix*cell,rect.top()+iy*cell*0.8,cell,cell*0.8))
+    elif ornament==4:  # anneaux concentriques
+        painter.setBrush(Qt.NoBrush)
+        for k in range(1,4):
+            painter.setPen(QPen(QColor(255,255,255,22 if k%2 else 14),max(1.0,rect.width()*0.025)))
+            painter.drawEllipse(QPointF(rect.center().x(),rect.bottom()+rect.height()*0.08),
+                                rect.width()*0.22*k,rect.width()*0.18*k)
+    elif ornament==5:  # split diagonal bicolore
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(0,0,0,42))
+        painter.drawPolygon(QPolygonF([QPointF(rect.left(),rect.bottom()),
+                                       QPointF(rect.right(),rect.top()),
+                                       QPointF(rect.right(),rect.bottom())]))
+        painter.setBrush(QColor(255,255,255,22))
+        painter.drawPolygon(QPolygonF([QPointF(rect.left(),rect.top()),
+                                       QPointF(rect.right(),rect.top()),
+                                       QPointF(rect.left(),rect.bottom())]))
+    elif ornament==6:  # demi-teintes (points)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(255,255,255,26))
+        step=max(5.0,rect.width()*0.085)
+        yy=rect.top()+step*0.6; row=0
+        while yy<rect.bottom():
+            xx=rect.left()+step*(0.5 if row%2 else 0.9)
+            while xx<rect.right():
+                painter.drawEllipse(QPointF(xx,yy),max(0.9,step*0.16),max(0.9,step*0.16))
+                xx+=step
+            yy+=step*0.8; row+=1
+    else:  # treillis de losanges
+        painter.setPen(QPen(QColor(255,255,255,20),max(1.0,rect.width()*0.020)))
+        step=max(8.0,rect.width()*0.18)
+        x=rect.left()-rect.width()
+        while x<rect.right()+rect.width():
+            painter.drawLine(QPointF(x,rect.top()),QPointF(x+rect.height(),rect.bottom()))
+            painter.drawLine(QPointF(x,rect.bottom()),QPointF(x+rect.height(),rect.top()))
+            x+=step
     # Emblème du club en filigrane derrière le monogramme.
     _draw_crest_emblem(painter,rect.center().x(),rect.center().y()+rect.height()*0.02,
-                       min(rect.width(),rect.height())*0.37,emblem,QColor(255,255,255,44))
+                       min(rect.width(),rect.height())*0.37,emblem,QColor(255,255,255,48))
     painter.restore()
-    # MÉDAILLON central derrière les initiales (clair sur écusson clair)
+    # MÉDAILLON central derrière les initiales (cercle, écu, losange ou carré arrondi)
     _light=_crest_lum(c1)>0.60
     if initials:
         cx,cy=rect.center().x(),rect.center().y()+rect.height()*0.03
@@ -978,15 +1430,38 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
             plate.setColorAt(0.0,QColor(255,255,255,38)); plate.setColorAt(0.65,QColor(0,0,0,38))
             plate.setColorAt(1.0,QColor(0,0,0,92))
             edge=QColor(255,255,255,58)
+        med_path=_crest_medallion_path(cx,cy,pr,pr*1.03,medallion)
         painter.setPen(QPen(edge,max(1.0,rect.width()*0.012)))
-        painter.setBrush(plate); painter.drawEllipse(QPointF(cx,cy),pr,pr)
-    # Liseré intérieur
-    inner=_crest_shape(rect.adjusted(rect.width()*0.085,rect.height()*0.075,
-                                     -rect.width()*0.085,-rect.height()*0.075),pattern)
+        painter.setBrush(plate); painter.drawPath(med_path)
+    # Cadre intérieur : 4 styles
+    inner_rect=rect.adjusted(rect.width()*0.085,rect.height()*0.075,
+                             -rect.width()*0.085,-rect.height()*0.075)
+    inner=_crest_shape(inner_rect,shape_pattern)
     painter.setBrush(Qt.NoBrush)
-    painter.setPen(QPen(QColor(255,255,255,76),max(1.0,rect.width()*0.016)))
-    painter.drawPath(inner)
-    # Anneau extérieur MÉTALLIQUE (dégradé argent)
+    if frame==0:
+        painter.setPen(QPen(QColor(255,255,255,76),max(1.0,rect.width()*0.016)))
+        painter.drawPath(inner)
+    elif frame==1:
+        painter.setPen(QPen(QColor(255,255,255,72),max(1.0,rect.width()*0.014)))
+        painter.drawPath(inner)
+        inner2=_crest_shape(inner_rect.adjusted(rect.width()*0.035,rect.height()*0.032,
+                                                -rect.width()*0.035,-rect.height()*0.032),shape_pattern)
+        painter.setPen(QPen(QColor(255,255,255,36),max(0.8,rect.width()*0.010)))
+        painter.drawPath(inner2)
+    elif frame==2:
+        pen=QPen(QColor(255,255,255,84),max(1.0,rect.width()*0.016)); pen.setStyle(Qt.DotLine)
+        painter.setPen(pen); painter.drawPath(inner)
+    else:
+        painter.setPen(QPen(QColor(255,255,255,54),max(0.9,rect.width()*0.013)))
+        painter.drawPath(inner)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(255,255,255,90))
+        for px,py in ((inner_rect.left()+inner_rect.width()*0.10,inner_rect.top()+inner_rect.height()*0.10),
+                      (inner_rect.right()-inner_rect.width()*0.10,inner_rect.top()+inner_rect.height()*0.10),
+                      (inner_rect.left()+inner_rect.width()*0.10,inner_rect.bottom()-inner_rect.height()*0.10),
+                      (inner_rect.right()-inner_rect.width()*0.10,inner_rect.bottom()-inner_rect.height()*0.10)):
+            painter.drawEllipse(QPointF(px,py),max(1.2,rect.width()*0.018),max(1.2,rect.width()*0.018))
+    # Anneau extérieur MÉTALLIQUE (dégradé argent) : trait seul, pas de remplissage.
+    painter.setBrush(Qt.NoBrush)
     rim=QLinearGradient(rect.topLeft(),rect.bottomRight())
     rim.setColorAt(0.0,QColor("#ffffff")); rim.setColorAt(0.38,QColor("#e9eff9"))
     rim.setColorAt(0.62,QColor("#aebdd2")); rim.setColorAt(1.0,QColor("#f6faff"))
@@ -994,7 +1469,7 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
     painter.drawPath(path)
     painter.setPen(QPen(QColor(0,0,0,80),max(1.0,rect.width()*0.010)))
     painter.drawPath(_crest_shape(rect.adjusted(rect.width()*0.020,rect.height()*0.018,
-                                                -rect.width()*0.020,-rect.height()*0.018),pattern))
+                                                -rect.width()*0.020,-rect.height()*0.018),shape_pattern))
     # Bande diagonale du blason « monogramme »
     if pattern=="monogram":
         painter.save(); painter.setClipPath(path)
@@ -1020,18 +1495,25 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
         painter.setBrush(Qt.NoBrush); painter.setPen(QPen(halo_c,max(1.0,rect.width()*0.026)))
         painter.drawPath(tp)
         painter.setPen(Qt.NoPen); painter.setBrush(txt); painter.drawPath(tp)
-    # Étoiles d'honneur (1 à 3) et petit emblème de club sous le monogramme.
+    # Ruban, étoiles d'honneur et petit emblème de club sous le monogramme.
     try:
-        star_r=max(2.4,rect.height()*0.050)
+        if ribbon:
+            rib=QRectF(rect.center().x()-rect.width()*0.26,rect.top()+rect.height()*0.755,
+                       rect.width()*0.52,rect.height()*0.13)
+            painter.setPen(QPen(QColor(accent.red(),accent.green(),accent.blue(),150),max(1.0,rect.width()*0.012)))
+            painter.setBrush(QColor(0,0,0,86))
+            painter.drawRoundedRect(rib,4,4)
+        star_r=max(2.2,rect.height()*0.047)
         center_x=rect.center().x()
         total=star_count*star_r*2.4-star_r*0.7
         sx=center_x-total/2.0+star_r*0.35
         for i in range(star_count):
-            painter.setPen(QPen(QColor(0,0,0,90),max(0.8,star_r*0.12)))
-            painter.setBrush(QColor("#ffe08a"))
+            painter.setPen(QPen(QColor(0,0,0,105),max(0.8,star_r*0.14)))
+            painter.setBrush(accent)
             painter.drawPath(_star_path(sx+i*star_r*2.4,rect.top()+rect.height()*0.145,star_r))
-        _draw_crest_emblem(painter,center_x,rect.top()+rect.height()*0.815,
-                           max(3.0,min(rect.width(),rect.height())*0.075),emblem,QColor(255,255,255,215))
+        _draw_crest_emblem(painter,center_x,rect.top()+rect.height()*0.82,
+                           max(3.0,min(rect.width(),rect.height())*0.075),emblem,
+                           QColor(accent.red(),accent.green(),accent.blue(),235))
     except Exception:
         pass
 

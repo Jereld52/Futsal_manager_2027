@@ -10412,3 +10412,55 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_demarrage.png`, `apercu_creation_club.png`, `apercu_options_audio.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
 
+
+## Annexe HY - Immersion totale : fenêtre sans cadre, listes maison et logos enrichis (26/12/2026)
+
+### 1) FENÊTRE SANS CADRE WINDOWS
+- La fenêtre principale utilise désormais `Qt.FramelessWindowHint` : plus de
+  barre de titre ni de bordures Windows.
+- **Contrôles vectoriels intégrés** en haut à droite : réduire, agrandir /
+  restaurer, fermer. Le bouton fermer passe au rouge au survol.
+- **Déplacement** en glissant l'en-tête du club ou l'écran d'accueil ; double-clic
+  pour agrandir / restaurer ; 8 poignées invisibles sur les bords et coins pour
+  redimensionner (avec repli manuel si le système ne prend pas la main).
+- Les contrôles restent accessibles sur l'accueil comme dans la carrière et
+  l'en-tête laisse l'espace nécessaire sans chevauchement.
+- Dialogues frameless et déplaçables en glissant leur contenu non interactif ;
+  `AcademyDevDialog`, `MarketColumnsDialog` et `AcademyTrialDialog` passent
+  aussi en sans-cadre.
+
+### 2) LISTES DÉROULANTES ET COULEURS MAISON
+- Nouveau `GameComboBox` utilisé par tous les menus déroulants du jeu (47
+  instances) : popup `QListView` arrondi, sans cadre ni ombre Windows, fond
+  sombre cohérent, survol et sélection lisibles, ombre douce.
+- La molette est neutralisée sur les combos pour éviter de changer une tactique
+  par accident en faisant défiler une page.
+- `ColorNuancier` devient un vrai sélecteur intégré : 32 teintes + curseurs
+  **Teinte / Saturation / Lumière**, aperçu et code hexadécimal, bouton
+  **VALIDER LA COULEUR**. Plus aucun appel au dialogue de couleur Windows.
+
+### 3) BLASONS DE CLUBS ENCORE PLUS DIFFÉRENTS
+- Empreinte MD5 stable de l'identité (initiales, couleurs, motif) pour une
+  meilleure dispersion.
+- **16 emblèmes** vectoriels (ballon, étoile, tour, éclair, couronne, montagne,
+  aile, losange, flamme, soleil, boussole, roue, rameau, ancre, chevrons, croix).
+- **8 motifs de fond** (diagonales, bandes, chevrons, damier, anneaux,
+  bicolore, demi-teintes, treillis), **4 cadres**, **4 médaillons** (cercle,
+  écu, losange, carré arrondi), **4 accents** (or, argent, bronze, turquoise),
+  ruban optionnel et 1 à 4 étoiles.
+- Silhouettes variées pour les clubs « shield » (bouclier, rond, losange,
+  moderne) : les blasons des clubs IA sont immédiatement reconnaissables.
+- Correction d'un liseré blanc qui lavait certains blasons (cadre à points) :
+  les couleurs du club restent riches et contrastées.
+
+### 4) TESTS ET LIVRAISON
+- Nouveau `tests/test_interface_immersion.py` : fenêtre sans cadre, contrôles,
+  poignées, 47 combos personnalisés, popup sans cadre, 12 blasons uniques,
+  16 emblèmes, richesse des couleurs, sélecteur HSV, dialogues frameless.
+- Suite complète : **108 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures : `apercu_fenetre_immersive.png`, `apercu_menu_deroulant.png`,
+  `apercu_logos_clubs.png`, `apercu_couleur_club.png`, `apercu_demarrage.png`,
+  `apercu_creation_club.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
 
-    QPushButton, QFrame, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QPushButton, QAbstractButton, QFrame, QStackedWidget, QTableWidget, QTableWidgetItem,
 
     QHeaderView, QProgressBar, QComboBox, QTextEdit, QPlainTextEdit, QGridLayout,
 
@@ -39,8 +39,14 @@ import ai_clubs
 
 from ui_components import (ClubIdentityPreview, ClubSetupDialog, GameOptionsDialog, TacticalList, FutsalCourt, TacticalBoard, ElidedLabel, BenchItemDelegate, PitchZone, DraggableBench, kit_pixmap, kit_pattern_for, paint_kit, paint_crest,
 
+                           GameComboBox, GameDialog, WindowControlBar, WindowResizeHandle,
+
                            MatchActionBanner, MATCH_ACTION_LABELS, GOAL_FLASH_TICKS, GOAL_SLOW_MS,
                            MessageListDelegate, StarRatingWidget, star_pixmap)
+
+# Toutes les listes déroulantes et dialogues utilisent le rendu sans cadre Windows.
+QComboBox = GameComboBox
+QDialog = GameDialog
 
 
 
@@ -9970,6 +9976,7 @@ class AcademyDevDialog(QDialog):
     def __init__(self,host):
         super().__init__(host)
         self.host=host
+        self.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
         self.setWindowTitle("Développement du centre de formation")
         self.setMinimumSize(820,620)
         root=QVBoxLayout(self); root.setContentsMargins(16,14,16,12); root.setSpacing(8)
@@ -10092,6 +10099,7 @@ class MarketColumnsDialog(QDialog):
     def __init__(self,host):
         super().__init__(host)
         self.host=host
+        self.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
         self.setWindowTitle("Colonnes du marché")
         self.setMinimumSize(520,620)
         root=QVBoxLayout(self); root.setContentsMargins(16,14,16,12); root.setSpacing(8)
@@ -10156,6 +10164,7 @@ class AcademyTrialDialog(QDialog):
     def __init__(self,host,prospects):
         super().__init__(host)
         self.host=host; self.prospects=list(prospects)
+        self.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
         self.setWindowTitle("Journée de détection")
         self.setMinimumSize(820,600)
         root=QVBoxLayout(self); root.setContentsMargins(16,14,16,12); root.setSpacing(8)
@@ -10441,9 +10450,17 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("Futsal Manager — Carrière locale")
 
+        # Fenêtre sans cadre Windows : immersion totale, contrôles dessinés dans le jeu.
+        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+
         self.resize(1360, 820)
 
         self.setMinimumSize(960, 620)
+
+        self._manual_resize_edges = None
+        self._dragging = False
+        self._window_controls = None
+        self._resize_handles = []
 
         self.match_state = None
 
@@ -10485,6 +10502,8 @@ class MainWindow(QMainWindow):
         self._clock_rate = 20.0
 
         self._build_ui()
+
+        self._build_window_chrome()
 
         self._tactics_config_loaded=False
 
@@ -10554,7 +10573,122 @@ class MainWindow(QMainWindow):
 
         self.stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
+    def _build_window_chrome(self):
+        """Contrôles de fenêtre et poignées de redimensionnement sans cadre Windows."""
+        try:
+            self._window_controls=WindowControlBar(self)
+            self._window_controls.show(); self._window_controls.raise_()
+            specs=(
+                (Qt.TopEdge,Qt.SizeVerCursor),
+                (Qt.BottomEdge,Qt.SizeVerCursor),
+                (Qt.LeftEdge,Qt.SizeHorCursor),
+                (Qt.RightEdge,Qt.SizeHorCursor),
+                (Qt.LeftEdge|Qt.TopEdge,Qt.SizeFDiagCursor),
+                (Qt.RightEdge|Qt.TopEdge,Qt.SizeBDiagCursor),
+                (Qt.LeftEdge|Qt.BottomEdge,Qt.SizeBDiagCursor),
+                (Qt.RightEdge|Qt.BottomEdge,Qt.SizeFDiagCursor),
+            )
+            self._resize_handles=[]
+            for edges,cursor_shape in specs:
+                handle=WindowResizeHandle(self,edges,cursor_shape)
+                handle.show(); self._resize_handles.append((handle,edges))
+            self._install_drag_areas(getattr(self,"global_header",None))
+            self._install_drag_areas(getattr(self,"start_screen",None))
+            self._position_window_chrome()
+        except Exception as exc:
+            try: self.log_error("window_chrome",exc)
+            except Exception: pass
 
+    def _position_window_chrome(self):
+        try:
+            w=max(1,self.width()); h=max(1,self.height()); t=4; corner=10
+            maximized=bool(self.isMaximized() or self.isFullScreen())
+            for handle,edges in getattr(self,"_resize_handles",[]) or []:
+                try:
+                    if maximized:
+                        handle.hide(); continue
+                    handle.show(); handle.raise_()
+                    if edges==(Qt.LeftEdge|Qt.TopEdge): handle.setGeometry(0,0,corner,corner)
+                    elif edges==(Qt.RightEdge|Qt.TopEdge): handle.setGeometry(w-corner,0,corner,corner)
+                    elif edges==(Qt.LeftEdge|Qt.BottomEdge): handle.setGeometry(0,h-corner,corner,corner)
+                    elif edges==(Qt.RightEdge|Qt.BottomEdge): handle.setGeometry(w-corner,h-corner,corner,corner)
+                    elif edges==Qt.TopEdge: handle.setGeometry(corner,0,max(1,w-2*corner),t)
+                    elif edges==Qt.BottomEdge: handle.setGeometry(corner,h-t,max(1,w-2*corner),t)
+                    elif edges==Qt.LeftEdge: handle.setGeometry(0,corner,t,max(1,h-2*corner))
+                    elif edges==Qt.RightEdge: handle.setGeometry(w-t,corner,t,max(1,h-2*corner))
+                except Exception:
+                    pass
+            ctrl=getattr(self,"_window_controls",None)
+            if ctrl is not None:
+                ctrl.move(max(6,w-ctrl.width()-8),7)
+                ctrl.show(); ctrl.raise_()
+                ctrl.sync_buttons()
+        except Exception:
+            pass
+
+    def _install_drag_areas(self, root):
+        if root is None: return
+        try:
+            skip=(QAbstractButton,QLineEdit,QAbstractItemView,QSlider,QSpinBox,QTextEdit,QPlainTextEdit,QComboBox)
+            widgets=[root]+list(root.findChildren(QWidget))
+            for widget in widgets:
+                if isinstance(widget,skip): continue
+                try:
+                    widget.setProperty("windowDragArea",True)
+                    widget.installEventFilter(self)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _handle_window_drag_event(self,event):
+        et=event.type()
+        if et==QEvent.MouseButtonDblClick and event.button()==Qt.LeftButton:
+            ctrl=getattr(self,"_window_controls",None)
+            if ctrl is not None:
+                try: ctrl.toggle_max()
+                except Exception: pass
+            return True
+        if et==QEvent.MouseButtonPress and event.button()==Qt.LeftButton:
+            handle=self.windowHandle()
+            if handle is not None:
+                try:
+                    if handle.startSystemMove(): return True
+                except Exception:
+                    pass
+            self._drag_origin=event.globalPosition().toPoint()-self.frameGeometry().topLeft()
+            self._dragging=True
+            return True
+        if et==QEvent.MouseMove and getattr(self,"_dragging",False):
+            if event.buttons() & Qt.LeftButton:
+                try: self.move(event.globalPosition().toPoint()-self._drag_origin)
+                except Exception: pass
+            return True
+        if et==QEvent.MouseButtonRelease:
+            self._dragging=False
+            return True
+        return False
+
+    def _manual_resize_start(self,global_pos,edges):
+        self._manual_resize_edges=edges
+        self._resize_start_pos=global_pos
+        self._resize_start_geom=self.geometry().adjusted(0,0,0,0)
+
+    def _manual_resize_to(self,global_pos):
+        edges=getattr(self,"_manual_resize_edges",None)
+        if edges is None: return
+        delta=global_pos-getattr(self,"_resize_start_pos",global_pos)
+        g=getattr(self,"_resize_start_geom",self.geometry().adjusted(0,0,0,0))
+        minw=max(320,self.minimumWidth()); minh=max(240,self.minimumHeight())
+        if edges & Qt.LeftEdge:
+            g.setLeft(min(g.right()-minw+1,g.left()+delta.x()))
+        if edges & Qt.RightEdge:
+            g.setRight(max(g.left()+minw-1,g.right()+delta.x()))
+        if edges & Qt.TopEdge:
+            g.setTop(min(g.bottom()-minh+1,g.top()+delta.y()))
+        if edges & Qt.BottomEdge:
+            g.setBottom(max(g.top()+minh-1,g.bottom()+delta.y()))
+        self.setGeometry(g)
 
     def closeEvent(self,event):
 
@@ -10590,6 +10724,9 @@ class MainWindow(QMainWindow):
 
         super().resizeEvent(event)
 
+        if hasattr(self,"_window_controls"):
+            self._position_window_chrome()
+
         if hasattr(self,"stack"):
 
             if self.stack.currentIndex()==4: QTimer.singleShot(0,self.fit_training_layout)
@@ -10605,6 +10742,26 @@ class MainWindow(QMainWindow):
             if self.stack.currentIndex()==7: QTimer.singleShot(0,self._fit_offers_layout)
 
             QTimer.singleShot(0,self.fit_career_scroll_area)
+
+
+
+    def changeEvent(self,event):
+
+        super().changeEvent(event)
+
+        try:
+
+            if event.type()==QEvent.WindowStateChange:
+
+                ctrl=getattr(self,"_window_controls",None)
+
+                if ctrl is not None: ctrl.sync_buttons()
+
+                self._position_window_chrome()
+
+        except Exception:
+
+            pass
 
 
 
@@ -12924,7 +13081,7 @@ class MainWindow(QMainWindow):
 
         header=QFrame(); header.setObjectName("GlobalClubHeader"); header.setMinimumHeight(100); header.setMaximumHeight(132); header.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed); self.global_header=header
 
-        top=QHBoxLayout(header); top.setContentsMargins(16,10,34,10); top.setSpacing(12)
+        top=QHBoxLayout(header); top.setContentsMargins(16,10,152,10); top.setSpacing(12)
 
         self.header_accent=QFrame(); self.header_accent.setFixedWidth(5); self.header_accent.setStyleSheet("background:#1f8a4d;border-radius:3px;"); top.addWidget(self.header_accent)
 
@@ -13272,7 +13429,7 @@ class MainWindow(QMainWindow):
             "border:1px solid #31435f;border-radius:22px;}")
         panel_glow=QGraphicsDropShadowEffect(); panel_glow.setBlurRadius(46); panel_glow.setOffset(0,10)
         panel_glow.setColor(QColor(40,140,255,80)); menu.setGraphicsEffect(panel_glow)
-        ml=QVBoxLayout(menu); ml.setContentsMargins(26,20,26,16); ml.setSpacing(11)
+        ml=QVBoxLayout(menu); ml.setContentsMargins(26,38,26,16); ml.setSpacing(11)
 
         sec=QLabel("MENU PRINCIPAL"); sec.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:3px;color:#6f7d97;")
         ml.addWidget(sec)
@@ -14681,8 +14838,17 @@ class MainWindow(QMainWindow):
 
         """Clic sur la barre de recherche globale -> page RECHERCHE.
 
-        + TUILES JOUEURS EN VUE -> fiche du joueur (retour « joueurs cliquables »)."""
+        + TUILES JOUEURS EN VUE -> fiche du joueur (retour « joueurs cliquables »).
+        + ZONES DE DRAG DE LA FENÊTRE SANS CADRE -> déplacer / double-clic agrandir."""
 
+        try:
+            if obj is not None and obj.property("windowDragArea") and event.type() in (
+                    QEvent.MouseButtonPress,QEvent.MouseButtonDblClick,
+                    QEvent.MouseMove,QEvent.MouseButtonRelease):
+                if self._handle_window_drag_event(event):
+                    return True
+        except Exception:
+            pass
         try:
 
             if hasattr(self,"search_input") and obj is self.search_input and event.type()==QEvent.MouseButtonPress:

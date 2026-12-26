@@ -127,6 +127,24 @@ bouton de sauvegarde crée un point de reprise compacté.
 - Les icônes de navigation, de pages et de gestion restent dessinées en
   vectoriel (aucune dépendance à une police d'icônes externe).
 
+## Immersion totale (fenêtre, listes, logos, couleurs)
+
+- **Fenêtre sans cadre Windows** : la barre de titre et les bordures natives
+  disparaissent au profit de contrôles vectoriels flottants (réduire /
+  agrandir / fermer), d'un glisser-déposer par l'en-tête ou l'accueil, d'un
+  double-clic pour agrandir et de 8 poignées de redimensionnement.
+- **Listes déroulantes maison** (`GameComboBox`) : popup arrondi sans cadre ni
+  ombre Windows, fond et survol cohérents, molette neutralisée pour éviter de
+  changer une tactique par accident en faisant défiler la page.
+- **Dialogues sans cadre** : tous les dialogues du jeu sont déplaçables en
+  glissant leur contenu non interactif ; le nuancier intègre désormais teinte,
+  saturation et lumière (plus de sélecteur de couleur Windows).
+- **Blasons encore plus distincts** : 16 emblèmes, 8 motifs de fond, 4 cadres,
+  4 médaillons, 4 accents, rubans et silhouettes variées ; les clubs par défaut
+  « shield » reçoivent aussi des formes rondes, losanges ou modernes.
+- **Menus et boutons** : contrôles de fenêtre dessinés au trait, états hover /
+  pressed cohérents et repères colorés discrets.
+
 ## Démarrage, création de club et sons du match
 
 - **Ouverture immersive** : logo du studio puis image d'introduction avec
@@ -170,7 +188,7 @@ bouton de sauvegarde crée un point de reprise compacté.
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (107 suites)
+python tests\run_tests.py            # suite complète (108 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
