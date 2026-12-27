@@ -44,7 +44,7 @@ BLOCK = {
 }
 
 STYLE = {
-    "possession": {"poss": 1.06, "pass": 1.006, "atk": 0.998, "def": 0.982},
+    "possession": {"poss": 1.08, "pass": 1.006, "atk": 0.998, "def": 0.982},
     "contre":     {"poss": 0.90, "pass": 0.985, "atk": 1.065, "def": 1.020},
     "pressing":   {"poss": 1.02, "pass": 0.995, "atk": 1.025, "def": 0.985},
     "equilibre":  {"poss": 1.00, "pass": 1.000, "atk": 1.000, "def": 1.000},
@@ -263,7 +263,8 @@ def _possession_weight(team):
     weight = 0.55 + (team["passing"] - 55.0) * 0.006
     weight *= style["poss"]
     weight *= 1.04 if team["pressing"] == "Haut" else 0.97 if team["pressing"] == "Bas" else 1.0
-    weight *= 1.03 if team["tempo"] == "Rapide" else 0.98 if team["tempo"] == "Patient" else 1.0
+    # Tempo patient = équipe qui garde le ballon ; tempo rapide = jeu plus direct.
+    weight *= 1.03 if team["tempo"] == "Patient" else 0.98 if team["tempo"] == "Rapide" else 1.0
     weight *= (1.0 - 0.20 * team["fatigue"])
     weight *= (1.0 + 0.06 * team["momentum"])
     weight *= team["form"]

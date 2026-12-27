@@ -2525,6 +2525,31 @@ class PitchZone(QLabel):
         if self.player_rating is not None: return QColor("#5fae8a") if self.player_rating>=15 else QColor("#9b8cc9")
         return QColor("#3d5674")
 
+    def _fit_player_tile(self,text_w,scale):
+        """Nom + note/forme ajustés à la largeur réelle de la tuile (1360 ou 1600)."""
+        base_px=10+int(round(2*scale))
+        def _font(px):
+            f=QFont("Segoe UI",9,QFont.Bold); f.setPixelSize(int(px)); return f
+        display_name=self.player_label
+        name_px=base_px
+        fm_name=QFontMetrics(_font(name_px))
+        if fm_name.horizontalAdvance(display_name)>text_w and " " in display_name:
+            parts=display_name.split()
+            if len(parts)>1:
+                short_name=f"{parts[0][:1]}. {' '.join(parts[1:])}"
+                if fm_name.horizontalAdvance(short_name)<fm_name.horizontalAdvance(display_name):
+                    display_name=short_name
+        while name_px>8 and QFontMetrics(_font(name_px)).horizontalAdvance(display_name)>text_w:
+            name_px-=1
+        f_name=_font(name_px)
+        note=f"{self.player_rating:.1f}" if self.player_rating is not None else "—"
+        rest=f" · F{self.player_form}" if self.player_form is not None else ""
+        note_px=base_px
+        while note_px>8 and QFontMetrics(_font(note_px)).horizontalAdvance(note+rest)>text_w:
+            note_px-=1
+        f_note=_font(note_px)
+        return display_name,f_name,QFontMetrics(f_name),note,rest,f_note,QFontMetrics(f_note)
+
     def paintEvent(self,event):
         p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         edge=self._edge()
@@ -2572,11 +2597,11 @@ class PitchZone(QLabel):
             p.drawPixmap(kit_rect,self.kit,QRectF(self.kit.rect()))
         text_x=kit_rect.right()+8.0
         text_w=max(24.0,r.right()-9.0-text_x)
-        # polices agrandies : le texte occupe la tuile raccourcie
+        # polices adaptatives : nom et ligne note/forme tiennent dans la tuile
+        # sans ellipse (y compris en 1360x900 où les tuiles sont plus étroites).
         f_pos=QFont("Segoe UI",6,QFont.Bold); f_pos.setPixelSize(8+int(round(scale)))
-        f_name=QFont("Segoe UI",9,QFont.Bold); f_name.setPixelSize(10+int(round(2*scale)))
-        f_note=QFont("Segoe UI",9,QFont.Bold); f_note.setPixelSize(10+int(round(2*scale)))
-        fm_pos=QFontMetrics(f_pos); fm_name=QFontMetrics(f_name); fm_note=QFontMetrics(f_note)
+        display_name,f_name,fm_name,note,rest,f_note,fm_note=self._fit_player_tile(text_w,scale)
+        fm_pos=QFontMetrics(f_pos)
         gap=max(1,int(round(2*scale)))
         l1,l2,l3=fm_pos.height(),fm_name.height(),fm_note.height()
         block=l1+l2+l3+2*gap
@@ -2595,27 +2620,20 @@ class PitchZone(QLabel):
         room=max(10,int(text_w-num_w-(18 if self.player_status else 0)))
         p.drawText(QRectF(text_x,y1,room,l1),Qt.AlignLeft|Qt.AlignVCenter,
                    fm_pos.elidedText(self.position_label.upper(),Qt.ElideRight,room))
-        # ligne 2 : nom (raccourci "P. Nom" si la place manque)
-        display_name=self.player_label
-        if fm_name.horizontalAdvance(display_name)>text_w and " " in display_name:
-            parts=display_name.split()
-            short_name=f"{parts[0][:1]}. {' '.join(parts[1:])}"
-            if fm_name.horizontalAdvance(short_name)<=text_w: display_name=short_name
+        # ligne 2 : nom
         p.setFont(f_name); p.setPen(QColor("#f2f7fd"))
         p.drawText(QRectF(text_x,y2,text_w,l2),Qt.AlignLeft|Qt.AlignVCenter,
                    fm_name.elidedText(display_name,Qt.ElideRight,int(text_w)))
         # ligne 3 : note + forme
-        note=f"{self.player_rating:.1f}" if self.player_rating is not None else "—"
         p.setFont(f_note); p.setPen(edge.lighter(135))
         note_w=fm_note.horizontalAdvance(note)
         p.drawText(QRectF(text_x,y3,note_w+2,l3),Qt.AlignLeft|Qt.AlignVCenter,note)
-        if self.player_form is not None:
-            rest=f"  ·  F{self.player_form}"
-            room2=int(text_w-note_w-4)
-            if room2>14:
+        if rest:
+            room2=max(0,int(text_w-note_w-2))
+            if room2>4:
                 p.setPen(QColor("#9db0c6"))
-                p.drawText(QRectF(text_x+note_w+4,y3,room2,l3),Qt.AlignLeft|Qt.AlignVCenter,
-                           fm_note.elidedText(rest,Qt.ElideRight,room2))
+                p.drawText(QRectF(text_x+note_w+2,y3,room2,l3),Qt.AlignLeft|Qt.AlignVCenter,
+                           fm_note.elidedText(rest,Qt.ElideLeft,room2))
         p.end()
 
     def dragEnterEvent(self,event):

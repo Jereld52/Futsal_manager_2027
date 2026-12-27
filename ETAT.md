@@ -10970,3 +10970,77 @@ Nouveau `tests/test_pitch_tactics.py` :
   - `apercu_transferts_offres.png`, `apercu_transferts_marche.png`,
     `apercu_interface_transferts.png`.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifi?e.
+
+## Annexe IJ - Audit complet : lisibilité, match compact, tactiques adaptatives et robustesse (27/12/2026)
+
+### 1) AUDIT VISUEL NATIF (1600×900, 1360×900, 1360×768, 1280×720, 1920×1080)
+- Les 14 pages et les 25 sous-onglets (Entraînement, Infrastructure, Transferts
+  ×6, Calendrier ×3, Finances ×4, Staff ×2, Compétitions ×5) ont été rendus avec
+  les polices natives puis contrôlés : 0 texte tronqué, 0 débordement horizontal
+  en 1600×900 et 1360×900, aucun défilement vertical sur ces pages.
+  En 1360×768 et 1280×720, le défilement vertical réapparaît proprement et aucun
+  libellé n'est coupé (0 clip sur les 14 pages).
+- Temps mesurés (à chaud) : changement de page 6–60 ms (hors 1er accès),
+  `refresh_all` ~267 ms, `refresh_market_only` ~55 ms, vue EXTÉRIEUR 92 ms,
+  vue INTÉRIEUR 33 ms, VUE 3D 79 ms.
+
+### 2) CENTRE DE MATCH : COMPACT, SANS DÉFILEMENT EN 900p
+- En-tête de match resserré sans sacrifier les badges 66 px ni la lisibilité :
+  score 26 pt, chrono 13 pt, marges/espaces réduits, commentaire plus compact.
+- Nouveau `CompactMatchSplitter` : la hauteur idéale du splitter est bornée à
+  323 px tout en conservant son minimum ; la page tient désormais entièrement en
+  1600×900 et 1360×900 (0 défilement) tout en gardant un défilement propre et
+  des panneaux non écrasés en 1360×768 et 1280×720.
+- Vérifié en live 2D, 3D OpenGL et mode Texte, avec scoreboard 3D, HUD de salle
+  et statistiques visibles jusqu'en bas.
+
+### 3) TUILES TACTIQUES ET VUES INFRASTRUCTURE ADAPTATIVES
+- `PitchZone._fit_player_tile` : le nom est raccourci « P. Nom » puis la police
+  est réduite jusqu'à tenir dans la largeur réelle de la tuile (min 8 px) ; la
+  ligne `note · forme` utilise une seule espace et s'ajuste de la même façon.
+  Résultat : en 1360×900, « A. Guérin », « S. Fontaine », « 15.7 · F15 » sont
+  entiers (plus de « Manolis ... » ni de « 17.1 · ... »).
+- `FacilityArenaView.arena_caption` : la légende `TRIBUNES • NIVEAU x/8 • …`
+  réduit sa police (6–12 px) pour tenir dans la largeur disponible ; plus de
+  « 5 S… » en 1360×900.
+
+### 4) DIRECTION SPORTIVE ET PETITS LIBELLÉS
+- KPI répartis 5/3/5/3 (budget, points, bilan, effectif) : les 4 tuiles gardent
+  tous leurs libellés entiers de 1280×720 à 1920×1080.
+- Bouton d'entraînement « APPLIQUER » (infobulle explicite), titre calendrier
+  « CALENDRIER • SAISON », carte académie « Partenariat local » : plus aucune
+  coupure en 1280×720.
+
+### 5) MOTEUR DE MATCH : STYLE POSSESSION ET TEMPO
+- `STYLE["possession"]["poss"]` porté à 1,08 et tempo `Patient` = 1,03 (au lieu
+  de 0,98) / `Rapide` = 0,98 : le style Possession + tempo Patient contrôle
+  désormais ≥ 52 % du ballon face à un profil équilibré, tandis que Contre
+  laisse le ballon (48,9 %) et Pressing/Powerplay restent équilibrés.
+- `tests/audit_tactics_realism.py` : **RESULT: ALL OK** (facteurs, 400 matchs
+  par preset, formations, mentalités, rythme/pressing, cartons, buts).
+
+### 6) AUDITS ET SIMULATIONS COMPLÉMENTAIRES
+- `audit_deep.py` (3 changements de club + faillite forcée) : ALL OK.
+- `audit_gameplay.py` (6 divisions, 120 jours, classements/effectifs/coupe/
+  finances/messages) : ALL OK, 0 erreur.
+- `audit_training_soak.py` (60 jours) : ALL OK.
+- `sim_season_difficulties.py` (saison complète Facile/Normal/Difficile) :
+  ALL OK, 3 fins de saison propres, 0 erreur.
+- `sim_career10.py` (carrière depuis la Ligue 6, 9 saisons jouées jusqu'à la
+  fin, sauvegardes de saison, transferts, infrastructure, académie) :
+  RUN TERMINE, 0 erreur, `error.log` 0 octet.
+- `scan_conn_leak.py` : 0 fonction à revoir (scans compatibles BOM UTF-8) ;
+  `scan_nplusone.py` exécuté (146 boucles signalées, aucune bloquante).
+- `tests/test_final_polish_audit.py` ajouté (moteur possession/tempo, tuile
+  tactique adaptative, légende tribunes, KPI 1360, match sans scroll en 900p
+  et scroll propre en 768p).
+
+### 7) TESTS ET LIVRAISON
+- Suite complète : **120 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_ui_dashboard.png`, `apercu_dashboard_complex_mini.png`,
+  `apercu_tactiques_1600.png`, `apercu_tactiques_1366.png`,
+  `apercu_infra_interieur_page.png`, `apercu_match_2d.png`,
+  `apercu_match_3d.png`, plus les captures de la passe précédente.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.

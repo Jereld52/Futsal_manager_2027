@@ -4,7 +4,7 @@ ligne (pattern N+1) avec contexte de fonction et nb de lignes de boucle."""
 import ast
 
 SRC = r"C:\FM2027V2\app.py"
-src = open(SRC, encoding="utf-8").read()
+src = open(SRC, encoding="utf-8-sig").read()
 tree = ast.parse(src)
 
 def func_of(node):

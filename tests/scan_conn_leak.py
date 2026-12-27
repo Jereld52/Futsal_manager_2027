@@ -4,7 +4,7 @@ ferment pas toujours la connexion (fuites -> verrous 'database is locked')."""
 import ast, sys
 
 SRC = r"C:\FM2027V2\app.py"
-src = open(SRC, encoding="utf-8").read()
+src = open(SRC, encoding="utf-8-sig").read()
 tree = ast.parse(src)
 
 rows = []

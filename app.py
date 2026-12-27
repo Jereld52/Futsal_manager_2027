@@ -5665,6 +5665,15 @@ class ResponsivePageStack(QStackedWidget):
 
 
 
+class CompactMatchSplitter(QSplitter):
+    """Splitter du centre de match : garde une hauteur minimale saine mais
+    n'impose pas sa hauteur idéale (392 px) qui faisait défiler la page en 900p."""
+
+    def sizeHint(self):
+        base = super().sizeHint()
+        return QSize(base.width(), min(base.height(), 323))
+
+
 class ResponsiveScrollContent(QWidget):
 
     """Size the career scroller from the visible page, not the widest/tallest hidden one."""
@@ -6027,7 +6036,7 @@ ACADEMY_DETECTION_SEASON_LIMIT=2
 ACADEMY_DEV_PROJECTS={
     "school":{"label":"École de football","costs":(0,45000,90000,160000),
               "effect":"+5 % de progression des jeunes par niveau"},
-    "local":{"label":"Partenariat clubs locaux","costs":(0,30000,70000,120000),
+    "local":{"label":"Partenariat local","costs":(0,30000,70000,120000),
              "effect":"+2 détection et +3 % de progression par niveau"},
     "foreign":{"label":"Partenariat étranger","costs":(0,90000,180000,300000),
                "effect":"+4 détection, +3 % de progression, prospects étrangers"},
@@ -7378,7 +7387,15 @@ class FacilityArenaView(QWidget):
 
         return QRectF(bounds.center().x()-court_w/2,bounds.center().y()-court_h/2,court_w,court_h)
 
-
+    def arena_caption(self,arena,rows_end,rows_side,w,h):
+        """Légende des tribunes ajustée à la largeur réelle (jamais tronquée)."""
+        label=f"TRIBUNES  •  NIVEAU {arena}/8  •  {rows_end} RANGÉES DERRIÈRE LES BUTS"
+        if rows_side: label+=f"  •  {rows_side} SUR LES CÔTÉS"
+        cap_avail=max(80,int(w*.68))
+        cap_px=max(6,int(min(h*.026,12)))
+        while cap_px>6 and QFontMetrics(QFont("Segoe UI",cap_px,QFont.Bold)).horizontalAdvance(label)>cap_avail:
+            cap_px-=1
+        return label,QFont("Segoe UI",cap_px,QFont.Bold),cap_avail
 
     def _tribune(self,painter,rect,row_depth,horizontal,seat_palette,fill,seed,label_base="A",front_at_end=True):
         """Tribune premium vue de dessus : gradins dégradés, escaliers, sièges
@@ -7935,12 +7952,11 @@ class FacilityArenaView(QWidget):
 
 
 
-        p.setPen(QColor("#b6c6d8")); p.setFont(QFont("Segoe UI",max(6,int(min(h*.026,12))),QFont.Bold))
-        label=f"TRIBUNES  •  NIVEAU {arena}/8  •  {rows_end} RANGÉES DERRIÈRE LES BUTS"
-        if rows_side: label+=f"  •  {rows_side} SUR LES CÔTÉS"
+        label,cap_font,cap_avail=self.arena_caption(arena,rows_end,rows_side,w,h)
+        p.setPen(QColor("#b6c6d8")); p.setFont(cap_font)
         cap_y=max(r.top()+h*.032,hall.top()-h*.066)
         p.drawText(QRectF(w*.16,cap_y,w*.68,h*.042),Qt.AlignHCenter|Qt.AlignBottom,
-                   p.fontMetrics().elidedText(label,Qt.ElideRight,int(w*.66)))
+                   QFontMetrics(cap_font).elidedText(label,Qt.ElideRight,cap_avail))
         p.setPen(QColor("#8fa0b5")); p.setFont(QFont("Segoe UI",max(5,int(min(h*.023,10))),QFont.Bold))
         p.drawText(QRectF(hall.left()-w*.04,hall.bottom()+h*.010,hall.width()+w*.08,h*.036),Qt.AlignHCenter|Qt.AlignTop,
                    f"TERRAIN 40 × 20 M   •   {capacity:,} PLACES   •   {int(round(fill*100))} % DE REMPLISSAGE".replace(","," "))
@@ -17325,10 +17341,10 @@ class MainWindow(QMainWindow):
             sub.setWordWrap(False)
             box.addWidget(cap); box.addWidget(val); box.addWidget(sub)
             stats_row.addWidget(f,stretch); return f,val,sub
-        self.stat_budget,_,_=dash_stat("Budget","250 000 €","Trésorerie du club",2)
-        self.stat_points,_,_=dash_stat("Points","0","Championnat",1)
-        self.stat_record,_,_=dash_stat("Bilan","0V • 0N • 0D","Matchs disputés",2)
-        self.stat_players,_,_=dash_stat("Effectif","10","Sous contrat",1)
+        self.stat_budget,_,_=dash_stat("Budget","250 000 €","Trésorerie du club",5)
+        self.stat_points,_,_=dash_stat("Points","0","Championnat",3)
+        self.stat_record,_,_=dash_stat("Bilan","0V • 0N • 0D","Matchs disputés",5)
+        self.stat_players,_,_=dash_stat("Effectif","10","Sous contrat",3)
         hero_cols=QHBoxLayout(); hero_cols.setSpacing(10); hero_cols.setContentsMargins(0,0,0,0)
         hero_left=QVBoxLayout(); hero_left.setSpacing(4); hero_left.setContentsMargins(0,0,0,0)
         hero_left.addWidget(climate); hero_left.addLayout(stats_row)
@@ -19656,11 +19672,11 @@ class MainWindow(QMainWindow):
 
         fixture = QFrame(); fixture.setObjectName("FixtureCard")
 
-        fl = QVBoxLayout(fixture); fl.setContentsMargins(16,7,16,8); fl.setSpacing(5)
+        fl = QVBoxLayout(fixture); fl.setContentsMargins(16,3,16,2); fl.setSpacing(3)
 
         top = QHBoxLayout()
 
-        self.match_phase = QLabel("AVANT-MATCH"); self.match_phase.setStyleSheet("background:#241d3d;border:1px solid #4d3a7d;border-radius:9px;color:#d0b4ff;font-weight:900;letter-spacing:1px;padding:4px 10px;")
+        self.match_phase = QLabel("AVANT-MATCH"); self.match_phase.setStyleSheet("background:#241d3d;border:1px solid #4d3a7d;border-radius:9px;color:#d0b4ff;font-weight:900;letter-spacing:1px;padding:2px 9px;")
 
         self.matchday_meta_label = QLabel("CHAMPIONNAT • JOURNÉE —"); self.matchday_meta_label.setObjectName("Muted")
 
@@ -19682,9 +19698,9 @@ class MainWindow(QMainWindow):
 
         self.match_home_badge = QLabel(); self.match_home_badge.setFixedSize(66,66); self.match_home_badge.setAlignment(Qt.AlignCenter)
 
-        self.match_home_label = QLabel("VOTRE CLUB"); self.match_home_label.setWordWrap(True); self.match_home_label.setAlignment(Qt.AlignCenter); self.match_home_label.setStyleSheet("font-size:11pt;font-weight:800;")
+        self.match_home_label = QLabel("VOTRE CLUB"); self.match_home_label.setWordWrap(True); self.match_home_label.setAlignment(Qt.AlignCenter); self.match_home_label.setStyleSheet("font-size:10.5pt;font-weight:800;")
 
-        home_box = QVBoxLayout(); home_box.setSpacing(4); home_box.addWidget(self.match_home_badge,0,Qt.AlignCenter); home_box.addWidget(self.match_home_label)
+        home_box = QVBoxLayout(); home_box.setSpacing(2); home_box.addWidget(self.match_home_badge,0,Qt.AlignCenter); home_box.addWidget(self.match_home_label)
 
         matchup.addLayout(home_box,2)
 
@@ -19692,9 +19708,9 @@ class MainWindow(QMainWindow):
 
         center = QVBoxLayout(); center.setSpacing(2)
 
-        self.score_label = QLabel("0  —  0"); self.score_label.setAlignment(Qt.AlignCenter); self.score_label.setStyleSheet("font-size:30pt;font-weight:1000;color:#ffffff;letter-spacing:2px;")
+        self.score_label = QLabel("0  —  0"); self.score_label.setAlignment(Qt.AlignCenter); self.score_label.setStyleSheet("font-size:26pt;font-weight:1000;color:#ffffff;letter-spacing:2px;")
 
-        self.clock_label = QLabel("00:00"); self.clock_label.setAlignment(Qt.AlignCenter); self.clock_label.setStyleSheet("font-size:15pt;color:#b4a0ff;font-weight:900;")
+        self.clock_label = QLabel("00:00"); self.clock_label.setAlignment(Qt.AlignCenter); self.clock_label.setStyleSheet("font-size:13pt;color:#b4a0ff;font-weight:900;")
 
         center.addWidget(self.score_label); center.addWidget(self.clock_label)
 
@@ -19704,9 +19720,9 @@ class MainWindow(QMainWindow):
 
         self.match_away_badge = QLabel(); self.match_away_badge.setFixedSize(66,66); self.match_away_badge.setAlignment(Qt.AlignCenter)
 
-        self.match_away_label = QLabel("ADVERSAIRE"); self.match_away_label.setWordWrap(True); self.match_away_label.setAlignment(Qt.AlignCenter); self.match_away_label.setStyleSheet("font-size:11pt;font-weight:800;")
+        self.match_away_label = QLabel("ADVERSAIRE"); self.match_away_label.setWordWrap(True); self.match_away_label.setAlignment(Qt.AlignCenter); self.match_away_label.setStyleSheet("font-size:10.5pt;font-weight:800;")
 
-        away_box = QVBoxLayout(); away_box.setSpacing(4); away_box.addWidget(self.match_away_badge,0,Qt.AlignCenter); away_box.addWidget(self.match_away_label)
+        away_box = QVBoxLayout(); away_box.setSpacing(2); away_box.addWidget(self.match_away_badge,0,Qt.AlignCenter); away_box.addWidget(self.match_away_label)
 
         matchup.addLayout(away_box,2)
 
@@ -19741,7 +19757,7 @@ class MainWindow(QMainWindow):
         self.commentary_label.setAlignment(Qt.AlignCenter)
         self.commentary_label.setStyleSheet(
             "background:#101a2b;border:1px solid #2b3d58;border-left:3px solid #7fb7e8;"
-            "border-radius:8px;padding:5px 10px;color:#dce8f8;font-size:8.5pt;font-weight:700;")
+            "border-radius:8px;padding:2px 10px;color:#dce8f8;font-size:8.5pt;font-weight:700;")
         fl.addWidget(self.commentary_label)
 
         self.match_video_report=QLabel("")
@@ -19874,7 +19890,7 @@ class MainWindow(QMainWindow):
 
         # Corps du direct : terrain 2D a gauche ; fil / equipes / stats a droite.
 
-        splitter = QSplitter(Qt.Horizontal); splitter.setChildrenCollapsible(False)
+        splitter = CompactMatchSplitter(Qt.Horizontal); splitter.setChildrenCollapsible(False)
 
         pitch_panel = QFrame(); pitch_panel.setObjectName("Panel"); pp = QVBoxLayout(pitch_panel); pp.setContentsMargins(8,8,8,8); pp.setSpacing(4)
 
@@ -22140,7 +22156,7 @@ class MainWindow(QMainWindow):
         self.training_preset_combo.addItem("Récupération","recovery")
         self.training_preset_combo.addItem("Bloc intensif","intense")
         actions.addWidget(self.training_preset_combo)
-        self.training_auto_btn=QPushButton("APPLIQUER LE MODÈLE"); self.training_auto_btn.setObjectName("TileButton")
+        self.training_auto_btn=QPushButton("APPLIQUER"); self.training_auto_btn.setToolTip("Appliquer le modèle d'entraînement sélectionné aux 2 semaines visibles"); self.training_auto_btn.setObjectName("TileButton")
         self.training_auto_btn.setMinimumHeight(34); self.training_auto_btn.clicked.connect(self.apply_training_preset)
         actions.addWidget(self.training_auto_btn)
         self.training_save_btn=QPushButton("ENREGISTRER"); self.training_save_btn.setObjectName("Primary")
@@ -29800,10 +29816,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 trait_txt=scout_hidden_text(p,key,knowledge,scout_acc,getattr(self,"scout_level",0),scout_reports)
                 trait_color="#b8a9d9" if trait_txt!="—" else "#6a7690"
             lab=QLabel(HIDDEN_TRAIT_LABELS[key]); lab.setStyleSheet("font-size:8pt;font-weight:700;color:#d9e2f0;")
+            lab.setMinimumWidth(0); lab.setWordWrap(True); lab.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
             val=QLabel(trait_txt); val.setStyleSheet(f"font-size:8.5pt;font-weight:900;color:{trait_color};")
+            val.setMinimumWidth(0); val.setWordWrap(True); val.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+            val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
             val.setToolTip("Attribut caché : il influence le match (sang-froid, fautes, fatigue, blessures, grands rendez-vous) mais n'est jamais affiché en chiffres. Un recruteur faible peut se tromper.")
-            row=QHBoxLayout(); row.setSpacing(6); row.addWidget(lab); row.addStretch(); row.addWidget(val)
-            wrap=QWidget(); wrap.setLayout(row); traits_grid.addWidget(wrap,index//3,index%3)
+            row=QHBoxLayout(); row.setSpacing(6); row.addWidget(lab,1); row.addWidget(val,1)
+            wrap=QWidget(); wrap.setMinimumWidth(0); wrap.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            wrap.setLayout(row); traits_grid.addWidget(wrap,index//3,index%3)
+        for _col in range(3): traits_grid.setColumnStretch(_col,1)
         tf.addLayout(traits_grid)
         conf_text=("STAFF INTERNE  •  évaluation fiable" if is_own else
                    scout_confidence_line(knowledge,scout_acc,getattr(self,"scout_level",0),scout_reports,is_own,kind="level",p=p))
@@ -36336,7 +36357,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             else:
 
-                self.fixture_title_label.setText("CALENDRIER DE LA SAISON")
+                self.fixture_title_label.setText("CALENDRIER • SAISON")
 
             latest_match_report=next((match for match in matches if match["report"] and str(match["fixture_type"] or "championship")!="friendly"),None)
 

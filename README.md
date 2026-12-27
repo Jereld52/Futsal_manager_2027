@@ -373,10 +373,40 @@ bouton de sauvegarde crée un point de reprise compacté.
   pressed cohérents, transitions de page adoucies et colonnes du mercato
   lisibles même avec un ancien en-tête mémorisé.
 
+## Audit final : lisibilité, match compact et fluidité (27/12/2026)
+
+- **Centre de match sans défilement en 900p** : en-tête de match compact (score
+  26 pt, badges 66 px conservés, marges/commentaire resserrés) et splitter
+  `CompactMatchSplitter` (hauteur idéale bornée à 323 px, minimum respecté) :
+  la page tient intégralement en 1600×900 et 1360×900, tout en gardant un
+  défilement propre et des panneaux lisibles en 1360×768 et 1280×720.
+- **Tuiles tactiques adaptatives** : le nom du joueur (raccourci « P. Nom » puis
+  police ajustée) et la ligne `note · forme` s'adaptent à la largeur réelle de
+  la tuile — plus d'ellipse « Manolis ... » ou « 17.1 · ... » en 1360×900.
+- **Légende des tribunes** : la ligne `TRIBUNES • NIVEAU x/8 • …` réduit sa
+  police pour rester entière en 1360×900 (plus de « 5 S… »).
+- **KPI Direction sportive** : répartition 5/3/5/3 (budget, points, bilan,
+  effectif) et libellés compacts : aucun texte tronqué de 1280×720 à 1920×1080.
+- **Moteur de match** : style `Possession` (1,08) + tempo `Patient` (1,03)
+  contrôlent réellement le ballon (≥ 52 % contre un profil équilibré), tempo
+  `Rapide` plus direct ; audit de réalisme des tactiques 100 % OK.
+- **Petits libellés** : bouton d'entraînement « APPLIQUER » avec infobulle,
+  en-tête calendrier « CALENDRIER • SAISON », carte académie « Partenariat
+  local » — aucune coupure en 1280×720.
+- **Audits complémentaires passés** : audit profond (3 changements de club +
+  faillite forcée), audit de jeu 6 divisions sur 120 jours, soak entraînement
+  60 jours, réalisme tactique (400 matchs par preset), saison complète par
+  difficulté (Facile/Normal/Difficile), simulation de carrière 9 saisons depuis
+  la Ligue 6, scans connexions SQL (0 fuite), 14 pages et 25 sous-onglets sans
+  troncature en 1600×900 et 1360×900.
+- Nouveau test enregistré `tests/test_final_polish_audit.py` (moteur possession,
+  tuile tactique, légende tribunes, KPI 1360, match sans scroll 900p / scroll
+  propre 768p).
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (119 suites)
+python tests\run_tests.py            # suite complète (120 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
