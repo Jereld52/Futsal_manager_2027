@@ -50,7 +50,7 @@ w=app.MainWindow(); w.show(); app.QApplication.processEvents()
 
 assert hasattr(w,"transfer_history_table"), "table historique absente"
 assert hasattr(w,"history_season_filter"), "filtre saison absent"
-assert w.mercato_tabs.count()==6 and w.mercato_tabs.tabText(4)=="HISTORIQUE", w.mercato_tabs.tabText(4)
+assert w.mercato_tabs.count()==7 and w.mercato_tabs.tabText(4)=="HISTORIQUE", w.mercato_tabs.tabText(4)
 
 # 1) Construction forcee (onglet non courant) -> rempli
 w.refresh_transfer_history(force=True)

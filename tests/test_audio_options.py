@@ -38,6 +38,51 @@ try:
     assert open(os.path.join(audio_dir, "version.txt"), encoding="ascii").read().strip() == str(AUDIO_VERSION)
     assert os.path.getsize(os.path.join(audio_dir, "goal.wav")) > 100_000
     assert os.path.getsize(os.path.join(audio_dir, "crowd.wav")) > 150_000
+    # Synthèse enrichie : 44,1 kHz, foule/but/applaudissements en stéréo et durées généreuses.
+    import wave as _wave
+    for _name, _ch, _min_dur in (("crowd.wav", 2, 5.0), ("goal.wav", 2, 5.0),
+                                 ("applause.wav", 2, 2.0), ("whistle.wav", 1, 0.6),
+                                 ("buzzer.wav", 1, 0.9), ("shot.wav", 1, 0.2),
+                                 ("save.wav", 1, 0.3)):
+        _wf = _wave.open(os.path.join(audio_dir, _name), "rb")
+        try:
+            assert _wf.getframerate() == 44100, (_name, _wf.getframerate())
+            assert _wf.getnchannels() == _ch, (_name, _wf.getnchannels())
+            assert _wf.getnframes() / 44100.0 >= _min_dur, (_name, _wf.getnframes())
+        finally:
+            _wf.close()
+    assert AUDIO_VERSION >= 4, AUDIO_VERSION
+    # v4 : timbres retravailles (anti-DC, stereo large, boucle sans raccord)
+    import array as _array, math as _math
+    def _wav_stats(_path):
+        _wf = _wave.open(_path, "rb")
+        try:
+            _ch = _wf.getnchannels(); _n = _wf.getnframes()
+            _raw = _wf.readframes(_n)
+        finally:
+            _wf.close()
+        _arr = _array.array("h"); _arr.frombytes(_raw)
+        if _ch == 2:
+            _l = _arr[0::2]; _r = _arr[1::2]
+        else:
+            _l = _arr; _r = _arr
+        _peak = max(max(abs(v) for v in _l), max(abs(v) for v in _r)) / 32767.0
+        _stepn = max(1, len(_l) // 4000)
+        _ls = _l[::_stepn]; _rs = _r[::_stepn]
+        _rms = _math.sqrt(sum(float(v) * v for v in _ls) / max(1, len(_ls))) / 32767.0
+        _dc = abs(sum(_ls) / max(1, len(_ls))) / 32767.0
+        _diff = _math.sqrt(sum((float(a) - float(b)) ** 2 for a, b in zip(_ls, _rs)) / max(1, len(_ls))) / 32767.0
+        return _peak, _rms, _dc, _diff, _ch, _l, _r
+    for _name, _min_rms in (("whistle", 0.15), ("buzzer", 0.15), ("shot", 0.03),
+                            ("save", 0.03), ("goal", 0.08), ("crowd", 0.08), ("applause", 0.06)):
+        _peak, _rms, _dc, _diff, _ch, _l, _r = _wav_stats(os.path.join(audio_dir, _name + ".wav"))
+        assert 0.60 <= _peak <= 0.995, (_name, _peak)
+        assert _rms >= _min_rms, (_name, _rms)
+        assert _dc <= 0.012, (_name, _dc)
+        if _ch == 2:
+            assert _diff >= 0.025, (_name, _diff)
+    _cst = _wav_stats(os.path.join(audio_dir, "crowd.wav"))
+    assert abs(_cst[5][0] - _cst[5][-1]) <= 2 and abs(_cst[6][0] - _cst[6][-1]) <= 2, "boucle foule sans raccord"
     assert sound.can_play("goal") and sound.can_play("crowd") and sound.can_play("whistle")
     sound.set_options(crowd_enabled=False)
     assert not sound.can_play("crowd") and not sound.can_play("applause") and sound.can_play("goal")
@@ -54,7 +99,7 @@ try:
 finally:
     if old_no_audio is not None: os.environ["FM2027_NO_AUDIO"] = old_no_audio
     if old_platform is not None: os.environ["QT_QPA_PLATFORM"] = old_platform
-print("1) sons locaux : 7 WAV + version", AUDIO_VERSION, "| catégories activables séparément")
+print("1) sons locaux : 10 WAV + version", AUDIO_VERSION, "| catégories activables séparément")
 
 # 2) Options par défaut : les nouveaux réglages audio existent.
 defaults = app.load_game_options()

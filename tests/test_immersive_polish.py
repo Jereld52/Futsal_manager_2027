@@ -28,7 +28,7 @@ try:
     app.init_db(fresh_universe=True, selected_division=2,
                 identity={"name": "Horizon Futsal", "arena_name": "Arena Horizon",
                           "color1": "#2f6fed", "color2": "#14171f", "division": 2})
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import Qt, QPoint
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import QApplication
     from PySide6.QtTest import QTest
@@ -73,15 +73,20 @@ try:
     assert all("qlineargradient" in st for st in role_styles)
     assert len(set(role_styles)) == 5, "chaque poste a sa couleur"
     assert w.player_panel.objectName() == "PlayerPanel" and "qlineargradient" in w.player_panel.styleSheet()
-    assert w.player_avatar.width() >= 64
+    assert w.player_avatar.width() >= 56
     assert w.roster_table.updatesEnabled() and w.roster_table.isSortingEnabled()
-    bar_styles = set()
+    # Refonte Effectif : plus de barres de stats au-dessus du menu ; une barre
+    # compacte SOUS le tableau affiche niveau + potentiel en étoiles.
+    assert not getattr(w, "player_bars", {}), "anciennes barres de stats encore présentes"
+    page = w.stack.currentWidget()
+    assert w.player_panel.mapTo(page, QPoint(0, 0)).y() > w.roster_table.mapTo(page, QPoint(0, 0)).y()
+    lvl_stars = set(); pot_stars = set()
     for row in range(min(6, w.roster_table.rowCount())):
         w.roster_table.setCurrentCell(row, 2); w.update_player_panel(row); q.processEvents()
-        bar_styles.add(w.player_bars["technique"].styleSheet())
-    assert len(bar_styles) >= 2, "barres colorées selon la valeur"
-    assert "qlineargradient" in next(iter(bar_styles))
-    print("3) Effectif : puces de poste colorées, fiche express en dégradé, barres dynamiques, remplissage groupé")
+        lvl_stars.add(w.player_stars._stars); pot_stars.add(w.player_potential_stars._stars)
+        assert not w.player_panel.findChildren(app.QProgressBar)
+    assert len(lvl_stars) >= 2 and len(pot_stars) >= 2, (lvl_stars, pot_stars)
+    print("3) Effectif : puces de poste colorées, barre de sélection sous le tableau, étoiles NIV/POT dynamiques")
 
     # ---------------------------------------------------------------- 4) Tactiques
     w.show_page(2); QTest.qWait(80); q.processEvents()

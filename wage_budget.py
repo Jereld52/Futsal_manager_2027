@@ -77,8 +77,8 @@ def player_bill(conn):
     return int(row["s"] or 0)
 
 
-def _staff_salary(host, level, base):
-    return int(round(float(base) * (1 + 0.15 * (max(1, min(5, int(level))) - 1)) / 50.0)) * 50
+def _staff_salary(host, level, base, scale=1.0):
+    return int(round(float(base) * float(scale) * (1 + 0.15 * (max(1, min(5, int(level))) - 1)) / 50.0)) * 50
 
 
 def staff_bill(host, conn, hire_key=None, level_key=None, level=None):
@@ -89,6 +89,10 @@ def staff_bill(host, conn, hire_key=None, level_key=None, level=None):
     """
     total = 0
     comptable_level = None
+    try:
+        _scale = host._staff_division_scale(conn)
+    except Exception:
+        _scale = 1.0
     for key, base in host.STAFF_BASE_SALARY.items():
         row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         hired = bool(row and str(row["value"]) == "1")
@@ -98,14 +102,14 @@ def staff_bill(host, conn, hire_key=None, level_key=None, level=None):
             continue
         lv = int(level) if (level_key == key and level is not None) else host.staff_level(conn, key)
         lv = max(1, min(5, lv))
-        total += _staff_salary(host, lv, base)
+        total += _staff_salary(host, lv, base, _scale)
         if key == "comptable_hired":
             comptable_level = lv
     if comptable_level is None and hire_key == "comptable_hired":
         comptable_level = 1
     discount = 1.0
     if comptable_level:
-        discount = 1.0 - min(0.12, 0.04 + 0.02 * (comptable_level - 1))
+        discount = 1.0 - min(0.13, 0.05 + 0.02 * (comptable_level - 1))
     return int(round(total * discount / 50.0)) * 50
 
 

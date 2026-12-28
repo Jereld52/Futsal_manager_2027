@@ -32,6 +32,8 @@ app.SAVE_DIR = os.path.join(TMP, "saves")
 app.DEFAULT_DB_PATH = os.path.join(TMP, "default.db")
 app.DATA_DIR = TMP
 app.BASE_DIR = TMP
+app.OPTIONS_FILE = os.path.join(TMP, "game_options.json")
+app.ROSTER_COLS_FILE = os.path.join(TMP, "roster_columns.json")
 q = QApplication.instance() or QApplication([])
 q.setStyleSheet(app.style_for_theme("Nuit violette"))
 app.QDialog.exec = lambda self, *a, **k: 1

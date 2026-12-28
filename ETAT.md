@@ -11044,3 +11044,2753 @@ Nouveau `tests/test_pitch_tactics.py` :
   `apercu_infra_interieur_page.png`, `apercu_match_2d.png`,
   `apercu_match_3d.png`, plus les captures de la passe précédente.
 - Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IK - Fiche joueur repensée, sons de salle v3 et rendu 3D enrichi (27/12/2026)
+
+### 1) FICHE JOUEUR : RADAR, JAUGES ET HAUTEUR ADAPTATIVE
+- **Hauteur automatique par onglet** : la fenêtre s'ajuste au contenu réel
+  (PROFIL ≈ 570 px, ATTRIBUTS ≈ 510, STATISTIQUES ≈ 455, CARRIÈRE ≈ 385,
+  GESTION ≈ 360) au lieu d'un grand cadre fixe à 760 px : plus de grands vides.
+- **Bandeau d'identité** : liseré gauche coloré selon le poste (gardien or,
+  défenseur bleu, ailier vert, pivot orange, universel violet) et dégradé
+  profond ; portrait, étoiles niveau/potentiel, postes et forme conservés.
+- **PROFIL** : carte `FORME & DISPONIBILITÉ` avec 6 jauges dégradées (forme,
+  moral, endurance, polyvalence, niveau, potentiel) et carte `PROFIL DE JEU`
+  avec un **radar 6 axes** QPainter (grille, polygone dégradé, points, libellés
+  + valeurs autour sans chevauchement).
+- **ATTRIBUTS** : barres de progression colorées par attribut dans les 3
+  groupes ; `MENTAL CACHÉ` transformé en cartes lisibles (libellé + indice)
+  adaptatives sans débordement horizontal.
+- **STATISTIQUES** : compétition + forme récente, tuiles détaillées et nouvelle
+  section `RENDEMENT DE LA SAISON` (note moyenne, passes réussies, tirs cadrés,
+  buts/match) en jauges ; placeholder de scouting si statistiques masquées.
+- **GESTION** : tuiles contrat/salaire/valeur/saison, actions et panneau
+  `CONSEIL DU STAFF` contextuel (fin de contrat, prêt, moral, blessure, joueur
+  libre, etc.).
+
+### 2) SONS DE SALLE V3 (44,1 kHz, STÉRÉO, 100 % SYNTHÈSE LOCALE)
+- `AUDIO_VERSION = 3`, `SAMPLE_RATE = 44100` : régénération automatique des WAV
+  existants. Écriture rapide via `array('h')`.
+- **Foule (`crowd.wav`, 6 s, stéréo)** : grondement grave + murmure médium à
+  modulation lente + couches de voix + souffle aigu + claps épars, fondu croisé
+  de bouclage sans clic. **Applaudissements (`applause.wav`)** : 210 claps
+  répartis en cloche + rugissement de foule.
+- **Sifflet arbitre (`whistle.wav`)** : double tonalité 2,94/3,235 kHz avec
+  harmoniques, trille de pois ~36 Hz, vibrato, souffle filtré et écho de salle.
+- **Buzzer (`buzzer.wav`)** : accord grave saturé (110/165/220/330 Hz), growl,
+  légers battements et réverbération.
+- **Ballon** : frappe (`shot.wav`) avec thump descendant 120→50 Hz, claquement
+  de cuir et queue de salle ; arrêt (`save.wav`) avec claquement de gant, corps
+  de ballon et souffle de foule.
+- **But (`goal.wav`, 5,6 s, stéréo)** : fanfare originale en cuivres (mélodie +
+  harmonie + accord final + tambours), corne de salle, souffle de filet,
+  explosion de foule et 260+180 claps superposés, normalisés sans écrêtage.
+- Ambiance de fond portée à 52 % du volume général ; réglages/catégories
+  (supporteurs, but, effets) inchangés.
+
+### 3) RENDU 3D DU MATCH ENRICHI
+- **Shader** : éclairage principal + contre-jour, reflets spéculaires renforcés
+  sur le parquet, rehaut émissif des couleurs vives (LED/écrans), brouillard de
+  profondeur bleu nuit et léger relèvement gamma.
+- **Parquet** : bordure boisée teintée aux couleurs de la salle, liseré de
+  terrain, zones de 6 m légèrement teintées, emblème central étoilé et anneau
+  doré.
+- **Architecture** : liserés lumineux autour des panneaux LED, garde-corps
+  métalliques, marches d'escalier claires, charpente/poutres de toit, poteaux,
+  bannières verticales et bandeaux lumineux sur les murs latéraux, habillage
+  des bancs de touche.
+- **Public et joueurs** : écharpes colorées pour une partie des spectateurs
+  (surtout tribune basse), liserés de maillot sur les joueurs.
+- **Effets dynamiques** : 6 faisceaux volumétriques de projecteurs (et 2 latéraux
+  si éclairage ≥ 3), double halo du porteur, halo du ballon, éclat de but avec
+  halo radial et rayons animés derrière le popup.
+- **Volume** : ~53 000 sommets statiques (au lieu de ~42 000), rendu OpenGL
+  réel vérifié (gl_ok), 3 caméras (tactique, bord de salle, derrière le but).
+
+### 4) TESTS ET LIVRAISON
+- `tests/test_player_profile_tabs.py` étendu : radar 6 valeurs, contenus
+  répartis, hauteurs compactes, ascenseurs fonctionnels.
+- `tests/test_audio_options.py` étendu : 44,1 kHz, stéréo foule/but/applaud.,
+  durées minimales, version ≥ 3, catégories et lecture.
+- `tests/test_final_polish_audit.py` étendu : faisceaux volumétriques 3D.
+- Tests ciblés : `pitch3d`, `match_polish`, `match_realism_ui`,
+  `match_arena_identity`, `immersive_polish`, `audio_options`, `immersion`,
+  `player_profile_tabs`, `squad_audit`, `final_polish_audit` : PASS.
+- Suite complète : **120 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_fiche_joueur.png`, `apercu_fiche_joueur_profil.png`,
+  `apercu_fiche_joueur_attributs.png`, `apercu_fiche_joueur_statistiques.png`,
+  `apercu_fiche_joueur_carriere.png`, `apercu_fiche_joueur_gestion.png`,
+  `apercu_match_3d.png`, `apercu_match_3d_home.png`, `apercu_match_2d.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IL - Centre de match épuré (27/12/2026)
+
+### 1) BANDEAU DE SCORE SOBRE
+- Ligne haute unique : pastille de phase + compétition/date à gauche, bouton
+  `SON : ON/MUET` à droite (plus de ligne redondante).
+- Bloc central entre les deux blasons (66 px conservés) : score, chrono,
+  contexte (temps effectif / remise en jeu / but) et fine barre de progression
+  (240 px) recentrée sous le chrono au lieu d'une barre pleine largeur.
+- Ligne d'ambiance unique : `salle • affluence` à gauche, `DYNAMIQUE` + barre
+  au centre, `PARTENAIRES • …` à droite.
+- Ticker de commentaire discret (une ligne, liseré gauche bleu nuit) au lieu
+  d'un grand encadré ; le rapport vidéo reste optionnel et masqué par défaut.
+
+### 2) BANDEAU D'ACTION COMPACT (ui_components.MatchActionBanner)
+- Remplacement des 5 cases vides en pointillés par **une seule ligne** :
+  liseré de couleur équipe, libellé du temps fort, détail (buteur, passeur,
+  arrêt…), chrono et score à droite.
+- `sizeHint()` ≈ 30 px (avant ≈ 80 px) ; l'historique complet reste dans
+  l'onglet `FIL DU MATCH` et `commentary_log`.
+- API conservée (`set_teams`, `set_colors`, `set_clock`, `clear`,
+  `animate_action`, `animate_pass`, `push_action`, `rename_last_action`,
+  `entries`, `goal_flash`, `stop_flash`, `stop_animation`) ; flash de but
+  discret (fond et bordure teintés, sans clignotement plein écran).
+
+### 3) BARRE DE CONDUITE ALLÉGÉE
+- Suppression des trois titres colorés (`FLUX DU MATCH`, `VITESSE`, `COACH`)
+  et des séparateurs : les commandes parlent d'elles-mêmes.
+- Vitesses préréglées `1× 2× 4× 8×` (boutons de 34 px, style neutre) ; le
+  curseur caché `match_speed_slider` garde la plage 1–8 pour le moteur et les
+  tests, et `_sync_speed_buttons()` coche la bonne valeur.
+- Ligne 2 discrète : consigne du coach + `OK` + `REMPLACER` + statut, plan
+  tactique à droite.
+
+### 4) PANNEAU DROIT LISIBLE
+- Onglets raccourcis : `FIL DU MATCH`, `COMMENTAIRE`, `ÉQUIPES` (plus de
+  troncature dans 330–400 px).
+- Journaux encadrés sobrement (fond bleu nuit, bordure fine, 8,5 pt).
+- `STATISTIQUES` : 4 barres comparées contrastées (piste plus claire, texte
+  9 px) + 4 compteurs compacts (corners, possession, fautes, cartons) sur une
+  seule rangée ; le tout tient dans le panneau en 1600×900 et 1360×900.
+- Hauteur minimale du splitter fixée à 330 px pour préserver le confort de
+  lecture même en 1360×768 (défilement propre de la page).
+
+### 5) TERRAINS SANS HUD REDONDANT
+- **2D** : `Pitch2DWidget.paintEvent` ne dessine plus la pastille d'action, le
+  badge de phase de construction ni le bandeau salle/affluence/partenaires :
+  le terrain montre le court, les joueurs, le ballon, et conserve le popup but
+  et les phases (avant-match, pause, mi-temps, fin, remise en jeu).
+- **3D** : `Pitch3DOverlay.paintEvent` ne trace plus la puce d'action, le badge
+  de phase, le rappel partenaires en bas à gauche ni le repère caméra (déjà
+  affichés par la page). Sont conservés : mini-scoreboard 3D, carte de salle
+  (niveau, étoiles, affluence), numéros/noms des joueurs, marquages sponsors
+  dans la salle, popup de but et phases de match.
+- La barre de possession au-dessus du terrain est masquée : la possession est
+  lue dans les statistiques du panneau droit.
+
+### 6) TESTS ET LIVRAISON
+- Nouveau test enregistré dans `tests/run_tests.py` :
+  `tests/test_match_center_sober.py` — bandeau d'action ≤ 44 px sans cases
+  vides, API/flash/entrées, terrains 2D/3D sans HUD redondant, vitesses
+  1/2/4/8 et synchro curseur, absence des titres colorés, onglets, statistiques
+  visibles et non tronquées en 1600×900 et 1360×900, aucun défilement en 900p.
+- Suite complète : **121 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_match_3d.png`, `apercu_match_2d.png`,
+  `apercu_match_3d_home.png`, `apercu_ui_dashboard.png`,
+  `apercu_dashboard_complex_mini.png`, `apercu_tactiques_1600.png`,
+  `apercu_tactiques_1366.png`, `apercu_infra_interieur_page.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IM - Mode « moments clés » dans le centre de match (27/12/2026)
+
+### 1) CASE À COCHER MOMENTS CLÉS (app.py)
+- Ajout d'une case `QCheckBox` **MOMENTS CLÉS** dans la barre de conduite
+  (à gauche des vitesses `1× 2× 4× 8×`), style sobre violet (indicateur 14 px,
+  texte passé à `✓  MOMENTS CLÉS` quand elle est cochée) et info-bulle
+  explicative.
+- Préférence persistée dans `game_options.json` (`match_key_moments`, défaut
+  `false`) : elle est conservée d'un match à l'autre et rechargée à l'ouverture.
+- Décochée, le comportement historique est strictement inchangé (vitesses du
+  curseur `1×…8×`).
+
+### 2) ACCÉLÉRATION ENTRE LES TEMPS FORTS
+- Constantes : `KEY_MOMENT_SKIP_MS = 100` (un tick de 20 s toutes les 100 ms,
+  comme le 8×), `KEY_MOMENT_WATCH_MS = 900` (ralenti de lecture),
+  `KEY_MOMENT_WINDOW_S = 3,2` (durée du ralenti en secondes réelles).
+- `match_interval_ms()` retourne l'intervalle d'accélération tant que la case
+  est cochée et que le match est en direct (hors mi-temps, pause de but et
+  `FINIR`) ; `timer`, horloge fluide et libellé de vitesse sont resynchronisés
+  immédiatement au cochage/décochage.
+- Le libellé de vitesse devient `MOMENTS CLÉS  •  ACCÉLÉRÉ` ou
+  `MOMENTS CLÉS  •  RALENTI` (violet doux).
+
+### 3) DÉTECTION DES ACTIONS CHAUDES
+- `log_match_event()` pose un marqueur `_key_signal` dans l'état du match
+  lorsque la catégorie appartient à `KEY_MOMENT_CATEGORIES` :
+  `goal`, `shot` (tir cadré ou manqué), `yellow_card`, `red`, `ten_metre`
+  (10 m), `injury`.
+- À chaque tick de `advance_minute()`, le marqueur est consommé : s'il est
+  présent (hors mi-temps / fin de match), `_activate_key_moment_watch()` ouvre
+  une fenêtre de ralenti de 3,2 s (minuterie mono-shot
+  `_key_moment_watch_timer`), puis `_end_key_moment_watch()` rend la main à
+  l'accélération.
+- Les événements de jeu courant (`pass`, `corner`, `foul`, `turnover`,
+  `interception`, `timeout`, `coach`, `substitution`, `kickoff`…) ne
+  déclenchent pas de ralenti.
+- Coup d'envoi et reprise de seconde période : fenêtre de ralenti initiale
+  (`_reset_key_moment_watch(show_kickoff=True)`).
+- Après un but, le temps bloqué existant (`_slow_for_goal`) s'applique, puis
+  `_resume_after_goal()` ouvre une fenêtre de ralenti avant de reprendre
+  l'accélération ; `FINIR`, la pause, la mi-temps et la fin de match purgent
+  proprement la minuterie.
+
+### 4) TESTS ET LIVRAISON
+- Nouveau test enregistré dans `tests/run_tests.py` :
+  `tests/test_match_key_moments.py` — présence/défaut de la case, option
+  sauvegardée, vitesses du curseur inchangées décochée, accélération
+  (100 ms) cochée, absence de ralenti sur jeu courant, ralenti (900 ms,
+  libellé RALENTI) sur tir/but/carton/10 m/blessure puis reprise ACCÉLÉRÉ,
+  retour aux vitesses du curseur au décochage.
+- Suite complète : **122 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_match_moments_cles.png` (case cochée, libellé RALENTI),
+  `apercu_match_3d.png`, `apercu_match_2d.png`, `apercu_match_3d_home.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IN - Moteur de match : jeu fluide, tactiques/stats et buts construits (27/12/2026)
+
+### 1) MOUVEMENT CONTINU ET BLOC DYNAMIQUE (match_pitch2d.py)
+- Nouvelle cible dynamique par joueur et par image (`_live_target`) : base
+  tactique + glissement compact vers le ballon + rôles (gardien, défenseur,
+  ailier, pivot, universel) + largeur/axe/mentalité/pressing/bloc/style/rythme
+  + courses d'ajustement permanentes (aucun joueur figé, gardien compris).
+- Marquage goal-side de l'adversaire le plus proche pour les défenseurs (force
+  selon placement, position selon défense) ; appels et courses entre les lignes
+  pour ailiers/pivots en possession ; repli du bloc hors possession.
+- Vitesses recalibrées pour un vrai rythme futsal : `PLAYER_SPEED` 0.46 → 0.21
+  (≈ 6–8 m/s, pointes en transition/turnover/duel), `BALL_KICK_SPEED` 1.82 →
+  0.90 (frappe), `BALL_DRIBBLE_SPEED` 0.62 → 0.36, multiplicateurs de sprint
+  adoucis ; inertie, accélération et pas par image restent bornés.
+- Énergie de match : condition + endurance + minutes écoulées (`fatigue_knock`)
+  → `speed_factor`/`accel_factor` ; traits cachés (`work_rate`, `aggression`,
+  `composure`) stockés sur chaque entité visuelle.
+
+### 2) TACTIQUES ET STATS RÉELLEMENT RETRANSCRITES
+- `_aim_slot` : direction d'attaque corrigée en 2e mi-temps (les consignes
+  poussaient auparavant les blocs vers leur propre but après la pause) ; lecture
+  du bloc (`Bas/Médian/Haut`) en défense, du pressing, de la mentalité, du
+  style et du tempo.
+- Corps de `_step` : `deep`/`ball_progress`/repli/flying GK calculés dans le
+  sens d'attaque réel de chaque équipe ; gardien volant (`powerplay` ou
+  formation « Gardien volant ») qui monte comme 5e joueur en possession haute,
+  gardien qui suit le ballon avec anticipation (placement/défense), plongeons
+  conservés.
+- Conduite (`_carrier_target`) : avancée selon dribble/vitesse/énergie/tempo/
+  focus, crochet pour éviter le défenseur proche, consignes individuelles
+  (`dribble`, `power`, `tempo`, `defend`, `long_shot`).
+- Circulation visuelle (`_visual_circulate`) : choix du receveur pondéré par
+  passe/placement/technique/vitesse, démarquage, phase de construction, style,
+  largeur/axe, dernière passe évitée ; vitesse de passe et durée de vol issues
+  de la qualité de passe, du tempo et de la distance ; imprécision latérale
+  (`_pass_scatter`) selon passe/technique/pression ; arc de passe plus bas en
+  passe courte, plus haut en passe longue ; porteur progressant balle au pied.
+- App : `_pitch_sync()` immédiat après consigne coach, retour au plan initial
+  et remplacement en direct pour voir la tactique/le joueur changer sans
+  attendre le tick suivant.
+
+### 3) BUTS CONSTRUITS, PAS APPARUS DE NULLE PART
+- Moteur (`app.py`) : chaque passe réussie mémorise le dernier receveur
+  (`state["last_touch"]`) ; `random_scorer` lui donne un poids ×3,2 pour que
+  le tireur/buteur soit presque toujours le joueur qui vient de recevoir la
+  passe. `note_state` aligne le ballon visuel sur ce dernier receveur.
+- Tir : le tireur nommé (ou le porteur) est l'acteur mis en avant, le ballon
+  part de sa zone vers un angle du but choisi selon finition/composure
+  (15–85 % de la largeur), vitesse de frappe selon finition ; le lock de tir
+  existant est conservé.
+- But : la cible reste l'angle du tir (plus de ballon qui saute au centre),
+  le ballon file au fond des filets, `_goal_flash` dure au moins 2,2 s même en
+  8× (`GOAL_FLASH_MIN_S`) ; le popup 3D/2D et le grand carton « BUT ! » de la
+  page sont retardés de 0,6 s (`GOAL_REVEAL_DELAY_S`, `_goal_celebration_delay`)
+  pour laisser voir le ballon entrer ; étincelles au fond du filet en 3D dès
+  l'impact, confettis/public debout après le reveal, célébration au coin puis
+  remise en jeu au rond central conservée.
+- 3D (`match_pitch3d.py`) : animation d'attente des joueurs (respiration,
+  appuis, bras) pour ne plus jamais avoir de silhouette figée, seuil de course
+  abaissé, popup BUT retardé, impact filet immédiat.
+
+### 4) TESTS ET LIVRAISON
+- Nouveau test enregistré dans `tests/run_tests.py` :
+  `tests/test_match_flow_realism.py` — 10 joueurs en mouvement continu et
+  ballon fluide sans saut ; bloc bas→haut, largeur/axe, rythme Rapide vs
+  Patient ; passe→receveur→tir→but avec angle, ballon au fond, popup retardé,
+  célébration ≥ 2,2 s à 8× ; condition/énergie, précision de passe, avancée
+  selon dribble/consigne individuelle ; gardiens du bon côté en 1re/2e
+  mi-temps ; consigne coach répercutée, dernier receveur favori, passes
+  mémorisées, popup BUT différé dans la fenêtre réelle.
+- Suite complète : **123 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_match_3d_but.png` (but en cours, popup retardé),
+  `apercu_match_3d_jeu.png` (jeu fluide à 2×), `apercu_match_3d.png`,
+  `apercu_match_2d.png`, `apercu_match_3d_home.png`,
+  `apercu_match_moments_cles.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IO - Vue 3D du match : anti-aliasing, modélisation et ambiance (27/12/2026)
+
+### 1) ANTI-ALIASING ET NETTETÉ
+- Constat : le contexte QOpenGLWidget de la machine renvoie `samples() == 0`
+  malgré `QSurfaceFormat.setSamples(4)` (et `hasOpenGLFramebufferBlit` faux
+  hors contexte) ; les arêtes restaient crénelées.
+- Solution robuste : **super-échantillonnage par FBO** dans
+  `Pitch3DView.paintGL` — rendu de la scène dans un `QOpenGLFramebufferObject`
+  RGBA8 + profondeur à l'échelle 2× (≤ 1,2 Mpx), 1,5× (≤ 3 Mpx) ou 1,25×,
+  puis réduction lissée vers le FBO du widget via `QOpenGLTextureBlitter`
+  (`OriginBottomLeft`). Repli automatique sur le rendu direct si FBO/blitter
+  indisponible. `samples(4)` reste demandé au format du widget.
+- **Normales lissées** : nouvelles primitives `_MeshBuilder.add_tri_n` /
+  `add_quad_n` ; `add_sphere` (paramètre `panel_phase` pour le roulement du
+  ballon), `add_limb` et `add_cylinder` émettent désormais une normale par
+  sommet au lieu d'une normale plate par face — têtes, bras, jambes, torse,
+  ballon et spectateurs ne sont plus facettés.
+
+### 2) JOUEURS ET BALLON PLUS MODÉLISÉS
+- `_add_player` enrichi : morphologie par poste (Pivot 1,045×/1,085× large,
+  Ailier 0,975×/0,925×, Gardien 1,035×/1,055× avec gants et manches longues,
+  Défenseur 1,02×/1,04×) ; torse en deux volumes galbés, col, ceinture, short
+  avec bande, chaussettes à bande club, semelles, crampons, mains modelées,
+  oreilles, chevelure en deux volumes (calotte + mèche), brassard capitaine
+  doré, crampons dorés/rouges pour les joueurs aux attributs élevés.
+- Animation : inclinaison du buste en course, fréquence de foulée liée à la
+  vitesse, énergie de match (condition/endurance) dans l'amplitude, respiration
+  et appuis à l'arrêt, gardien en garde bras ouverts, frappe, plongeon,
+  célébration ; double ombre portée (pénombre + cœur).
+- Ballon : sphère 12×8 lissée, motif à panneaux qui alterne avec le
+  déplacement (effet de roulement), taille 0,235, traînée et halo conservés.
+- Volume maîtrisé : ~17 600 sommets dynamiques (≈ 15 ms/frame en Python),
+  segments ajustés pour rester fluide à 60 fps.
+
+### 3) SHADER ET AMBIANCE DE SALLE
+- Shader : trois directions de lumière (clé chaude, contre-jour froide,
+  appoint), ambiante hémisphérique ciel/sol, spéculaire parquet renforcé +
+  reflet fresnel du plafond, spéculaire secondaire, rim, brouillard
+  exponentiel bleu nuit, étalonnage (saturation 1,06, contraste 1,05, gamma
+  1,08), émissivité des LED/écrans.
+- Dynamique : pulsation douce des faisceaux de projecteurs, liseré LED animé
+  autour du terrain aux couleurs des clubs, éclairs d'appareils photo dans
+  les tribunes (fréquence liée au niveau d'arène et à l'affluence), étincelles
+  au fond du filet dès l'impact du ballon, confettis et public debout après
+  le reveal du but.
+- La salle continue de refléter son identité : couleurs du club hôte, niveau
+  (gradins, couronne, loge VIP, écran vidéo, éclairage), sponsors sur LED et
+  bannières ; les tactiques, consignes et niveaux de forme pilotent les
+  déplacements et les attitudes des joueurs.
+
+### 4) TESTS ET LIVRAISON
+- Nouveau test enregistré dans `tests/run_tests.py` :
+  `tests/test_pitch3d_quality.py` — normales lissées (sphère/membres),
+  joueurs modélisés (pivot plus grand, crampons de star, brassard capitaine,
+  double ombre, > 900 sommets/joueur), scène dynamique dense (> 12 000 sommets)
+  et rapide (< 50 ms/frame), pipeline de super-échantillonnage FBO + blit et
+  format 4×.
+- Suite complète : **124 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures mises à jour dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_match_3d.png`, `apercu_match_3d_home.png`,
+  `apercu_match_3d_but.png`, `apercu_match_3d_jeu.png`,
+  `apercu_match_moments_cles.png`, `apercu_match_2d.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IP - Finition visuelle : maillots, écussons, avatars et enseigne extérieure (27/12/2026)
+
+### 1) MAILLOTS ADOUCIS (ui_components.kit_pixmap / paint_kit)
+- `kit_pixmap` : rendu sur QImage ARGB32 prémultipliée en supersampling 3×
+  (≤ 56 px) ou 2×, puis réduction `Qt.SmoothTransformation` à la taille
+  demandée (dimensions physiques conservées : 66 px pour les badges match,
+  cache `v3`). Ajout d'un halo radial doux aux couleurs du club, d'une ombre
+  diffuse en trois passes (pénombre → cœur) et d'un fond optionnel arrondi
+  avec liseré discret.
+- `paint_kit` : plus aucun `setClipPath` bitmap pour les motifs — rayures
+  verticales/horizontales, diagonale (QPainterPathStroker), damier et dégradé
+  sont intersectés vectoriellement avec la silhouette du maillot puis remplis
+  (`QPainterPath.intersected` + `fillPath`) : bords nets et lisses. Reflets,
+  ombres latérales et bas utilisent `fillPath(path, brush)` ; le contour blanc
+  dur (alpha 170) devient un liseré dégradé translucide (alpha 84–150) plus
+  doux. Anti-aliasing + SmoothPixmapTransform explicites.
+- `PitchZone` : `SmoothPixmapTransform` activé pour le maillot redimensionné
+  dans les tuiles tactiques.
+
+### 2) ÉCRUSSONS ET AVATARS (ui_components.paint_crest, app.draw_badge, draw_player_avatar)
+- `paint_crest` : render hints anti-aliasing explicites ; ombre portée douce en
+  trois passes (halo diffus + cœur) ; dégradés bas, reflet diagonal et halo
+  peint directement dans la silhouette via `fillPath`.
+- `draw_badge` : rendu supersamplé (3× ≤ 48 px, sinon 2×) sur image
+  prémultipliée, halo radial doux aux couleurs du club derrière l'écusson,
+  réduction lisse ; cache `v2` ; coins transparents et tailles inchangées.
+- `_render_player_avatar` : image supersamplée, carte arrondie clippée
+  proprement, buste de maillot rentré (x 3,5 %, largeur 93 %), voile lumineux
+  supérieur et fondu bas progressif (plus de découpe nette du maillot aux
+  bords), badge de poste et statut conservés.
+
+### 3) VUE EXTÉRIEURE : ENSEIGNE DE LA SALLE (app.campus_sign_layout)
+- Nouvelle fonction `campus_sign_layout` (utilisée par `FacilityCampusView`) :
+  bandeau sombre agrandi (v 0,155 → 0,375), police ajustée en largeur ET en
+  hauteur (letter spacing léger, min 9 px, élision si nom très long), rectangle
+  de texte centré avec marges ≥ 2 px en haut/bas, ombre douce en deux passes
+  et lueur chaude discrète la nuit.
+- L'écusson quitte le chevauchement avec le bandeau : rayon adaptatif (11–20 px)
+  et centre calculé au milieu de l'espace libre entre le bas du bandeau et le
+  haut du vitrage (marges ≥ 1 px garanties aux niveaux 1 à 8).
+- Captures mises à jour : enseigne parfaitement centrée sur fond sombre, sans
+  collision avec les liserés or ni l'écusson.
+
+### 4) TEST ET LIVRAISON
+- Nouveau test enregistré dans `tests/run_tests.py` :
+  `tests/test_visual_smoothness.py` — maillots : taille exacte, cache, coins
+  transparents, > 120 pixels en alpha partiel (halo/ombre/liseré), 6 motifs ;
+  écusson : coins transparents, centre opaque, ombre douce ; badge et avatar
+  réels via `MainWindow` : dimensions, cache, coins arrondis transparents,
+  pixels adoucis ; enseigne extérieure : géométrie testée pour 2 noms et 4
+  niveaux d'arène (texte dans le bandeau, marges, écusson dégagé du vitrage) et
+  rendu effectif de `FacilityCampusView`.
+- Suite complète : **133 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures rafraîchies dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_infra_exterieur.png`, `apercu_ui_dashboard.png`,
+  `apercu_match_3d.png`, `apercu_match_2d.png`, `apercu_match_3d_home.png`,
+  `apercu_match_3d_but.png`, `apercu_match_3d_jeu.png`,
+  `apercu_match_moments_cles.png`, `apercu_fiche_joueur*.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IQ - Fiche joueur modernisée : chiffres 1–20, radar conservé (27/12/2026)
+
+### 1) HÉROS MODERNE (app.show_player_profile)
+- Avatar agrandi à 96 px avec cadre arrondi et liseré coloré par poste.
+- Identité en pastilles arrondies (N°, poste, âge, nationalité, club) et ligne
+  de naissance discrète ; rôle, postes secondaires/pied/polyvalence et statut
+  (disponible, fatigue, suspension, liste des transferts) conservés.
+- Bloc note à droite remplaçant les étoiles : grand chiffre **NIVEAU**
+  (1–20) + `/20` coloré (vert ≥ 15, or sinon) et **POTENTIEL** (1–20) +
+  `/20` ; états scouting inconnu (`?`) / estimé (`~`) conservés avec info-bulle.
+
+### 2) PROFIL : PODS NUMÉRIQUES + RADAR CONSERVÉ
+- Suppression totale des barres `QProgressBar` de l'onglet PROFIL.
+- 4 pods modernes en grille 2×2 : `FORME`, `MORAL`, `ENDURANCE`,
+  `POLYVALENCE` (cette dernière affichée sur 20 avec détail /100 dans
+  l'info-bulle) : fond dégradé teinté, bord supérieur coloré, grand chiffre
+  22–20 pt, `/20` discret et mot de tendance (Excellent / Très bon / Correct /
+  Moyen / À travailler). Les pods s'étirent pour occuper la même hauteur que
+  la carte radar (plus de vide en bas).
+- `PROFIL DE JEU • 6 AXES / 20` (radar QPainter) conservé à droite, avec
+  contour lumineux accentué autour du polygone ; libellés/valeurs inchangés.
+
+### 3) ATTRIBUTS : NOTES 1–20 SANS BARRES
+- Chaque groupe (`TECHNIQUE`, `DÉFENSIF`, `PHYSIQUE`) devient une carte à
+  bord supérieur coloré avec pastille `MOY. x.y` et lignes `AttrRow` :
+  libellé à gauche, grand chiffre 1–20 à droite + `/20`, couleur par niveau
+  (or 16+, vert 13–15, clair 10–12, gris < 10, rouge < 6).
+- Plus aucune `QProgressBar` ; les informations de scouting (fourchettes,
+  fiabilité, `—` non observé) restent dans les lignes avec info-bulles.
+- `MENTAL CACHÉ • INDICES DU STAFF` inchangé.
+
+### 4) STATISTIQUES ET GESTION
+- `RENDEMENT DE LA SAISON` : 4 pods numériques (Note moyenne `/20`, Passes
+  réussies `%`, Tirs cadrés `%`, Buts / match) remplacent les jauges.
+- Tuiles `STATISTIQUES DÉTAILLÉES` modernisées (fond dégradé, valeurs 13 pt).
+- Tuiles GESTION (Contrat, Salaire, Valeur, MJ, Buts, Note, Cartons/Arrêts)
+  avec libellés espacés et valeurs 11,5 pt ; contrat exact `1 an` conservé.
+
+### 5) TEST ET LIVRAISON
+- `tests/test_player_profile_tabs.py` étendu : zéro `QProgressBar` dans
+  PROFIL/ATTRIBUTS/STATISTIQUES, ≥ 4 valeurs numériques + ≥ 4 mentions `/20`
+  dans PROFIL, ≥ 10 valeurs + ≥ 10 mentions `/20` dans ATTRIBUTS, présence de
+  `NIVEAU`/`POTENTIEL`, radar 6 axes et hauteur ≥ 200, 5 onglets sans
+  débordement horizontal et ascenseurs opérationnels.
+- Suite complète : **133 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures régénérées dans `data/captures` et `Documents/Projet par défaut/
+  apercu_ui` : `apercu_fiche_joueur.png`, `apercu_fiche_joueur_profil.png`,
+  `apercu_fiche_joueur_attributs.png`,
+  `apercu_fiche_joueur_statistiques.png`, `apercu_fiche_joueur_carriere.png`,
+  `apercu_fiche_joueur_gestion.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+- Pr?cision : le bloc note du h?ros conserve aussi deux petites rang?es d'?toiles (niveau et potentiel) sous les grands chiffres 1-20 (test_loan_profiles).
+
+## Annexe IR - Bloc Carrière aéré, moteur de match cohérent, portail 3D et audio v4 (27/12/2026)
+
+### 1) SIDEBAR « CARRIÈRE — AUJOURD'HUI » (app.py)
+- En-tête sur une seule ligne : titre `CARRIÈRE • AUJOURD'HUI` (retour à la
+  ligne autorisé si la police est large) + date de carrière en pastille à
+  droite (`side_date_label`), plus de ligne « Date : » séparée.
+- Carte `DayMatchCard` encadrée : kicker `DOMICILE/EXTÉRIEUR • Jxx` (derby
+  inclus), adversaire en gras 9,2 pt, compte à rebours/état du jour ; libellés
+  et carte à retour à la ligne propre.
+- Boutons pleine largeur 34 px espacés : `CONTINUER` (vert) et
+  `OUVRIR LE MATCH • Jx` / `VOIR LE MATCH EN DIRECT` (bleu, pulsation douce) ;
+  textes sans emoji (pas de tofu), `AUCUN MATCH AUJOURD'HUI` si indisponible.
+- Panneau 176→186 px selon la police, sans hauteur maximale fixe ; défilement
+  navigation/contenu conservé en 1366×768 et 1280×720.
+- Test : `tests/test_career_sidebar.py` (géométrie, marges, espacement ≥ 3 px,
+  hauteur/pleine largeur des boutons, date alignée, styles distincts, captures
+  `tests/captures/sidebar_career_1600.png`, 768p/720p).
+
+### 2) MOTEUR DE MATCH COHÉRENT (match_pitch2d.py, match_pitch3d.py)
+- Géométrie de cage unifiée : poteaux à ±1,50 m sur 20 m (`GOAL_MOUTH_HALF_Y =
+  0.075`), marge ballon `GOAL_SAFE_MIN/MAX = 0.437/0.563` ; le tracé 2D du but
+  passe de 0,22 à 0,15 de la hauteur du terrain pour coller aux poteaux 3D.
+- Frappes : `_stage_shot` recadre tireur + ballon dans le dernier tiers
+  (progression ≥ 0,78) quand la frappe part de trop loin ; `_last_shot["y"]`
+  est toujours dans la cage, la cible du tir reste `1.0`/`0.0` (compat tests)
+  et le tir à côté part à ~1 m hors du poteau (0,373/0,627) au lieu des coins.
+- Buts : `_score_goal`/`note_event("goal")` visent la cage réelle
+  (`±1.006`, y dans `GOAL_SAFE`), ignorent une cible polluée (coin, mauvais
+  côté), placent le buteur dans le dernier tiers balle au pied quand aucun tir
+  récent n'existe, et deviennent idempotents quand `note_state` rattrape le
+  score (`_goal_sync_pending/_goal_sync_key`) — la cible, le flash et le popup
+  retardé ne bougent plus. Les étincelles 3D du filet suivent `_goal_target`.
+- Passes : une passe en vol garde la vitesse de frappe (`pass_flight`) au lieu
+  de retomber à 0,36/s ; le point de chute `_pass_landing` est fixe et le
+  receveur vient le chercher (`_follow_run_target`) au lieu de sprinter sans
+  fin avec le ballon ; `note_state` ne téléporte plus le ballon vers le
+  dernier receveur moteur (biais de passe + suivi seulement à ≤ 0,18).
+- Circulation : cycles construction → progression → dernier tiers → remise en
+  retrait quand le ballon colle la ligne (`> 0,84`), cœur du terrain
+  prioritaire, porteur freiné avant la cage (0,85) ; 60 s de jeu testées :
+  ballon x 0,30–0,92, y 0,25–0,80, pas max joueur 0,013 / ballon 0,029.
+- Joueurs : oscillations haute fréquence remplacées par un balancement lent
+  (amplitude ~0,009–0,019), glissement de bloc mesuré, marquage défensif borné
+  autour du slot, limites de terrain resserrées (0,06–0,94 / 0,10–0,90),
+  acteur d'action qui ne traverse plus le terrain, pressing et duel placés du
+  bon côté du ballon en 2e mi-temps (attaque inversée).
+- Tests : `tests/test_match_engine_coherence.py` (20 frappes, 4 buts
+  1re/2e mi-temps dom/ext, tir à côté, arrêt, idempotence du but, circulation
+  60 s, pressing 1re/2e période, match complet : 4 buts cadrés / 27 tirs) et
+  suites existantes (`test_pitch_flow`, `test_match_polish`,
+  `test_match_flow_realism`, `test_pitch_tactics`, `test_motion_step`) PASS.
+
+### 3) PORTAIL 3D (app.py, match_pitch3d.py)
+- `_match_3d_gate_allowed` : 3D autorisée à 1×/2× en mode 3D ; en mode
+  MOMENTS CLÉS, uniquement pendant la fenêtre de ralenti (`_key_play_until`) ;
+  un but (`_goal_pause_active`) autorise TOUJOURS la 3D, même à 4×/8× ou hors
+  mode moments clés.
+- `_refresh_match_3d_gate` bascule `MatchPitchView.set_view_mode` 3D↔2D, met à
+  jour le libellé (`3D RÉSERVÉE À 1×/2× (VITESSE ACTUELLE)` ou `MOMENTS CLÉS
+  (3D SUR LES TEMPS FORTS)`), l'info-bulle et le bouton caméra, sans jamais
+  afficher « REPLI AUTOMATIQUE ».
+- Hooks : changement de vitesse, case moments clés, activation/fin de fenêtre
+  clé, remise à zéro, but (`_slow_for_goal`), reprise (`_resume_after_goal`),
+  mi-temps. `update_simulation_speed(value)` synchronise aussi le slider.
+- Test : `tests/test_match_3d_gate.py` (1×/2×→3D, 4×/8×→2D, but en 8×→3D puis
+  2D, moments clés, modes 2D/texte sans bascule parasite).
+
+### 4) AUDIO v4 (immersion.py)
+- `AUDIO_VERSION = 4` (7 WAV 44,1 kHz régénérés, durées/channels compat).
+- Synthèses retravaillées : sifflet (triple partiel + trille du pois + souffle
+  + salle), klaxon de période (accord grave désaccordé, saturation douce),
+  frappe (impact sec + clapet cuir), arrêt (gant + corps + « oh »), foule en
+  nappe filtrée (suppression des sinus « orgue »), claps à trois impulsions,
+  fanfare plus douce, cornes et but stéréo plus large.
+- `_master` : filtre anti-DC (~25 Hz), normalisation, mode `soft` (crêtes
+  arrondies puis re-normalisées) ; `_room_mono/_room_tail` (réflexions) ;
+  boucle de foule à puissance constante + raccord exact (`seam = 0`).
+- Mesures : génération ~3,8 s ; crêtes 0,88–0,94 ; RMS 0,077–0,409 ; écart
+  stéréo but 0,104 / foule 0,246 / applaudissements 0,097 ; DC ≤ 0,0013.
+- Test : `tests/test_audio_options.py` étendu (version ≥ 4, crêtes, RMS, DC,
+  largeur stéréo, raccord de boucle).
+
+### 5) TESTS ET LIVRAISON
+- `tests/run_tests.py` : ajout de `test_career_sidebar.py`,
+  `test_match_engine_coherence.py`, `test_match_3d_gate.py` (puis
+  `test_academy_realism.py` à l'annexe IS, IT et IU, 133 suites au total).
+- Suite complète finale (avec annexe IS) : **133 suites PASS, 0 FAIL**,
+  `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures natives régénérées dans `data/captures` et
+  `Documents/Projet par défaut/apercu_ui` : `apercu_sidebar_carriere.png`,
+  `apercu_sidebar_carriere_1360.png`, `apercu_sidebar_carriere_720.png`,
+  `apercu_ui_dashboard.png`, `apercu_ui_sidebar_1360.png`,
+  `apercu_dashboard_complex_mini.png`, `apercu_match_3d.png`,
+  `apercu_match_3d_jeu.png`, `apercu_match_2d.png`,
+  `apercu_match_3d_gate_2d.png`, `apercu_match_3d_but.png`,
+  `apercu_match_3d_but_popup.png`, `apercu_match_3d_home.png`,
+  `apercu_match_moments_cles.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IS - Centre de formation réaliste : potentiels aléatoires, 15-16 ans, contrat 5 ans (27/12/2026)
+
+### 1) MODÈLE DE POTENTIEL ET DE PROSPECT (app.py)
+- `ACADEMY_POTENTIAL_MIN/MAX = 8/20`, moyenne `9,2 + 4,3 × (note/100)^0,72`
+  (rendements décroissants) et écart-type 2,35 : la note du centre relève la
+  moyenne de façon saturée, l'aléatoire reste large. Superclub (note 100) :
+  moyenne ~13,5/20, 17+ ≈ 10 %, 19-20 ≈ 1,7 %, 15+ ≈ 34 %, déçus ≤ 12 ≈ 33 % ;
+  petit centre (note 20) : moyenne ~10,7, 17+ < 1 %, 15+ ≈ 4 %. Aucune pépite
+  garantie, même à 100.
+- Tirage par génération (`class_shift = gauss(0 ; 0,70)` borné ±1,3) : années
+  fastes/creuses possibles partout ; maturité précoce -1 / tardif +1 ;
+  partenariat étranger +1/+2 ; plancher de progression `niveau + 1` et
+  potentiel toujours borné 8-20.
+- `academy_potential_outlook(grade)` : probabilités théoriques (talent 17+,
+  solide 15-16, à polir ≤ 14) sans consommer l'aléatoire, affichées sur la page.
+- `academy_roll_prospect(...)` : attributs bruts de jeune (base 46-62 % du
+  niveau de division selon centre/réputation, plafonnés à 66), archétype
+  réellement appliqué (0,60 × offsets ; « Gardien de race » réservé aux
+  gardiens), niveau moyen D1 élite ~10,3 vs petit D6 ~5,0, marge de progression
+  ≥ 1 point, tous les attributs ≤ potentiel × 5.
+
+### 2) PROMOTION DE FIN DE SAISON ET CONTRATS
+- `process_academy_intake` : par défaut 1 à 3 jeunes (poids 24/46/30 % au
+  niveau 8 ; 62/30/8 % au niveau 1-2), âges 15-16 uniquement (poids 62/38),
+  contrat de **5 ans** (`ACADEMY_YOUTH_CONTRACT_YEARS = 5`) pour éviter que
+  les jeunes des petits clubs ne partent libres, valeur calculée avec 5 ans,
+  numéros uniques, historique « Formation — archétype, maturité, promotion N »,
+  actualité « Promotion N : … 15-16 ans … contrat 5 ans … potentiels tirés au
+  sort ».
+- `_generate_academy_prospect` (détection) passe par le même moteur, âges
+  15-17, archétype appliqué, plafonds réalistes ; `sign_academy_prospect`
+  signe aussi pour 5 ans.
+- Vivier IA (`process_youth_intakes`) : âges 15-16, contrat 5 ans ; pépites
+  hébergées (`process_youth_gems`) : contrat 5 ans.
+- Développement (`process_player_development`, `training_center_profile`,
+  `estimate_player_development`) : avantage du centre adouci et saturé
+  (facteur de base 0,625-0,94 ; bonus U18 +5,5 %/niveau au lieu de +10 %,
+  boost jeune ×1,20 au lieu de ×1,30), variance hebdomadaire ±18 % : un
+  superclub garde un avantage mesuré, la progression n'est plus linéaire.
+
+### 3) PAGE CENTRE DE FORMATION
+- Sous-titre : « 1 À 3 JEUNES DE 15-16 ANS PAR SAISON • CONTRAT 5 ANS ».
+- Héros : « … 1 à 3 jeunes de 15-16 ans par promotion (contrat 5 ans) » et
+  ligne de projection « PROCHAINE GÉNÉRATION : 1 à 3 jeunes de 15-16 ans
+  (contrat 5 ans) • potentiel 17+ ≈ 10 % • 15-16 ≈ 23 % • à polir ≈ 66 % —
+  tirages aléatoires, aucune pépite garantie. » (recalculée avec la note,
+  +8 si moyens renforcés).
+- Mot du responsable : message spécifique centres d'élite (note ≥ 85) sur les
+  tirages au sort ; bonus affiché dans le tableau des jeunes aligné sur le
+  nouveau barème (+39 % au niveau 8).
+
+### 4) TESTS ET LIVRAISON
+- `tests/test_academy_pipeline.py` mis à jour : 15-16 ans et contrat 5 ans.
+- Nouvelle suite `tests/test_academy_realism.py` : distributions de potentiel
+  (25 000 tirages par note : moyennes croissantes saturées, 17+ ≈ 10 % et
+  19-20 < 6 % à 100, déçus possibles, petit centre < 4 % de 17+), projection
+  d'affichage, 600 profils (niveau brut, archétype, marge ≥ 1, plafonds),
+  10 promotions en base (1-3 jeunes, âges 15/16, contrats {5}, potentiels
+  moyens ≤ 15, 17+ minoritaires, actualité, page + capture
+  `tests/captures/academy_realism.png`), détection signée 5 ans, vivier IA
+  15-16 ans / contrat 5 ans.
+- Suites ciblées PASS (`test_academy_facility`, `test_academy_options`,
+  `test_academy_development`, `test_academy_project`, `test_academy_pipeline`,
+  `test_academy_realism`, `test_training_visuals`, `test_training_ui`).
+- Suite complète finale : **133 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures natives : `apercu_centre_formation.png`,
+  `apercu_centre_formation_1360.png` dans `data/captures` et
+  `Documents/Projet par défaut/apercu_ui`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IT - Page Tactiques agréable et cohérente futsal 5v5 (27/12/2026)
+
+### 1) TERRAIN FUTSAL AUTHENTIQUE (ui_components.FutsalCourt)
+- Dimensions futsal explicites : 40 × 20 m, but 3 m (au lieu de 3,6 m), cercle
+  central 3 m (au lieu de ~4,6 m), surface de 6 m en arcs (D futsal tracé
+  depuis les poteaux, plus de rectangles façon football), point de 10 m à
+  25 % de la longueur, arcs de corner et zones de remplacement sur les lignes
+  de touche ; tracé horizontal ET vertical mis à jour.
+- Badge « FUTSAL 5v5 » dans l'en-tête du terrain à côté de « TERRAIN • CINQ »,
+  légende des notes et sens du jeu conservés.
+
+### 2) SYSTÈMES ET RÔLES FUTSAL (app.py, ui_components.py)
+- `update_formation_layout` dispose les cinq selon le vrai système :
+  - 3-1 : GARDIEN · FIXO G · FIXO · FIXO D · PIVOT (3 fixos + pivot) ;
+  - 2-2 : GARDIEN · FIXO G · FIXO D · ALA G · ALA D ;
+  - 4-0 : GARDIEN · ALA G · UNIVERSEL G · UNIVERSEL D · ALA D ;
+  - 1-2-1 : GARDIEN · FIXO · ALA G · ALA D · PIVOT ;
+  - 1-1-2 : GARDIEN · FIXO · UNIVERSEL · PIVOT G · PIVOT D ;
+  - Gardien volant : GK VOLANT · FIXO G · FIXO D · ALA G · ALA D (powerplay 5v4).
+- `tactical_player_rating` note désormais par rôle futsal (Gardien, Fixo, Ala,
+  Pivot, Universel) ; les anciens libellés restent acceptés.
+- `auto_pick_lineup` compose le cinq par rôle futsal (Pivot prioritaire, puis
+  Fixo, Ala, Universel) : un 3-1 aligne 3 fixos + 1 pivot, un 2-2 deux fixos
+  + deux alae, gardien conservé, aucun doublon.
+- Aide sous le terrain mise à jour et infobulle complète : rôles futsal,
+  powerplay et glisser-déposer.
+
+### 3) ERGONOMIE DE LA PAGE
+- Sous-titre « FUTSAL 5v5 · 2 × 20 MIN · CHOISIS TON SYSTÈME, PLACE TES CINQ… »,
+  bouton « RÔLES · COUPS DE PIED » (plus d'esperluette avalée en mnémonique),
+  infobulles futsal sur système, mentalité, rotations et relance.
+- « Pressing haut » retiré de la liste MENTALITÉ (doublon avec PRESSING) :
+  MENTALITÉ = Équilibrée / Prudente / Offensive ; préréglage PRESSING et
+  consigne coach = Équilibrée + Pressing/Bloc Haut (même comportement moteur).
+- Terrain tactique à hauteur minimale 400 px : l'ouverture des RÉGLAGES
+  avancés ne comprime plus les tuiles (131 × 66 px au lieu de 96 × 47 px), la
+  page défile proprement (barre verticale).
+- Retour de placement : « joueur placé : FIXO » (libellé futsal au lieu de la
+  clé interne).
+
+### 4) COHÉRENCE UI -> MOTEUR DE MATCH
+- Nouveau `_tactics_2d_payload()` utilisé au coup d'envoi, en consigne coach et
+  à la restauration : « Étroit » -> « Étroite », « Axe central » -> « Axe »,
+  mentalité texte -> 0/1/2 (Prudente/Équilibrée/Offensive), pressing 0/1/2,
+  bloc/rythme/formation inchangés. Le terrain 2D/3D applique enfin réellement
+  la largeur étroite, l'axe central et la mentalité choisie.
+
+### 5) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_tactics_futsal_ux.py` : dimensions et rendu du
+  terrain futsal, 6 systèmes (rôles exacts, tuiles non superposées),
+  composition auto par rôle, ergonomie (mentalité sans doublon, panneau avancé
+  qui n'écrase pas les tuiles, préréglages), transmission fidèle au moteur
+  après lancement d'un match, capture `tests/captures/tactics_futsal_1600.png`.
+- Suites existantes conservées : `test_tactics_layout`,
+  `test_tactics_render_audit`, `test_tactical_instructions_ui`,
+  `test_immersive_polish`, `test_ui_labels_clean` PASS.
+- Suite complète finale : **133 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures natives régénérées dans `data/captures` et
+  `Documents/Projet par défaut/apercu_ui` : `apercu_tactiques_1600.png`,
+  `apercu_tactiques_1366.png`, `apercu_tactiques_avancees.png`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IU - Partenariats de clubs : prêts facilités et aide financière (27/12/2026)
+
+### 1) MODULE partnerships.py
+- Table `club_partnership` (créée au boot par `init_db` + `ensure_schema` pour
+  les vieux saves) : partenaire unique, type (`sportif`, `financier`,
+  `complet`), relation 0-100 (départ 55), aide totale, prêts sortants/entrants,
+  dates de début et de dernière aide.
+- 3 partenariats maximum par club ; création / rupture ; clubs disponibles
+  triés par division puis réputation.
+- Aide financière : versements 25 000 / 50 000 / 100 000 € (budget vérifié,
+  débit club 1 / crédit partenaire, `finance_tx` catégorie Partenariat),
+  relation +6, réputation +1 (sportif) ou +2 (financier/complet), cooldown
+  7 jours par partenaire, réputation plafonnée à 100.
+- `loan_targets` : jeunes de 24 ans ou moins, contrat > 1 an, non prêtés, des
+  clubs partenaires.
+
+### 2) PRÊTS PRIVILÉGIÉS DANS LES DEUX SENS
+- `loan_engine.loan_candidates` : clubs partenaires sportif/complet
+  prioritaires (+8 de score), capacité d'accueil étendue jusqu'à 18 joueurs,
+  écart de niveau toléré -6 ; le drapeau `partner` remonte dans le dialogue
+  « Prêter un jeune » (« PARTENAIRE : accord prioritaire »).
+- `resolve_outgoing_loan` : un partenaire sportif/complet accepte sans tirage
+  de refus ni condition de place de titulaire ; message « Partenariat actif »,
+  relation +4 et compteur prêts sortants.
+- `_loan_analysis` : un partenaire sportif/complet prête ses joueurs en
+  priorité (raison « partenariat sportif actif — prêt prioritaire ») ;
+  l'acceptation incrémente prêts entrants et relation.
+- Onglet PRÊTS inchangé sur le suivi (rappel, évolution, fin de prêt).
+
+### 3) ONGLET « PARTENARIATS » (Transferts)
+- Septième onglet de la page Transferts : compteur `PARTENAIRES : n / 3`,
+  total `AIDE VERSÉE`, bouton `NOUVEAU PARTENARIAT` (dialogue club + type avec
+  description), tableau des partenaires (club, ligue, type, relation, aide
+  versée, prêts sortants/entrants, statut), actions `AIDE FINANCIÈRE`
+  (montant + VERSER L'AIDE), `PRÊTER UN JEUNE`, `DEMANDER LE PRÊT`,
+  `METTRE FIN`.
+- Tableau `JOUEURS PRÊTABLES DES PARTENAIRES` (club, joueur, poste, âge,
+  niveau/potentiel en étoiles) ; sélection + `DEMANDER LE PRÊT` envoie la
+  demande de prêt, acceptée prioritairement par le partenaire.
+- Rafraîchissement à l'ouverture de l'onglet et lors des rafraîchissements
+  globaux (doctrine de visibilité, pas de travail caché).
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_club_partnerships.py` : création/limites 3,
+  types, doublons, aide financière (transfert budget, réputation +1/+2,
+  relation, finance_tx, cooldown 7 j, budget insuffisant, montants invalides),
+  prêt sortant partenaire garanti, prêt entrant prioritaire, UI (onglet,
+  compteurs, aide 25k, cibles, fin, 1600×900/1360×900, dialogues), migration
+  vieux save (table recréée), capture `tests/captures/partnerships_tab.png`.
+- `tests/test_loans.py` mis à jour (7 onglets). Suites prêts existantes PASS.
+- Suite complète finale : **133 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures natives : `apercu_partenariats.png`, `apercu_partenariats_1360.png`
+  dans `data/captures` et `Documents/Projet par défaut/apercu_ui`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IV - Messagerie lissée : boîte webmail plus claire et agréable (27/12/2026)
+
+### 1) RAIL DES DOSSIERS ALLÉGÉ
+- Compte du club (avatar, nom, adresse, pastille non-lus) conservé ; l'encart
+  `MailStats` redondant est supprimé au profit d'un résumé discret sans
+  bordure (NON LUS / À TRAITER / DOSSIERS).
+- Boutons de dossiers plus fins (31 px), pastilles de compteur sans bordure,
+  sections « COURRIER » / « DOSSIERS » adoucies ; bas du rail séparé par un
+  filet fin avec « HISTORIQUE » et « PURGER LA BOÎTE » en actions plates.
+- Largeur du rail ramenée à 224 px ; bascule rail ↔ sélecteur de dossier
+  à 1240 px.
+
+### 2) LISTE DES MESSAGES AÉRÉE
+- Lignes de 74 px dessinées en cartes arrondies uniques : plus de barre
+  latérale bleue ni de séparateur lourd ; non-lus sur fond légèrement plus
+  clair et texte plus contrasté ; indicateur de ton (or/bleu/violet/rouge/
+  vert) réduit à un point de 5 px près de la date.
+- Avatar 30 px adouci, expéditeur 8,2 pt, objet 8,3 pt, aperçu 7,1 pt ;
+  défilement fluide au pixel près (`ScrollPerPixel`) et survol actif.
+- En-tête de liste : titre + compteur empilés sur deux lignes (fini la
+  troncature en 1360 px), « TOUT LU » discret, recherche avec icône intégrée
+  et placeholder court « Rechercher… », tri à largeur fixe 146 px.
+- En mode étroit (< 1240 px) : « TOUT LU » passe dans le menu ⋯
+  (« Tout marquer comme lu », « Historique », « Purger la boîte ») ; le
+  sélecteur de dossier et le menu ne se chevauchent plus.
+
+### 3) LECTURE ÉPURÉE
+- Suppression de la barre colorée de 4 px, des adresses répétées et du double
+  pied de page : en-tête expéditeur (nom + adresse) avec date à droite, titre
+  14,5 pt, ligne meta (type • échéance • pastille de statut), faits groupés
+  dans un panneau doux, corps 10,2 pt interligne 1,72, pied unique
+  « Envoyé à ».
+- Pastilles de statut adoucies (mêmes libellés : À TRAITER, ACCEPTÉ, SIGNÉ
+  AILLEURS, REFUSÉ, DOSSIER CLOS, CONTRE-OFFRE, CONFIDENTIEL, RAPPORT
+  MENSUEL, EN ATTENTE, LU).
+- États vides apaisés (« Sélectionne un message », « Aucun message ici ») ;
+  changer de dossier ou chercher sans résultat efface aussi les boutons
+  d'action du message précédent.
+- La sélection et la position de défilement de la liste sont conservées après
+  lecture et « marquer non lu » (`_mail_preserve_scroll`).
+- Répartition liste/lecture recalculée par `_fit_mail_layout` : en 1000×720,
+  liste 255 px et lecture 352 px (marge de document réduite à 15 px).
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_messaging_smooth.py` : structure allégée (74 px,
+  scroll pixel, rail 224 px, sans encart redondant), 1600×900 et 1360×900
+  sans chevauchement ni titre tronqué, HTML de lecture épuré, conservation du
+  défilement et de la sélection, filtre sans sélection, 1000×720, menu
+  étroit, captures `tests/captures/messaging_smooth_1600.png` et
+  `messaging_smooth_1000.png`.
+- Suites existantes `test_messaging_ui.py`, `test_messaging_audit.py`,
+  `test_message_badges.py`, `test_messagerie.py`, `test_scouting_digest.py`
+  PASS. Suite complète finale : **133 suites PASS, 0 FAIL**,
+  `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures natives régénérées : `apercu_messagerie.png`,
+  `apercu_messagerie_dossier.png`, `apercu_messagerie_1360.png`,
+  `apercu_messagerie_1000.png` dans `data/captures` et
+  `Documents/Projet par défaut/apercu_ui`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IW - Effectif modernisé : lisible, fluide et personnalisable (27/12/2026)
+
+### 1) SYNTHÈSE ET RÔLES
+- Les 7 indicateurs (aptes, infirmerie, niveau moyen, masse salariale,
+  valeur totale, âge moyen, contrats ≤ 1 an) sont réunis dans un seul bandeau
+  `SquadSummaryBar` : 7 colonnes sur grand écran, 4 colonnes × 2 lignes sous
+  1000 px, séparateurs fins et valeurs plus lisibles.
+- Les 5 pastilles de rôle (`ClickableRoleChip`) sont cliquables : un clic
+  filtre l'effectif sur le poste (pastille mise en évidence), un second clic
+  revient à tout l'effectif ; le filtre « poste » reste synchronisé. Une barre
+  de répartition proportionnelle à 5 segments colorés complète la ligne.
+- Le bandeau de synthèse, la fiche express et le tri des cartes sont
+  affichables/masquables depuis la personnalisation.
+
+### 2) TABLEAU ALLÉGÉ ET LISIBLE
+- Les 22 colonnes sont conservées, avec en-têtes 7,2 pt dotés d'infobulles
+  explicatives et un padding réduit ; lignes de 46 px (confort) ou 36 px
+  (compact), défilement au pixel (`ScrollPerPixel`).
+- NIV et POT passent des petites étoiles aux chiffres /20 colorés (15+ en
+  gras), avec le détail en infobulle.
+- Largeurs de base calibrées pour tenir en 1360×900 sans défilement
+  horizontal (ÉTAT 80 px, JOUEUR 112 px, POSTE 78 px, J/S 48 px…) ; l'espace
+  excédentaire (1600+) est redistribué en priorité à JOUEUR (plafonné à
+  320 px) puis aux colonnes clés (POSTE, MORAL, CONTRAT, SALAIRE, VALEUR,
+  NOTE, J/S). Une base de largeurs `_roster_base_widths` sépare les largeurs
+  choisies par l'utilisateur des extras d'affichage : le redimensionnement de
+  fenêtre reste propre et la largeur personnalisée d'une colonne est gardée.
+- Titre de panneau adaptatif (« JOUEURS » sous 1180 px, « JOUEURS SOUS
+  CONTRAT » au-delà) pour ne rien tronquer en 1000 px.
+- Recherche temporisée (110 ms, `QTimer`) au lieu de relancer tout le
+  rafraîchissement à chaque frappe.
+
+### 3) VUE CARTES
+- Bascule TABLEAU / CARTES dans l'en-tête du panneau ; grille responsive
+  `QGridLayout` recalculée au redimensionnement (4 colonnes en 1600, 2 en
+  1000), sans débordement horizontal.
+- Chaque carte `RosterPlayerCard` affiche : liseré coloré par poste, avatar,
+  nom, poste/âge/nationalité, numéro, pastille de statut (OK, FATIGUÉ,
+  MARCHÉ, BLESSÉ, SUSPENDU), niveau/potentiel/note de saison en chiffres
+  colorés, contrat/salaire/valeur et barres fines forme/moral. Clic = fiche
+  express, double-clic = fiche complète.
+- Tri des cartes : Poste, Note ▼, Nom A→Z, Âge ▲, Contrat ▲, Salaire ▼,
+  Forme ▼.
+
+### 4) PERSONNALISATION MÉMORISÉE
+- Bouton PERSONNALISER : dialogue avec Affichage (Tableau détaillé / Cartes
+  joueurs), Densité (Confort / Compact), Options (Fiche express, Bandeau de
+  synthèse), Tri des cartes, et boutons COLONNES…, RÉINITIALISER, ANNULER,
+  APPLIQUER.
+- Préférences enregistrées dans `roster_columns.json` à côté de l'ordre et de
+  la visibilité des colonnes (`view`, `density`, `express`, `summary`,
+  `cards_sort`) ; les anciens fichiers restent compatibles. La base des
+  largeurs reste dans `meta.roster_column_widths`.
+- Fiche express en 3 lignes lisibles (poste/âge/nationalité, état + forme +
+  moral, contrat + salaire + prêt éventuel), panneau 128-154 px, barres
+  d'attributs 13 px.
+
+### 5) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_roster_ux.py` : synthèse, rôles cliquables,
+  tableau 1600/1360 sans débordement, NIV/POT numériques, infobulles, vue
+  cartes (sélection, double-clic, tris), recherche temporisée,
+  densité/options, dialogue + réinitialisation, persistance au rechargement,
+  1000×720 (2 colonnes sans débordement), captures
+  `tests/captures/roster_table_1600.png`, `roster_cards_1600.png`,
+  `roster_cards_1000.png`.
+- Ajustements liés : messagerie — nom et adresse du compte tronqués
+  proprement selon la largeur réelle du rail (`_fit_mail_identity`) ;
+  tactiques — marges du banc ajustées pour que la liste garde ≥ 380 px en
+  1360 et un banc large en 1920.
+- Suites existantes Effectif / interface / tactiques PASS. Suite complète
+  finale : **133 suites PASS, 0 FAIL**, `RESULT : ALL OK`.
+- `data/error.log` : **0 octet**.
+- Captures natives : `apercu_effectif.png`, `apercu_effectif_cartes.png`,
+  `apercu_effectif_1360.png`, `apercu_effectif_1000.png`,
+  `apercu_effectif_personnaliser.png` dans `data/captures` et
+  `Documents/Projet par défaut/apercu_ui`.
+- Aucun `.exe` reconstruit, aucune sauvegarde utilisateur modifiée.
+
+## Annexe IX - Rapport de test 9 carrières × 10 saisons enrichi : transferts, centre de formation, staff, chantiers (27/12/2026)
+
+### 1) EXTRACTION DES STATISTIQUES APPROFONDIES (rapports_tests/extract_deep_stats.py)
+- Nouveau script d'extraction lancé après les 9 simulations : lit chaque
+  sauvegarde finale (`sauvegardes/*_10saisons.db`) et les snapshots JSON, puis
+  écrit `donnees/<scenario>_deep.json`.
+- **Transferts** : arrivées payantes / académie / libres / appoint / prêts,
+  départs (ventes, fins de contrat, retraites), dépenses, revenus,
+  remboursements de transferts annulés, net (`ventes + remboursements −
+  dépenses`), frais moyen, âge et potentiel moyen des recrues payées, plus
+  gros mouvement par saison et par carrière. Les écritures `finance_tx`
+  (`Transfert entrant …`, `Vente …`, `Remboursement …`) sont rattachées aux
+  lignes d'historique du club en privilégiant la saison d'arrivée (gère les
+  homonymes et les paiements décalés) ; les dépenses non rattachables restent
+  tracées en événement orphelin pour ne rien perdre. Les joueurs arrivés par
+  promotion académique sont marqués `is_academy_product`.
+- **Centre de formation** : promotions (`player_history` kind `formation`,
+  détail `Formation — <archétype>, <profil>, promotion N`), archétype, profil
+  (précoce / affirmé / tardif), âge, potentiel, niveau initial (archive
+  d'attributs) → pic → fin S10, progression, matchs / buts / note moyenne au
+  club, statut au club ou vente. La colonne « passes » héritée de l'archive
+  (`player_season_archive.assists`) correspond en réalité aux passes réussies
+  pour les joueurs du club managé (voir §6 « Point de vigilance ») : elle est
+  libellée « Passes réussies » dans le rapport. Investissements : ouverture
+  250 000 €, moyens renforcés 50 000 €/saison (lignes `finance_tx`
+  `Moyens renforcés du centre de formation` ou, pour les saves antérieures au
+  correctif, news « Investissement de 50 000 € engagé »), chantiers
+  `facility_project` `youth_level`, autres frais `Formation`.
+- **Staff** : ledger `finance_tx` catégorie `Staff` (embauches, amélioration
+  scouting niveau 2 à 5), salaires mensuels (`Salaire` / « Salaires du staff ·
+  mois … »), rôles actifs et niveau de scouting par saison (snapshots), part
+  des dépenses, placements du comptable (`Placement`).
+- **Chantiers** : ledger `facility_project` (installation, niveau cible,
+  coût, durée, dates, statut) et agrégats par installation.
+- Contrôle de réconciliation : sur les 9 sauvegardes, dépenses transferts =
+  somme `finance_tx` « Transfert entrant », salaires staff = `finance_tx`
+  « Salaires du staff », chantiers + ouverture académie = `finance_tx`
+  `Infrastructure` — 0 écart.
+
+### 2) RAPPORT ENRICHI (build_report.py, build_readme.py)
+- Classeur Excel : **25 feuilles**. Nouvelles feuilles :
+  `Transferts_analyse` (90 lignes), `Transferts_flux` (ledger 1 000+
+  écritures), `Academie_saisons` (90 lignes), `Academie_promotions`
+  (88 jeunes promus), `Staff_saisons` (90 lignes), `Staff_evenements`
+  (81 événements), `Chantiers` (139 projets), `Synthese_plus` (37 colonnes de
+  KPIs approfondis), `Strategies_plus` (moyennes par stratégie et par palier),
+  `Graphiques_Plus` (6 courbes Excel) et `Graphiques_Plus_Synthese`
+  (3 histogrammes).
+- PDF : **16 pages** avec 4 nouvelles pages dédiées :
+  - « Transferts : volumes, dépenses et rentabilité » (tableau des 9
+    carrières, transferts cumulés par stratégie, dépenses par saison,
+    synthèse et lecture) puis « Transferts : plus gros mouvements et lecture
+    par stratégie » (net par saison, tableau par stratégie, top 8 des
+    arrivées payantes) ;
+  - « Centre de formation : promotions, investissements et produits » (note,
+    investissement, promotions, produits dans l'effectif, lecture) puis
+    « Centre de formation : lecture et profils des promus » (top 20 des
+    promus, répartition par archétype) ;
+  - « Staff et infrastructures : embauches, compétences et chantiers »
+    (tableau, coût total staff, masse salariale, lecture) puis page
+    chronologies (investissements par installation, chronologie des
+    embauches/améliorations par carrière, chantiers par carrière).
+- Page de garde : 2ᵉ rangée de 5 KPI approfondis (dépenses transferts,
+  promotions académie, investissement académie, événements staff, chantiers
+  d'infrastructures) ; sommaire et page méthodologie mis à jour (source des
+  stats approfondies, 3 correctifs).
+
+### 3) CORRECTIFS MOTEUR ET RE-RUN
+- `_notify_job_offers` : lecture de la date via la connexion SQLite en cours
+  pendant la transaction de transition de saison (plus de 2ᵉ connexion →
+  risque `database is locked` supprimé).
+- `hire_scout_staff` : niveau de scouting relu depuis `meta.scout_level` et
+  resynchronisé en mémoire (`self.scout_level = next_level`) — fini le
+  rachat répété du niveau 1 facturé 18 000 € à chaque clic.
+- `invest_academy` : la branche « moyens renforcés 50 000 € » crée désormais
+  l'écriture `Formation` « Moyens renforcés du centre de formation » dans
+  `finance_tx` (corrige aussi l'accent du libellé).
+- Les 9 carrières ont été relancées après ces correctifs (tirage aléatoire
+  fixé par scénario) : **90 saisons, 1 888 matchs du club testé, 48 600
+  matchs de championnat, 5,14 buts/match, 0 erreur, 0 incohérence de
+  classement, 0 trésorerie négative, 0 gel de transferts**.
+
+### 4) RÉSULTATS CLÉS (9 carrières, 10 saisons)
+- **Transferts** : 248 transferts payants sur 558 arrivées recensées pour
+  31 179 500 € (frais moyen 125 724 €) ; 221 signatures libres/appoint
+  (toutes des recrutements d'appoint d'urgence après fins de contrat) ; aucune
+  vente payante (départs en fin de contrat/libre) ; plus gros transfert :
+  Cristian Stoica (669 500 €, Gros club • Stars, S9). Stars concentre
+  19,36 M€ de dépenses, Équilibre 9,25 M€, Formation 2,57 M€.
+- **Centre de formation** : 24 559 000 € investis (ouverture, 50 000 €/saison,
+  chantiers `youth_level`), 88 promus, 55 produits académie encore présents
+  en fin de saison 10 (6 633 matchs, 179 buts) ; meilleur espoir Jules
+  Roussel (18,0/20, niveau 15 → 16), plus forte progression Kevin Schulz
+  (+7,0 niveaux). Notes finales moyennes : Formation 96/100, Équilibre 83/100,
+  Stars 0/100 (académie jamais ouverte).
+- **Staff** : 81 événements (45 embauches, 36 améliorations scouting) pour
+  12 415 450 € (2 820 600 € d'embauches/améliorations + 9 594 850 € de
+  salaires mensuels) ; 757 250 € de placements du comptable. Les 3 stratégies
+  recrutent le même socle (préparateur physique, recruteur, kiné, comptable,
+  architecte) et montent le scouting au niveau 5.
+- **Chantiers** : 139 projets réalisés pour 108 251 000 € (salle
+  24 648 000 €, centre de formation 20 309 000 €, éclairage 16 209 000 €,
+  parking 15 810 000 €, pôle médical 15 794 000 €, marketing 15 481 000 €).
+
+### 5) VÉRIFICATIONS ET LIVRAISON
+- `python rapports_tests\extract_deep_stats.py` → `RESULT: ALL OK` ;
+  réconciliation comptable des 9 sauvegardes sans écart.
+- `python rapports_tests\build_report.py` + `build_readme.py` → XLSX 25
+  feuilles (1 060 Ko), PDF 16 pages (169 Ko), `rapports_tests/README.md`.
+- `python rapports_tests\verify_saves.py` → intégrité SQLite, saison 11,
+  archives 1-10, chargement réel dans l'application des 9 sauvegardes
+  (Effectif 12 à 15 joueurs) → `RESULT: ALL OK` ; copies mises à jour dans
+  `data/saves/Test10Saisons_*.db`.
+- Tests ciblés académie / finances / scouting après correctifs :
+  `test_academy_pipeline.py`, `test_academy_realism.py`,
+  `test_academy_facility.py`, `test_academy_options.py`,
+  `test_academy_project.py`, `test_finance_exploitation.py`,
+  `test_scouting_digest.py`, `test_new_features.py`, `test_job_offers.py`,
+  `global_smoke.py` → PASS.
+- `data/error.log` : **0 octet** ; `data/active_save.txt` et les sauvegardes
+  utilisateur inchangés ; aucun `.exe` reconstruit.
+
+### 6) POINT DE VIGILANCE — « PASSES DÉCISIVES » DES JOUEURS DU CLUB MANAGÉ
+- Constat lors de l'extraction : dans l'archive d'une saison, un défenseur
+  peut afficher 123 « passes déc. » en 19 matchs. Vérification dans le code :
+  en match live, `s["player_passes"]` compte **toutes les passes réussies**
+  (incrément à chaque passe complétée) et c'est ce compteur qui est écrit
+  dans `player_match_log.assists`, additionné à `player.season_assists` puis
+  archivé dans `player_season_archive.assists` (et utilisé comme « passes »
+  dans le calcul de note du match). Les matchs simulés par
+  `match_engine.simulate_other_fixtures` utilisent au contraire un vrai
+  compteur `assists_by_player`.
+- Conséquence : pour les joueurs du club managé, la statistique « passes
+  déc. » de l'interface et des archives est en réalité le nombre de passes
+  réussies (les joueurs IA ont de vrais assists). Les colonnes concernées du
+  rapport sont renommées « Passes réussies » (pas de chiffre trompeur sur les
+  passes décisives) ; les pages PDF n'affichent pas cette statistique.
+- Correction non incluse dans ce lot (elle demande de tracer les vrais
+  passes décisives dans le moteur live — dernier passeur avant le but — et
+  d'ajuster le calcul de note et les tests de match) : à planifier comme
+  correctif moteur dédié.
+
+## Annexe IY - Moteur de match 3D très fluide, façon Football Manager (27/12/2026)
+
+### 1) CONSTAT DE DÉPART
+- Le rendu 3D reconstruisait toute la géométrie dynamique en Python à chaque
+  frame (~17 600 sommets joueurs + ~1 350 transparents, ~14 ms de
+  construction + conversion sur la machine de test), réallouait les VBO à
+  chaque frame, et lisait les positions du modèle à son dernier pas de
+  simulation : rendu correct mais potentiellement saccadé quand les horloges
+  du modèle (16 ms) et de la vue (16 ms) ne tombaient pas en phase.
+- Objectif : un rendu **très fluide** inspiré des retransmissions
+  « Football Manager » (caméra souple qui suit l'action), sans jamais
+  modifier `match_state` ni casser les tests existants (seuils de sommets,
+  format 40 octets/sommet, littéraux du pipeline de super-échantillonnage,
+  repli 2D, portail 3D 1×/2× + moments clés + buts).
+
+### 2) INTERPOLATION TEMPORELLE (match_pitch2d.py, lecture seule)
+- `_capture_rx_prev(now, dt)` est appelé au début de chaque `_step` : il
+  mémorise position de chaque entité et position/hauteur du ballon **avant**
+  le pas ; `_rx_t1` est posé à la fin du pas. La chaîne est continue (le
+  `t1` d'un pas devient le `t0` du suivant).
+- `sample_entity(ent, now)` / `sample_ball(now)` : interpolation linéaire
+  entre l'état précédent et l'état courant à l'instant de rendu demandé ;
+  après `t1`, extrapolation à la vitesse courante **bornée à 30 ms** ;
+  garde anti-téléportation (saut > 0,30 unité joueur / > 0,45 ballon ⇒
+  position courante, ex. remise au rond central) ; fenêtre de validité
+  ≤ 0,12 s sinon position courante.
+- `note_state` et `reset_teams` réinitialisent l'instantané (nouvelle photo
+  moteur / nouvelle rencontre) : aucun glissement parasite entre deux
+  ticks moteur.
+- Timers modèle et vue 3D en `PreciseTimer` : frames régulières sans dérive.
+- `Pitch3DView._snapshot_poses(now)` + `entity_world_pos(ent)` : la frame 3D
+  et le HUD (numéros projetés de `Pitch3DOverlay`) utilisent la même pose
+  échantillonnée.
+
+### 3) CAMÉRA « TÉLÉVISION » (match_pitch3d.py, `_update_camera`)
+- Point d'intérêt : ballon (68 %) pondéré avec l'acteur de l'action, le
+  receveur suivi (`_follow_ent`) ou le porteur (32 %), plus une
+  anticipation bornée le long de la vitesse du ballon.
+- Tension d'action : proximité d'une cage, frappe/plongeon en cours
+  (+0,30) ou flash de but (1,0) → l'œil descend légèrement et le FOV se
+  resserre (zoom dynamique), puis revient au cadrage calme.
+- Amortissement exponentiel indépendant du framerate, constantes séparées
+  pour l'œil / la cible / le FOV selon la caméra (tactique, bord, but) ;
+  flottement organique léger (sinus combinés) et micro-secousse amortie
+  dans les 0,65 s suivant un but. La caméra converge toujours
+  progressivement : jamais de saut entre deux vues.
+
+### 4) QUALITÉ ADAPTATIVE ET UPLOAD EFFICACE
+- `_MeshBuilder.detail` (défaut 1,0 = finesse maximale) : à détail réduit,
+  segments des sphères/membres/disques/anneaux et effectifs d'ambiance
+  (éclairs photo, confettis) sont allégés. Mesuré : 17 604 sommets à 1,0 →
+  12 582 à 0,80 → 10 176 à 0,62 (construction + conversion ~13,8 ms →
+  ~10,0 ms → ~8,3 ms par frame sur la machine de test), format 40 octets
+  et normales lissées inchangées.
+- `Pitch3DView._adapt_quality(ms)` : moyenne glissante du coût CPU par
+  frame ; > 15,5 ms pendant ~30 frames ⇒ palier −1 (max 2 : détail
+  0,80/0,62 et facteur de super-échantillonnage ×0,82/×0,62) ; < 8,5 ms
+  pendant ~240 frames ⇒ palier +1. Une marche à la fois : aucune
+  oscillation sur une frame isolée.
+- `_upload` réutilise l'espace GPU existant (`vbo.write`) quand le buffer
+  suffit ; conversion finale des sommets en `array('f')` (plus rapide que
+  `numpy.asarray` sur les listes Python, repli numpy conservé).
+- Traînée de frappe : sillage directionnel semi-transparent derrière le
+  ballon rapide (> 4,5 m/s monde), proportionné à la vitesse.
+
+### 5) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_pitch3d_fluidity.py` (135 suites au total) :
+  interpolation au milieu exact, extrapolation bornée à 30 ms, garde
+  anti-téléportation, ballon interpolé ; poses injectées qui déplacent les
+  sommets du maillage sans muter entités ni `match_state` ; décroissance
+  des sommets avec le détail + traînée de frappe ; transitions de qualité
+  0 → 1 → 2 sous charge puis remontée douce ; timers `PreciseTimer` ;
+  caméra qui suit le ballon sans sauter et se resserre sous tension ;
+  HUD aligné sur la pose interpolée.
+- Suites pitch/3D existantes revérifiées : `test_pitch3d.py`,
+  `test_pitch3d_quality.py`, `test_match_3d_gate.py`,
+  `test_match_pitch2d.py`, `test_pitch_flow.py`, `test_motion_step.py`,
+  `test_match_polish.py`, `test_visual_smoothness.py` → PASS.
+- Suite complète : **135 suites PASS, 0 FAIL**, `RESULT : ALL OK` ;
+  `data/error.log` **0 octet** ; `data/active_save.txt` et les sauvegardes
+  utilisateur inchangés ; aucun `.exe` reconstruit ; aucune modification
+  de `match_state` par le rendu.
+
+## Annexe IZ - Interface sobre et immersive : raffinement des menus (27/12/2026)
+
+### 1) INTENTION
+- Garder l'identité « nuit » du jeu, mais en retirer l'effet néon :
+  bordures trop nettes, dégradés contrastés, aplats de couleur active,
+  menus contextuels Qt non stylés. Objectif : des menus sobres,
+  chaleureux et immersifs, où la couleur sert d'accent et non de signal.
+
+### 2) FEUILLE DE STYLE GLOBALE (`STYLE`, app.py)
+- Panneaux (`Panel`, `KPI`, `PlayerSection`, `FixtureCard`,
+  `MatchBanner`, `NegotiationPanel`, `LaunchPanel`, rubans) : bordures
+  ramenées à des gris-bleu feutrés (#263646…#33455c), dégradés adoucis ;
+  les deux teintes figées par `test_immersive_polish` (`HeroPanel`
+  `#1b2d46`, `KPI` `#172331`) sont conservées.
+- Boutons et champs : fond/bordure désaturés (#17212c / #2b3947), rayon
+  unifié à 8 px, survols en #4a617c, focus clavier en bleu acier #7d9cc0
+  (visible, jamais agressif) ; `Primary`/`ContinueMain` en #35465e.
+- Navigation latérale : survol en voile blanc 3,5 %, page active en
+  accent translucide (10 %, 16 % au survol) avec liseré gauche conservé ;
+  sélection de liste/tableau dans la même famille feutrée.
+- Onglets, barres de défilement, infobulles (arrondies, padding doux),
+  jauges (vert #4aa37f) et titres de section (#9db8a9) dans la même
+  gamme. Les thèmes Clair / Vert futsal / Noir & or continuent de
+  transformer ces valeurs via `THEME_REPLACEMENTS` / `light_stylesheet`.
+
+### 3) MENUS ET PASTILLES
+- Nouveau bloc `QMenu` dans `STYLE` : panneau #131e2a arrondi (10 px),
+  items rembourrés avec survol translucide bleu, séparateurs discrets,
+  états désactivés lisibles — les menus contextuels partagent enfin le
+  langage visuel des listes déroulantes personnalisées.
+- Pastilles d'icônes de la sidebar : repos en #1c2939 bordé #2b3c52 ;
+  page active désaturée par mélange à l'ardoise #5b6b82 (25 %, fonction
+  `_refresh_nav_chips`) et dégradé raccourci (`darker(118)` au lieu de
+  140). Barre de recherche : focus bleu acier au lieu du violet.
+- Boutons CONTINUER / OUVRIR LE MATCH : survols assagis ; leurs couleurs
+  de base (#2c815c, #1e4569) et l'assertion de `test_career_sidebar`
+  sont inchangées.
+
+### 4) VÉRIFICATIONS
+- Captures hors écran 1600×900 avant/après (accueil, bureau, tactiques :
+  bordures et pastilles visiblement plus calmes, aucune troncature).
+- Suites ciblées PASS : `test_ui_responsive_polish.py`,
+  `test_interface_polish.py`, `test_interface_immersion.py`,
+  `test_immersive_polish.py`, `test_career_sidebar.py`,
+  `test_ui_start_render.py`, `test_beta_clean.py`,
+  `test_match_center_sober.py`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur et
+  `data/active_save.txt` inchangés ; aucun `.exe` reconstruit.
+  (La suite complète relancée pour l'Annexe IY couvrait le code avant ce
+  lot d'interface ; les suites d'interface ci-dessus ont été relancées
+  après coup sur le code final.)
+
+## Annexe JA - Audit page par page : centrages, Direction sur une page, vues de salle (27/12/2026)
+
+### 1) MÉTHODE
+- Les 14 pages ont été capturées en 1600×900 avec Segoe UI chargée dans le
+  banc de capture (`addApplicationFont` : Segoe UI complète + Emoji +
+  Symbol — la plateforme offscreen n'expose aucune police, d'où les
+  captures lisibles de l'Annexe IZ), plus les vues Infrastructure
+  INTÉRIEUR / EXTÉRIEUR / VUE 3D et le match en vraie 3D (plateforme
+  réelle invisible, comme `test_pitch3d.py`). Chaque image a été relue ;
+  les défauts ci-dessous sont les seuls relevés — le reste des pages
+  (Effectif, Tactiques, Transferts, Calendrier, Compétitions, Recherche,
+  Staff) était déjà bien placé et n'a pas été touché.
+
+### 2) DIRECTION SPORTIVE — UNE PAGE, MIEUX RANGÉE
+- Rythme vertical resserré : jauges du climat (marges 4 px), chips de
+  forme 19 px, KPI 42-46 px, marges des panneaux 3-5 px, rangées
+  Prochain match / Actualités plafonnées à 122 px, rangée patrimoine à
+  142 px, héros de page allégé (pictogramme 44 px, marges 6 px).
+- « Joueurs en vue » fusionné en troisième colonne de la rangée
+  Palmarès + Records (proportions 3/3/2) au lieu de sa propre rangée :
+  une rangée entière en moins. Tuiles leaders empilées (62 px), titres
+  Records en `ElidedLabel` une ligne (fini les retours à la ligne
+  disgracieux en tiers de largeur), objectifs du board centrés.
+- Résultat vérifié par captures : tout tient sans défilement en
+  1600×900 **et** en 1360×768 (auparavant la rangée du bas était coupée
+  dès 768p).
+
+### 3) INFRASTRUCTURE — INTÉRIEUR, EXTÉRIEUR, 3D
+- Intérieur (`FacilityArenaView`) : échelle du bol relevée
+  (0,82 + 0,022 × (niveau−1), plafond 0,96 ; réserve verticale 87 % au
+  lieu de 82 %) — la salle occupe ~20 % de surface en plus et remplit le
+  cadre ; titre du club, légende des tribunes et pied de plan restent
+  centrés sur la même ligne de visée.
+- Les trois vues passent en hauteur maximale 640 px (au lieu de 520) :
+  l'extérieur 2.5D et la vue 3D remplissent la scène au lieu de flotter
+  dans un cadre trop court. Boutons segmentés centrés (`text-align:center`),
+  libellé de chantier sur une ligne aligné à droite (340 px, fini le
+  retour « AUCUN / CHANTIER »), légende « Recette match estimée »
+  centrée sous la scène, rail latéral rééquilibré (vide réparti entre
+  travaux et services, lignes de service aérées).
+
+### 4) MATCH 3D
+- Caméra tactique reculée (œil −30,2 m / 25,9 m au lieu de −28,4 / 24,6) :
+  le terrain entier, ses buts et les dégagements tiennent dans le cadre
+  avec marge, sans toucher aux autres caméras ni à la fluidité.
+
+### 5) CORRECTIONS PONCTUELLES PAGE PAR PAGE
+- Centre de formation : l'en-tête affichait encore le texte figé
+  « 1 À 3 JEUNES • CONTRAT 5 ANS » ; il est désormais dynamique
+  (constantes d'équilibrage : 2 à 5 jeunes, contrat 8 ans), aligné sur
+  le campus et les tests.
+- Messagerie : le bloc d'attente « Sélectionne un message » collait au
+  haut du panneau. Mesure sur banc Qt : padding/margin/table HTML sont
+  ignorés par le moteur de texte, seuls des `<br/>` répétés décalent —
+  le placeholder est donc généré avec un nombre de `<br/>` calculé sur
+  la hauteur réelle du panneau, recalculé en différé (60 ms) après
+  stabilisation de la géométrie. Centrage vertical effectif sur capture.
+- Entraînement : le bouton RECRUTER était illisible (padding 8 px dans
+  26 px de hauteur, texte écrasé) ; largeur minimale 106 px, hauteur
+  30-32 px, padding 4 px, texte centré.
+- Finances : les en-têtes verticaux des deux tableaux laissaient une
+  barre noire parasite à gauche ; masqués (`verticalHeader().setVisible(False)`).
+
+### 6) VÉRIFICATIONS ET LIVRAISON
+- Captures finales relues : `data/captures/apercu_direction_sobre.png`
+  (+ 1360×768), `apercu_infra_interieur_sobre.png`,
+  `apercu_infra_exterieur_sobre.png`, `apercu_infra_vue3d_sobre.png`,
+  `apercu_match3d_sobre.png`, `apercu_formation_sobre.png`,
+  `apercu_entrainement_sobre.png`, `apercu_finances_sobre.png`,
+  `apercu_messagerie_sobre.png`.
+- Suites relancées sur le code final → PASS : `test_ui_responsive_polish`,
+  `test_dashboard_audit`, `test_dashboard_honours`, `test_dashboard_fit`,
+  `test_facility_arena_repair`, `test_facility_gestion_fit`,
+  `test_facility_new_buildings`, `test_academy_balance`,
+  `test_academy_options`, `test_messagerie`, `test_messaging_smooth`,
+  `test_training_ui`, `test_training_visuals`, `test_pitch3d`,
+  `test_pitch3d_quality`, `test_pitch3d_fluidity`, `test_interface_polish`,
+  `test_interface_immersion`, `test_immersive_polish`,
+  `test_match_center_sober`, `test_beta_clean`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur et
+  `data/active_save.txt` inchangés ; aucun `.exe` reconstruit.
+
+## Annexe JB - Staff : réelle plus-value et rééquilibrage prix/effets (27/12/2026)
+
+### 1) AUDIT (avant rééquilibrage)
+- Les 8 postes avaient bien des effets branchés (vérifiés dans le code,
+  pas seulement annoncés) : recruteur (missions/slots/auto-supervision),
+  kiné (protocole payé), préparateur (×1,10→1,50 progression, 0,85 sans
+  lui), comptable (remise paie 4→12 % + placements 0,15 %/niv. cap
+  12 000 €), directeur sportif (+2 connaissance/niveau le lundi),
+  adjoint (+1 forme/niveau/jour), marketing (+1 à +3 réputation/lundi),
+  architecte (−1,5 %/−3 % par niveau, places 1+niveau).
+- Mais le rapport prix/valeur était inégal : directeur sportif le plus
+  cher (3 500 €/mois) pour +4 points de connaissance/semaine au total ;
+  comptable perdant sous ~1,5 M€ de trésorerie (placement 0,15 % <
+  salaire 2 200 €) ; kiné niveau 1 : 1 jour soigné pour 2 100 € de
+  protocole à 64 % de réussite ; marketing +52 réputation/an au mieux.
+  Et surtout : **prix plats identiques de la L1 à la L6**, contrairement
+  à l'académie et aux structures déjà dégressives.
+
+### 2) PRIX DÉGRESSIFS PAR DIVISION
+- Nouvelle échelle `STAFF_DIVISION_SCALE` : 1,00 / 0,92 / 0,84 / 0,76 /
+  0,68 / 0,60 (L1→L6), appliquée aux embauches (générique, recruteur et
+  ses montées de niveau, kiné, préparateur, architecte), aux formations
+  (`_staff_formation_cost`) et aux salaires mensuels
+  (`staff_effective_salary`). Arrondis : 500 € (frais), 50 € (salaires).
+- `wage_budget._staff_salary` appliquait sa propre formule sans échelle :
+  alignée via `host._staff_division_scale(conn)` pour que plafond salarial
+  et paie réelle restent cohérents (le test d'audit paie complète le prouve).
+- Libellés de la page Staff mis à jour (embauche/salaire affichés = prix
+  réels dégressifs ; messages d'embauche dynamiques au lieu de « 30 000 € » figés).
+
+### 3) EFFETS RELEVÉS (chaque poste doit rendre son prix)
+- Comptable : placements 0,22 %/niveau (cap 15 000 €), remise paie
+  −5 % → −13 % (app + `wage_budget` synchronisés). À 500 k€ de solde,
+  placements niv.1 (1 100 €) + remise couvrent le salaire dégressif.
+- Directeur sportif : +4 points de connaissance (+2/niveau) sur
+  2×niveau cibles chaque lundi (niv.1 : +6 × 2 cibles, niv.5 : +14 × 10).
+- Marketing : +1/+2/+3/+3/+4 réputation le lundi (`min(4, 1+(2×niv)//3)`).
+- Adjoint : +2 formes/jour au niv.1, +1 par niveau (max +6).
+- Kiné : soin −(niv//2 + 1) jours (1/2/2/3/3), réussite 70 % +4 %/niv.
+  médical +3 %/niv. kiné (cap 97 %), protocole 2 100 € → 1 000 €
+  (−250 €/niveau). Niveau 1 inchangé (1 j, 2 100 €) : seuls les étages
+  gagnent — la formation devient un vrai investissement.
+- Architecte : devis −2 %/niveau (cap −10 %), délais −4 %/niveau (cap −20 %).
+- Recruteur : auto-supervision en max(1, 3−niv) jours (2 j au niv.1).
+- Préparateur : inchangé (déjà au prix : ×1,10→1,50, pénalité 0,85 sans lui).
+- Délégations (causerie, mercato, billetterie…) inchangées : elles
+  débloquent déjà une vraie valeur d'usage par poste.
+
+### 4) VÉRIFICATIONS
+- `tests/test_staff_audit.py` mis à jour aux nouvelles valeurs (prix L2 :
+  embauches 20 000/27 500/29 500 €, salaire comptable 2 000 €, paie
+  1 900 €) + nouvelle section 10 : échelle division, placement 0,22 %,
+  architecte niv.3 (−6 %/−12 %), marketing niv.5 (+4), adjoint niv.5
+  (+6/j), kiné niv.4 (−3 j, protocole 1 350 €, forme +9). → PASS.
+- Suites voisines PASS : `test_staff_ui`, `test_wage_budget`,
+  `test_daily_loop`, `test_finance_exploitation`.
+- Capture relue : `data/captures/apercu_staff_sobre.png` (tarifs et effets
+  affichés = valeurs réelles dégressives). `data/error.log` : 0 octet ;
+  sauvegardes utilisateur inchangées ; aucun `.exe` reconstruit.
+
+## Annexe JC - Entraînement : intensités cohérentes, constantes partagées, aperçu transparent (27/12/2026)
+
+### 1) AUDIT (œil neuf sur les 3 onglets)
+- Le moteur était riche (qualité aléatoire cadrée par centre/médical,
+  facteur préparateur et facteur académie U18, focus collectif ×1,45,
+  focus individuel ×2,2, risque de blessure par séance, inactivité
+  sanctionnée) et les présélections (`match`/`development`/`recovery`/
+  `intense`) sont cohérentes avec le calendrier des matchs.
+- Mais les intensités n'avaient pas de profil propre : **Légère et
+  Normale coûtaient la même fatigue (−1)** alors que Légère progresse
+  ×0,80 — un choix perdant sans contrepartie ; Intense ne donnait que
+  ×1,25 de progression pour ×3 de fatigue et ×2,5 de risque.
+- Les constantes (fatigue, risques, poids de charge, plans d'ateliers)
+  étaient recopiées à la main dans le moteur, l'aperçu du jour, le KPI
+  de charge et les estimations : terrain fertile pour les divergences.
+- Boutons FICHE des onglets Individuel/Progression écrasés (padding
+  TileButton de 8 px dans 24 px de hauteur, 56 px de large) : texte
+  illisible, comme le RECRUTER corrigé à l'Annexe JA.
+
+### 2) CONSTANTES PARTAGÉES + PROFILS D'INTENSITÉ
+- Nouvelles constantes module utilisées par `apply_training_schedule`,
+  `_training_update_day_preview`, `_update_training_load_ui` et le calcul
+  de charge hebdomadaire : `TRAINING_FATIGUE` {0, 1, 3},
+  `TRAINING_RISK_BASE` {0,2 %, 0,6 %, 1,5 %}, `TRAINING_LOAD_POINTS`
+  {1, 2, 3}, `TRAINING_PLANS` (les 5 ateliers et leurs attributs/poids).
+- `training_effective_intensity(intensité, réglage global)` : l'intensité
+  réellement appliquée (séance ±1 cran selon le réglage global), utilisée
+  par l'aperçu pour ne plus vendre une intensité différente de l'exécution.
+- Nouveaux profils : **Légère** fatigue 0, progression ×0,85, risque
+  0,2 % (jour d'entretien réel) ; **Normale** inchangée (×1,00, −1) ;
+  **Intense** ×1,35 (au lieu de ×1,25), fatigue −3, risque 1,5 %.
+  Le bandeau de charge visuel suit la même échelle (0,38/0,68/1,0).
+
+### 3) APERÇU DU JOUR + KPI CODED COULEUR
+- L'aperçu de l'éditeur affiche désormais : atelier et intensité
+  **effective**, attributs travaillés, mention « focus collectif +45 % »
+  quand il s'applique, qualité attendue du centre, fatigue, risque par
+  joueur, charge ajoutée et niveau du centre — soit exactement les
+  paramètres que le moteur utilisera. Repos/Récupération gardent leurs
+  textes dédiés (+12 forme / +8 + soin).
+- Le KPI « Charge de la semaine » est codé couleur selon la zone
+  conseillée 11–16/20 (doré sous 11, vert dedans, rouge au-delà).
+
+### 4) VÉRIFICATIONS
+- Nouvelle suite `tests/test_training_balance.py` (136 suites au total) :
+  constantes et ratios de progression (×0,85/×1,35), intensité effective,
+  aperçu (attributs, fatigue, charge, centre) avec et sans décalage
+  global, boutons FICHE ≥ 28 px, KPI rouge à 17/20 et doré à 0/20. → PASS.
+- Suites voisines PASS : `test_training_visuals`, `test_training_ui`,
+  `test_staff_audit`, `test_academy_development`.
+- Captures relues et mises à jour : `apercu_entrainement_sobre.png`,
+  `apercu_entrainement_individuel_sobre.png`,
+  `apercu_entrainement_progression_sobre.png`. `data/error.log` : 0 octet ;
+  sauvegardes utilisateur inchangées ; aucun `.exe` reconstruit.
+
+## Annexe JD - Centre de match : cohérence 2D/3D/Texte, pilotage et stats en direct (27/12/2026)
+
+### 1) AUDIT EN MATCH RÉEL
+- La page a été capturée **en plein match** (04:40 simulées, but inclus)
+  dans les trois modes, avec la vraie police. Le moteur commun
+  (`Pitch2DWidget` modèle + vues 2D/3D/Texte) garantit déjà la cohérence
+  des positions et des événements ; les défauts relevés étaient côté page :
+- **Double annonce de but** : l'encadré « BUT ! » de la page (centré sur
+  la page entière) se superposait au popup du terrain ET masquait la
+  rangée coach (APPLIQUER/REMPLACER illisibles au moment du but).
+- **Barre de possession jamais affichée** : `PossessionBar` était créée,
+  colorée aux clubs des deux équipes et mise à jour à chaque tick…
+  mais jamais ajoutée à un layout (`setVisible(False)` sans `addWidget`).
+- **Rangée coach cryptique** : bouton « OK » de 48 px, REMPLACER serré,
+  statut coach renvoyé à la ligne (« ROTATION : / COLIN »).
+- **Caméra tactique trop reculée en jeu réel** (recul de l'Annexe JA
+  pensé pour l'avant-match) : joueurs minuscules dès que l'action se
+  concentre au centre.
+
+### 2) CORRECTIONS
+- **Annonce de but unique** : `_tick_goal_celebration` ne montre
+  l'encadré de page que si le panneau terrain est masqué (mode Texte) ;
+  en 2D/3D, le popup du terrain (ondes au point de but en 2D, HUD +
+  confettis en 3D) annonce seul, sur l'action. Le minuteur et le
+  clignotement de l'encadré restent inchangés pour le mode Texte.
+- **Possession visible** : `poss_bar` ajoutée en tête du bloc
+  Statistiques du rail droit (aux couleurs des clubs, 14 px de haut pour
+  un pourcentage lisible), au-dessus des barres comparées
+  Tirs/Tirs cadrés/Passes/Interceptions et des tuiles
+  Corners/Possession/Fautes/Cartons déjà présentes.
+- **Rangée coach** : « OK » → « APPLIQUER » (92 px mini), REMPLACER
+  élargi (128 px), combo resserré (224 px), statut coach sur une ligne
+  (360 px). Le plan tactique live reste aligné à droite.
+- **Caméra tactique** : œil recalibré (−29,0 m / 25,2 m) entre le cadrage
+  avant-match et le plein jeu — terrain entier visible avec marge,
+  joueurs et badges lisibles pendant l'action.
+
+### 3) VÉRIFICATIONS
+- Captures live relues (2D avec but à 04:40 : un seul popup sur le
+  terrain, rangée coach entièrement visible, barre de possession
+  43–57 % ; 3D : même but annoncé sur l'action, terrain cadré ;
+  Texte : encadré page + fil + stats pleine largeur) :
+  `apercu_match_live2d_sobre.png`, `apercu_match_live3d_sobre.png`,
+  `apercu_match_texte_sobre.png`.
+- `test_match_center_sober` étendu : possession visible ≤ 16 px, bouton
+  APPLIQUER, overlay but masqué en 2D et visible en Texte → PASS.
+- Suites voisines PASS : `test_match_3d_gate`, `test_match_pitch2d`,
+  `test_pitch3d`, `test_pitch3d_fluidity`, `test_match_realism_ui`,
+  `test_match_key_moments`, `test_match_polish`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JE - Icônes du menu, en-têtes de page et onglets : accent par rubrique (27/12/2026)
+
+### 1) ÉTAT DES LIEUX
+- Pastilles du menu (`_make_icon`, icônes vectorielles maison) : trait
+  blanc uniforme sur fond gris-bleu au repos ; seule la page active
+  avait un dégradé de couleur (`_refresh_nav_chips`). Le menu était
+  donc monochrome au repos malgré les 13 teintes de rubrique existantes
+  (`nav_colors`).
+- Héros de page (`PageHero`) : dégradé bleu unique pour les 14 pages,
+  pastille d'icône bleue unique — aucune concordance avec la couleur
+  de la rubrique dans le menu.
+- Onglets : le style global (`STYLE`) avait été adouci à l'Annexe IZ,
+  mais trois copies locales de l'ancien style subsistaient (dialogue
+  des consignes tactiques, onglets Marché, onglets Entraînement) et les
+  onglets de la fiche joueur (ProfileTabs) avaient leur propre gamme.
+
+### 2) ACCENT PAR RUBRIQUE, MENU ↔ EN-TÊTE
+- Pastilles : au repos, fond et bordure teintés de la couleur de la
+  rubrique (mélanges calculés vers les fonds sombres existants) et
+  pictogramme dans la teinte éclaircie de la rubrique ; page active :
+  dégradé plein existant + pictogramme blanc. Le `icon_kind` est stocké
+  sur la pastille (`setProperty`) pour repeindre sans dupliquer la table
+  de correspondance ; la pastille Centre de match (page 3) garde son
+  pictogramme géré par l'état d'ouverture du match.
+- En-têtes : `page_shell` associe chaque page à sa teinte de rubrique
+  (mêmes hexadécimaux que `nav_colors`) : le dégradé du héros est fondu
+  dans le navy (accent 12–28 %), bordure et liseré bas dans l'accent,
+  pastille en dégradé radial de la teinte (clair → accent → foncé) avec
+  icône blanche. Menu et en-tête racontent la même couleur, page par page.
+
+### 3) ONGLETS UNIFIÉS
+- Suppression des trois feuilles de style d'onglets locales dupliquées
+  (consignes tactiques, Marché, Entraînement) : tous les onglets des
+  pages utilisent désormais le style global.
+- Style global renforcé : l'onglet sélectionné reçoit un liseré bas
+  d'accent bleu (#7fb7e8) qui le distingue au premier coup d'œil.
+- ProfileTabs (fiche joueur) aligné sur la même gamme (fond/bordure
+  globaux + liseré d'accent sur l'onglet actif), en conservant son
+  panneau bordé propre.
+
+### 4) VÉRIFICATIONS
+- Captures relues : menu entièrement coloré par rubrique, héros rose
+  (Messagerie), violet (Transferts) assortis à leur pastille du menu,
+  onglets Marché avec liseré d'accent sur l'onglet actif :
+  `apercu_direction_sobre.png`, `apercu_messagerie_sobre.png`,
+  `apercu_transferts_sobre.png`, `apercu_finances_sobre.png` mis à jour.
+- Suites PASS : `test_visual_glitches` (bandeau unique 14 pages),
+  `test_interface_immersion`, `test_ui_responsive_polish`,
+  `test_immersive_polish`, `test_roster_ux`, `test_player_profile_tabs`,
+  `test_training_ui`, `test_interface_polish`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JF - Messagerie sobre : rail sans redondance, textes variés, rendu resserré (27/12/2026)
+
+### 1) AUDIT
+- Rail : le bandeau NON LUS / À TRAITER / DOSSIERS répétait exactement
+  les compteurs des lignes de dossiers (« Non lus », « À traiter »,
+  « Dossiers ») juste en dessous.
+- Lecture : l'indice en haut du panneau répétait « TYPE • date » alors
+  que la date figure déjà dans l'en-tête HTML du message ; double filet
+  horizontal avant le pied « Envoyé à… » ; corps en interligne 1,72
+  peu dense.
+- Liste : lignes de 74 px pour trois lignes de texte — de l'air en
+  trop, moins de messages visibles.
+- Textes : chaque rubrique du brief du club avait **une seule
+  formulation**, recopiée mot pour mot chaque semaine ; la déduplication
+  « fin de contrat » cherchait « fin de contrat » après le nom (une
+  tournure différente l'aurait fait passer) et régénérer le même jour
+  pouvait produire un second brief quand le cooldown changeait la
+  composition du corps (déduplication sur le corps entier).
+
+### 2) INTERFACE
+- Bandeau de compteurs supprimé (les compteurs vivent sur les lignes de
+  dossiers, seuls endroits où ils servent) ; l'audit messagerie vérifie
+  le compteur du dossier « À traiter » à la place.
+- Indice de lecture : type seul quand un message est ouvert (la date
+  reste dans l'en-tête du message) ; placeholders inchangés.
+- Rendu du détail : titre 13,5 pt, corps 10 pt en interligne 1,62, un
+  seul filet avant le pied de page. Le reste (expéditeur une fois,
+  faits structurés, pastille de statut, boutons contextuels) est inchangé.
+- Liste : `MessageListDelegate.ROW_HEIGHT` 74 → 64 px (textes resserrés
+  de 1–3 px), vérifié par `test_messaging_smooth` mis à jour.
+
+### 3) TEXTES VARIÉS + ANTI-SPAM
+- Helper `_pick(rubrique, variantes, sujet)` déterministe
+  (somme pondérée des caractères de « date|rubrique|sujet ») : trois
+  formulations par rubrique de brief (buteur, gardien, prometteur,
+  déclin — avec la coquille « Son valeur » corrigée —, blessure,
+  entraînement, recrutement, médical, transferts, fin de contrat),
+  toutes commençant par le même préfixe joueur/rubrique.
+- Cooldown par **nom + chiffres clés** de l'en-tête (le buteur reparle
+  quand ses stats ont bougé, pas quand la tournure change) et par
+  mot-clé pour les rubriques collectives ; blessure et recrutement
+  entrent dans le cooldown (4 et 7).
+- Garde « un seul brief par jour » explicite avant insertion, et
+  déduplication fin de contrat sur les deux motifs réels
+  (« fin de contrat » / « Dossier contrat pour … »).
+
+### 4) VÉRIFICATIONS
+- Nouvelle suite `tests/test_messaging_texts.py` (137 suites au total) :
+  déterminisme le même jour sans doublon, ≥ 2 tournures du buteur sur
+  5 semaines, retour du buteur après hausse de ses chiffres. → PASS.
+- Suites messagerie PASS : `test_messagerie`, `test_messaging_smooth`
+  (64 px), `test_messaging_audit` (compteur de dossier), `test_messaging_ui`,
+  `test_message_badges`.
+- Capture relue : `apercu_messagerie_sobre.png` (rail sans bandeau de
+  compteurs, ligne compacte, lecture centrée). `data/error.log` : 0 octet ;
+  sauvegardes utilisateur inchangées ; aucun `.exe` reconstruit.
+
+## Annexe JG - Bord du terrain : cris du coach en direct (27/12/2026)
+
+### 1) POINT DE DÉPART
+- Le coach disposait déjà de deux leviers : les consignes tactiques de
+  5 minutes (pressing, bloc bas & contre, possession, ailes, gardien
+  volant — elles réécrivent les contrôles tactiques puis les restaurent)
+  et la causerie de mi-temps (effets permanents sur la seconde période).
+  Il manquait l'échelon intermédiaire demandé : le cri du banc, court,
+  émotionnel et immédiatement ressenti, sans changer le plan de jeu.
+
+### 2) CINQ CRIS, DEUX CANAUX D'EFFET
+- Nouvelle table `TOUCHLINE_SHOUTS` (même format que `HALFTIME_TALKS`) :
+  **CALMEZ-VOUS** (défense +3 %, passes +3 %, forme +2, momentum −2,
+  tempo Patient, 3 min), **RÉVEILLEZ-VOUS** (attaque +4 %, finition +2 %,
+  moral +3, momentum +6, tempo Rapide, 3 min), **MOINS DE RYTHME**
+  (passes +2 %, forme +2, momentum −3, Patient, 4 min), **PLUS DE
+  RYTHME** (attaque +3 %, moral +2, momentum +5, Rapide, 3 min),
+  **PERDEZ DU TEMPS** (défense +4 %, passes +3 %, momentum −4, Patient,
+  4 min).
+- Application (`apply_touchline_shout`) : effet immédiat — momentum du
+  match (±, clampé ±20), forme des joueurs sur le terrain (conditions),
+  moral du vestiaire en base — puis modificateurs temporaires
+  attaque/défense/finition/passes appliqués dans
+  `_tactical_profile_mods` tant que le cri est actif, et tempo visuel
+  2D/3D synchronisé (`tactics_2d`), restauré à l'expiration. Le cri est
+  journalisé au fil du match comme une consigne, avec animation du
+  bandeau d'action.
+- Anti-abus : un seul cri à la fois, repos de 6–10 min après expiration
+  (boutons verrouillés, statut « CRIS EN REPOS • n MIN »), cris
+  désactivés hors direct et pendant la pause de mi-temps, et
+  « PERDEZ DU TEMPS » refusé quand on est menés de 2 buts ou plus
+  (message au fil du match).
+- UI : rangée « BORD DU TERRAIN • CRIS DU COACH » dans le rail droit du
+  centre de match (au-dessus des Statistiques, les onglets Fil/
+  Commentaire/Équipes se rétractent en conséquence — la page tient
+  toujours sans défilement à 900p). Libellés courts (CALMEZ, ALLEZ !,
+  LENT, VITE, TEMPS) + infobulles complètes avec effets et durées.
+  Le statut en direct (« ALLEZ ! • 2 MIN », « À VOUS DE JOUER ») suit
+  le cycle cri/repos via `_refresh_shout_buttons`, branché au lancement
+  du match, à sa fin et à chaque tick de minute (`tick_match_shout`,
+  à côté de `tick_match_instruction`).
+
+### 3) VÉRIFICATIONS
+- Nouvelle suite `tests/test_touchline_shouts.py` (138 suites au total) :
+  cinq boutons actifs en direct ; RÉVEILLEZ-VOUS mesuré (momentum +6,
+  moral moyen +3, multiplicateur d'attaque ×1,04 isolé du momentum) ;
+  exclusivité pendant l'effet ; expiration puis repos 6 min puis nouveau
+  cri ; PERDEZ DU TEMPS refusé à −2 et accepté à score favorable. → PASS.
+- Suites voisines PASS : `test_match_center_sober`, `test_match_3d_gate`,
+  `test_match_polish`, `test_match_realism_ui`.
+- Capture relue : `apercu_match_live2d_sobre.png` (rangée des cris dans
+  le rail, libellés complets, statut « À VOUS DE JOUER »).
+  `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JH - Conférence de presse interactive : journalistes, contexte, mémoire (27/12/2026)
+
+### 1) ÉTAT DES LIEUX
+- La conférence d'après-match consistait en une seule question générique
+  selon le résultat (5 réponses à effets affichés : moral/supporters),
+  suivie d'une seconde boîte « mot aux supporters ». Aucun journaliste
+  nommé, aucune réaction, aucune mémoire d'une conférence à l'autre, et
+  les citations ne vivaient que dans les news — jamais dans la boîte mail.
+
+### 2) NOUVELLE CONFÉRENCE (un dialogue, trois questions)
+- `PRESS_JOURNALISTS` : cinq personas nommés avec média et style
+  (bienveillant, exigeant, caustique, analytique, supporter), attribués
+  par rotation déterministe sur la date et le match ; chacun réagit dans
+  son style aux réponses flatteuses comme aux réponses tendues
+  (`PRESS_REACTIONS`).
+- Les questions sont construites par `_press_context_question` à partir
+  du vrai déroulé : doublé du buteur (nommé), carton rouge/arbitrage,
+  cage inviolée en victoire, bascule de momentum (|momentum| ≥ 10), ou
+  pression des supporters par défaut — trois réponses chacune, avec
+  citation écrite du coach et effets moral/supporters/presse.
+- Le dialogue unique affiche l'en-tête du score, la progression
+  « Question n/3 — NOM, MÉDIA », la relation presse en temps réel et un
+  fil de transcription (question, citation, réaction) qui s'écrit au fil
+  des réponses ; « TERMINER LA CONFÉRENCE » clôt proprement à tout moment
+  (les réponses déjà données gardent leurs effets).
+- Relation presse persistante (`meta media_relation`, départ 55) :
+  chaque réponse la déplace (`PRESS_MEDIA_DELTA` pour les réponses
+  historiques : assumer/relatif +, contester l'arbitrage −3…) ;
+  `_apply_press_answer` centralise morale/supporters/relation/news et
+  `_apply_postmatch_answer` (signature publique conservée) y délègue.
+- Écho du lendemain : `_queue_press_echo` dépose un message `media`
+  daté du match, échéance +1 jour, ton selon la relation (défendante /
+  mesurée / hostile) avec les citations marquantes.
+- Délégation : l'adjoint répond la première question
+  (`_assistant_interview_choice`), remercie les supporters, la relation
+  bouge (+3 net sur le cas testé) et l'écho part quand même — sans
+  dialogue. L'ancien `_show_postmatch_fans_question` n'est plus appelé
+  (la troisième question l'absorbe).
+
+### 3) VÉRIFICATIONS
+- Capture pilotée au clic (Q1 « Comment jugez-vous cette victoire ? »
+  par Hugo Perrin, Presse FM → réaction « Une petite phrase pour les
+  gros titres » ; Q2 doublé de Christian Mbemba par Marc Dubois) :
+  `apercu_presse_q1_sobre.png`, `apercu_presse_q2_sobre.png`.
+- Nouvelle suite `tests/test_press_conference.py` (139 suites au total) :
+  questions contextuelles doublé/arbitrage ; conférence complète pilotée
+  (3 clics, relation 55→60, moral +5, supporters +5, écho en boîte) ;
+  délégation sans dialogue (relation 55→58, écho conservé). → PASS.
+- Suites voisines PASS : `test_coaching_options`, `test_staff_delegations`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JI - Audit complet pages et sous-pages : smooth, centré, intuitif (27/12/2026)
+
+### 1) MÉTHODE
+- Capture systématique (police Segoe UI chargée, 1600×900) de toutes les
+  sous-pages : Effectif en vue CARTES, fiche joueur en 5 onglets
+  (dialogue piloté onglet par onglet), lecture de message en Messagerie,
+  Infrastructure GESTION, Centre de formation campus ouvert, les
+  7 onglets du Marché, les 3 du Calendrier, les 5 des Compétitions,
+  les 4 des Finances, l'onglet DÉLÉGATIONS du Staff — relues une à une
+  avec l'œil d'un joueur qui cherche l'information sans mode d'emploi.
+
+### 2) CE QUI TENAIT DÉJÀ (vérifié sur captures)
+- Effectif CARTES et fiche joueur PROFIL/STATISTIQUES/GESTION :
+  cartes lisibles, radar centré, valeurs alignées, aucun débordement.
+- Infrastructure GESTION : cartes de chantiers équilibrées (lignes
+  3/3/2 assumées par `_facility_row_counts`), prix et délais lisibles.
+- Centre de formation ouvert : note du campus, cartes de développement
+  avec prix alignés à droite, jeunes au centre en état vide centré.
+- Marché SCOUTING/SHORTLIST/PRÊTS : états vides centrés avec action
+  évidente (« OUVRIR LE MARCHÉ »), actions contextuelles correctement
+  grisées quand rien n'est sélectionnable.
+- Sponsors (réseau en grille régulière, entonnoir en 3 étapes),
+  Coupe (tableau + parcours + repères, aucun texte tronqué),
+  Délégations (lignes homogènes, interrupteur JE GÈRE à droite).
+
+### 3) DÉFAUTS CORRIGÉS
+- **OFFRES (Marché)** : le bouton « EXPLORER LE MARCHÉ » de l'état vide
+  était collé à gauche alors que son texte est centré — centré dans le
+  layout de la colonne.
+- **PARTENARIATS** : VERSER L'AIDE / PRÊTER UN JEUNE / combo montant
+  paraissaient actifs sans aucun partenaire. Désactivation complète tant
+  qu'il n'y a pas de partenaire, et première ligne sélectionnée d'office
+  dès qu'il y en a un (les actions ciblent alors immédiatement le bon
+  club). Au passage, le test d'audit Partenariats est rendu
+  déterministe (jeune prêtable garanti plutôt que dépendant de l'univers
+  généré) — il avait révélé au passage un vrai bug introduit ici-même :
+  `QTableWidget.setCurrentRow` n'existe pas, l'exception interrompait le
+  rafraîchissement avant les cibles ; remplacé par `selectRow(0)`.
+- **CALENDRIER / AMICAUX** : les puces de dates suggérées étaient en
+  anglais (`strftime("%a %d %b")` → « Fri 03 Jul ») dans une interface
+  française — tableaux de jours/mois en français codés en dur
+  (« ven. 3 juil. »).
+- **FICHE JOUEUR / STATISTIQUES** : le tiret « — » des cartes de
+  rendement sans valeur flottait à gauche dans une grande carte vide ;
+  centré dans la rangée de valeur.
+
+### 4) VÉRIFICATIONS
+- Nouvelle suite `tests/test_ui_audit_pages.py` (140 suites au total) :
+  pastilles teintées au repos, liseré de héros assorti à la rubrique,
+  bouton Marché centré (alignement layout), actions Partenariats
+  désactivées sans partenaire, puces de dates en français. → PASS.
+- Suites voisines PASS : `test_visual_glitches`, `test_interface_immersion`,
+  `test_ui_responsive_polish`, `test_immersive_polish`, `test_roster_ux`,
+  `test_player_profile_tabs`, `test_club_partnerships` (rendu
+  déterministe), `test_interface_polish`.
+- Captures d'audit sauvegardées : `apercu_effectif_cartes_sobre.png`,
+  `apercu_infra_gestion_sobre.png`, `apercu_formation_ouvert_sobre.png`,
+  `apercu_calendrier_sobre.png`, `apercu_fiche_joueur_sobre.png`,
+  `apercu_staff_delegations_sobre.png`. `data/error.log` : 0 octet ;
+  sauvegardes utilisateur inchangées ; aucun `.exe` reconstruit.
+
+## Annexe JK - Direction artistique Football Manager : moins Windows, plus broadcast (27/12/2026)
+
+### 1) DIAGNOSTIC
+- L'interface, malgré les audits précédents (sobre, colorée par rubrique),
+  gardait trois marqueurs « fenêtre Windows / jeu générique » : une barre
+  de contrôles de fenêtre en pastille bordée et fondue dans un cadre,
+  des onglets en pastilles encadrées (boutons Windows), et des panneaux
+  à bordures bleues bien visibles avec dégradés partout. Le langage de
+  Football Manager est inverse : surfaces plates presque sans bordures,
+  onglets-texte soulignés, données denses façon tableau de bord TV,
+  la seule couleur portée par l'accent du club et les héros.
+
+### 2) APPLICATION (feuille de style globale + chrome)
+- Panneaux : rayon 12 → 8 px, bordures Panel/KPI/Hero ramenées à des
+  gris-bleu feutrés (#212b36/#222b37/#2b3e55) ; les dégradés des héros
+  `#1b2d46`/`#172331` sont conservés (signature, et test
+  `test_immersive_polish`).
+- Boutons : plats, bordures adoucies (#252f3a), rayon 6 px ; Primary et
+  ContinueMain dans la même gamme (le bouton CONTINUER du bas reste
+  vert, signature du jeu).
+- Onglets globaux : fini les pastilles encadrées — texte seul, liseré
+  bas transparent au repos, accent bleu (#7fb7e8) sur l'onglet actif,
+  survol en liseré discret. S'applique d'un coup à Marché, Entraînement,
+  Finances, Staff, Compétitions, Calendrier et au centre de match
+  (leurs feuilles locales avaient déjà été supprimées à l'Annexe JE) ;
+  ProfileTabs (fiche joueur) garde son panneau mais partage le liseré.
+- Menu latéral : la rubrique active passe d'un voile translucide à un
+  fond uni soutenu (#21344a) avec liseré d'accent — en phase avec les
+  pastilles colorées et les héros teintés par rubrique (Annexe JE).
+- Tableaux : en-têtes plats quasi noirs (#10151c), filet inférieur fin ;
+  barres de défilement affinées (7 px).
+- Fenêtre : la `WindowControlBar` perd fond et bordure (icônes fantômes
+  sur le header dégradé du club) ; survol en voile blanc léger pour
+  réduire/agrandir, rouge adouci et translucide pour fermer.
+- Héros de page : rayon 14 → 10 px (dégradés teintés par rubrique
+  inchangés).
+
+### 3) VÉRIFICATIONS
+- Captures avant/après relues (Direction : panneaux plats, fenêtre
+  allégée en haut à droite, rubrique active en bandeau plein ;
+  Transferts : onglets soulignés façon broadcast, tableau à en-tête plat) :
+  `apercu_direction_sobre.png`, `apercu_transferts_sobre.png`,
+  `apercu_effectif_sobre.png` mis à jour.
+- Suites PASS : `test_interface_polish`, `test_immersive_polish`,
+  `test_ui_responsive_polish`, `test_visual_glitches`,
+  `test_career_sidebar`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JL - Re-run v3 des 9 carrières : effet de l'équilibrage académie/staff/structures (28/12/2026)
+
+### 1) PROTOCOLE
+- `run_all_simulations.py` (9 processus parallèles, 10 saisons chacun,
+  1 062 s) → `extract_deep_stats.py` → `build_report.py` →
+  `build_readme.py` → `verify_saves.py` : tous en `RESULT: ALL OK`.
+- 90 saisons, 1 888 matchs du club testé, 48 600 matchs de championnat,
+  5,15 buts/match, 0 erreur simulateur, 0 incohérence de classement,
+  0 trésorerie négative, 0 gel de transferts, journaux vides.
+- Livrables régénérés : XLSX 25 feuilles (1 060 Ko), PDF 16 pages
+  (171 Ko), `rapports_tests/README.md` daté du 28/12/2026, 9 sauvegardes
+  `*_10saisons.db` (+ copies `data/saves/Test10Saisons_*.db`).
+
+### 2) COMPARAISON v2 → v3 (même protocole, après l'Annexe IY et le
+rééquilibrage académie/staff : coûts dégressifs par division, contrats
+8 ans, promotions 2-5, plafond souple, staff plus rentable, structures
+moins chères)
+- Académie : investissement total **24,56 → 15,35 M€** (coûts dégressifs),
+  promus **88 → 145** (+65 %), produits académie dans l'effectif final
+  **55 → 135**, 15 139 matchs / 1 303 buts cumulés pour ces produits ;
+  note académie finale Formation 89/100 (82 / 84 / 100 selon le palier).
+- Marché : transferts payants **248 → 171**, dépenses **31,18 → 24,33 M€**,
+  frais moyen 125 724 → 142 254 €, signatures libres/appoint
+  **221 → 163** (moins d'achats d'urgence), toujours 0 vente payante
+  (la vente reste une action manuelle du manager).
+- Staff : 81 événements pour 10,80 M€ (2,32 M€ embauches/formations +
+  8,49 M€ salaires, contre 12,42 M€ en v2) ; placements du comptable
+  **0,76 → 1,43 M€** (rééquilibrage Annexe JB).
+- Structures : **155 chantiers pour 90,43 M€** (139 / 108,25 M€ en v2) :
+  plus de chantiers, moins chers.
+- Stratégies : Formation 7 titres / 8 montées / 644 500 € de dépenses
+  transferts / 22 joueurs formés dans l'effectif final ; Équilibre 5 titres /
+  7 montées ; Stars 14 titres / 20,65 M€ dépensés / académie 0.
+  Formation confirme son modèle (moins de dépenses, plus de produits,
+  progression sportive réelle) ; Stars garde l'avantage sportif à coup
+  de dépenses.
+
+### 3) CORRECTIFS RELEVÉS PAR LA SUITE COMPLÈTE
+- `generate_live_club_messages` (cooldown des briefs, Annexe JF) : le
+  marqueur ne lisait les chiffres qu'avant le premier « — », si bien que
+  certaines tournures (« nom seul avant le tiret ») bloquaient à tort un
+  joueur dont les stats avaient changé ; il lit désormais tous les
+  chiffres de la ligne. `test_messaging_texts` repasse.
+- `test_match_flow_realism` (bloc popup BUT différé) : aligné sur la règle
+  de l'Annexe JD — en 2D/3D c'est le popup du terrain qui annonce le but,
+  l'encadré de page ne s'affiche qu'en mode Texte ; le test vérifie les
+  deux cas.
+- Suite complète relancée en détaché après ces deux correctifs
+  (`run_tests_full4.out`).
+
+### 4) POINTS DE VIGILANCE POUR LA SUITE
+- Montée L6 → L1 des petits clubs toujours très rapide (5 à 7 saisons).
+- Scénario « gros club • Équilibre » : 5 relégations sur 10 saisons
+  (L1 → L5) — cible d'un futur équilibrage du moteur de saison.
+- 43 fichiers modifiés non commités : découper en commits par lot avant
+  la prochaine itération.
+
+## Annexe JM - Pépites des petits clubs : valorisation et débauchage par les moyens/gros (28/12/2026)
+
+### 1) VALORISATION
+- `compute_market_value` : prime pépite renforcée pour les ≤21 ans à
+  potentiel ≥16 : `1 + (pot−14)×(0,10 + 0,012×max(0,6−division)) +
+  0,02×max(0,pot−niveau)` (les paliers 22 ans / 24 ans restent inchangés).
+  Exemple mesuré : niveau 10 / 17 ans / potentiel 19 en L6 = 32 500 €
+  contre 14 500 € pour le même joueur à potentiel 12 (×2,24).
+- Nouveau helper `wonderkid_profile(player)` → `(pépite, marge, potentiel)`
+  (≤21 ans, potentiel ≥16, marge potentiel−niveau ≥4), utilisé par la
+  valeur, le prix demandé et les deux circuits de débauchage.
+- `player_ask_price` : surcote `×1,12 + 0,015×marge` pour une pépite
+  (mesuré +31 % sur le cas de test).
+
+### 2) DÉBAUCHAGE PAR LE MANAGER (offres reçues)
+- `generate_transfer_interest` : bonus de probabilité +12 pts pour un
+  joueur listé pépite ; offre spontanée dédiée « Offre pépite » pour les
+  pépites non listées : club moyen/gros (division ≤4 privilégiée, poids
+  ×(1+rep/40+0,15×(6−division))), offre +45 % à +120 % de la valeur
+  (min 25 000 €), cooldown de 8 jours (meta `wonderkid_offer_date`)
+  au lieu de 18 pour les offres classiques, une seule offre par jour,
+  message `transfer_sale` avec `wonderkid: True` et news.
+
+### 3) DÉBAUCHAGE IA-IA
+- `ai_finance.process_ai_transfer_market` : suppression du retour
+  anticipé quand aucun joueur n'est listé ; bloc « débauchage des pépites »
+  (même budget de deals ≤4 par mercredi) : cible un joueur IA ≤21 ans,
+  potentiel ≥16, marge ≥4, hors liste, non pré-signé/réservé ; acheteur
+  d'une division strictement meilleure, réputation ≥ vendeur+3 et budget
+  suffisant ; offre ×1,6 à ×2,3 (min 30 000 €), clause de revente via
+  `apply_sell_on`, historique « Débauchage … », news. Le club vendeur
+  reçoit le montant, budgets globaux conservés.
+
+### 4) VÉRIFICATIONS
+- Nouvelle suite `tests/test_wonderkid_poaching.py` (141 suites au total)
+  → PASS : valorisation ×2,24 ; prix demandé +31 % ; offre de débauchage
+  manager reçue sous 160 jours (77 500 €, +158 %, club L1) ; pépite IA
+  de L6 débauchée vers L1 avec historique « Débauchage » et budgets
+  conservés.
+- Suites voisines PASS : `test_academy_balance` (offres produits académiques
+  32 500 €), `test_transfer_competition`, `test_transfer_system_audit`,
+  `test_sold_player_offers`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JN - Économie vivante, croissance des petits clubs et nouvelle génération annuelle (28/12/2026)
+
+### 1) AUDIT
+- Dotations du club du joueur : `process_league_distribution` versait
+  `4000 + 6500 × (7−division)` soit 10 500 €/mois en L6 et 43 000 € en L1 ;
+  l'estimation `estimate_monthly_finance` recopiait la même formule à la main.
+- Revenus locaux quotidiens : 8 % de chance, base (140 + rep×4)×(0,55+0,05×(6−div)).
+- Primes de fin de saison : classement L6 2 500 € (base), montée L6→L5
+  40 000 €, parachute 8 000 € — modestes pour financer les structures.
+- Clubs IA : revenus mensuels `max(28 000, division_base/36) × rep × profil`
+  → un club de L6 type (17 300 € de revenus pour 14 400 € de salaires
+  + 2-3,6 k€ d'entretien) tournait autour de zéro et n'accumulait pas.
+- Nouvelle génération : `process_youth_gems` ne créait rien 3 saisons
+  sur 10 et, quand elle se déclenchait, 1 à 2 joueurs seulement avec
+  22 % de potentiel 19-20.
+
+### 2) REVENUS ET ÉQUILIBRE
+- Constantes de module : `LEAGUE_TV_BASE=7000`, `LEAGUE_TV_STEP=8000`,
+  `league_tv_amount(division)` → **L6 15 000 €**, L5 23 000, L4 31 000,
+  L3 39 000, L2 47 000, **L1 55 000 €** ; utilisée par
+  `process_league_distribution` ET `estimate_monthly_finance` (source unique).
+- `SEASON_RANK_BASE` {6: 5 000, 5: 9 000, 4: 18 000, 3: 32 000, 2: 58 000,
+  1: 100 000}, `PROMOTION_PRIZES` {6: 55 000 … 1: 650 000} et
+  `PARACHUTE_PRIZES` {6: 10 000 … 1: 220 000} deviennent des constantes
+  de module utilisées par la clôture de saison.
+- Recettes locales : `base_gain=(170+rep×4.5)×(0.55+(6−div)×0.05)`,
+  chance 8 % → 10 %.
+- `ai_finance.monthly_income` : `AI_INCOME_FLOOR = 38 000` et division
+  `÷30` (au lieu de ÷36) → les clubs de L5-L6 dégagent un excédent
+  (mesuré : +6 954 €/mois en moyenne en L6), les hautes divisions sont
+  aussi un peu plus riches : plus de cash pour salaires et marchés.
+- Le plafond salarial suit l'estimation mise à jour (même fonction).
+
+### 3) NOUVELLE GÉNÉRATION ANNUELLE
+- `process_youth_gems` devient la génération annuelle : **2 à 4 nouveaux
+  joueurs** par intersaison (15-17 ans, moitié libres / moitié en club
+  IA). Potentiel à longue queue : 20 à 2 %, 19 à 5 %, 18 à 11 %, 17 à
+  20 %, 16 à 30 %, 15 à 32 % — soit ~7 % de superstars potentielles et
+  ~94 % d'espoirs moyens ; les joueurs hébergés restent plafonnés (17/16)
+  pour éviter les dynasties IA.
+- News « Nouvelle génération » (compte, sans nommer) + rumeur conservée
+  pour les libres à très fort potentiel.
+
+### 4) VÉRIFICATIONS
+- Nouvelle suite `tests/test_economy_growth.py` (142 suites au total) :
+  TV L6 15 000 €/mois crédités et estimés, primes relevées, excédent IA
+  L6 > 0, 40 saisons de nouvelle génération (117 joueurs, 2 superstars
+  soit 2 %, 94 % d'espoirs moyens, annonces présentes) → PASS.
+- Suites voisines PASS : `test_ai_profiles`, `test_finance_exploitation`,
+  `test_finances_audit`, `test_daily_loop`, `test_ai_clubs`,
+  `test_academy_realism`, `test_academy_pipeline`, `test_balance_soak`.
+- `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JO - Partenariats repensés : liste courte, aide annuelle fixe automatique (28/12/2026)
+
+### 1) PROBLÈMES RELEVÉS
+- Le dialogue de création listait **tous** les clubs disponibles (~50)
+  dans un combo déroulant : trop d'équipes, sélection pénible, validation
+  peu fiable (combo + bouton dans un dialogue sans cadre).
+- L'aide financière dépendait d'un bouton « VERSER L'AIDE » et d'un combo
+  de montants (25k/50k/100k), alors qu'un partenariat doit être un
+  engagement annuel fixe.
+- Aucune orientation : on pouvait proposer n'importe quel club à
+  n'importe quel niveau.
+
+### 2) NOUVEAU MODÈLE (partnerships.py)
+- Schéma `club_partnership` enrichi : `annual_aid`, `aid_direction`
+  ('in' = le partenaire verse au club du manager, 'out' = le club du
+  manager verse au partenaire), `last_aid_season` ; `ensure_schema` ajoute
+  les colonnes manquantes sur les anciens saves (PRAGMA table_info +
+  ALTER TABLE).
+- `annual_aid_preview(mdiv, mrep, pdiv, prep, kind)` : (montant, sens).
+  Le plus grand club (division inférieure, ou même division avec +15 de
+  réputation) paie ; barème `ANNUAL_AID_BASE` {1: 90 000, 2: 60 000,
+  3: 40 000, 4: 28 000} × facteur type {sportif 0,75, complet 1,0,
+  financier 1,25} × (1 + 0,15 par division d'écart au-delà de 1),
+  arrondi au millier. Clans de même niveau/réputation : pas d'aide.
+- `create_partnership` stocke montant et sens à la signature et les
+  annonce dans le message de confirmation.
+- `process_partnership_annual_aid(conn, season, today)` (appelé dans
+  `process_season_transition` avant la mise à jour de réputation) :
+  verse l'aide fixe automatiquement une fois par saison (colonne
+  `last_aid_season`), débite le grand club / crédite le petit, écrit la
+  ligne `finance_tx` catégorie Partenariat, la news, met à jour
+  `total_aid` et la relation (+4) ; côté mécénat (out), réputation
+  +1 (sportif) / +2 (financier, complet). Trésorerie insuffisante :
+  versement sauté avec news, sans bloquer.
+- `recommended_clubs(conn, limit=10)` : liste courte et orientée — petit
+  club (L4-L6) : grands clubs d'abord (L1 → L3) puis même niveau ;
+  gros club (L1-L2) : petits clubs d'abord (L6 → L4) puis même niveau ;
+  L3 : grands puis petits.
+
+### 3) INTERFACE
+- Dialogue de création refondu : liste (QListWidget) de ≤10 clubs avec
+  Ligue, réputation et aide annuelle prévisionnelle, type de partenariat
+  (Sportif / Financier / Complet) avec description, aperçu vivant
+  (« Aide annuelle fixe : 108 000 €/an versés par … »), club
+  présélectionné, double-clic ou **VALIDER LE PARTENARIAT** (bouton par
+  défaut), garde si aucune sélection.
+- Onglet PARTENARIATS : colonne **AIDE / AN** (+/− montant ou —), note
+  « AIDE ANNUELLE FIXE versée automatiquement », combo + bouton
+  « VERSER L'AIDE » masqués/désactivés ; migration douce des anciens
+  partenariats au premier affichage (calcul + enregistrement).
+- Textes d'en-tête mis à jour (sens de l'aide, parrainage).
+
+### 4) VÉRIFICATIONS
+- `tests/test_club_partnerships.py` réécrit : création + aide annuelle
+  calculée, versement sortant (manager L2 → petits clubs) et idempotence,
+  versement entrant (grand club L1 → manager L6, +180 000 €, finance_tx et
+  budget vérifiés), fin de partenariat, prêts sortants/entrants, UI
+  (AIDE / AN lisible, bouton manuel masqué, cibles prêtables), candidats
+  courts et orientés (≤10), dialogue validable (création réelle via
+  exec Accepté), migration d'un ancien schéma sans colonnes. → PASS.
+- Suites voisines PASS : `test_ui_audit_pages`, `test_beta_clean`,
+  `test_economy_growth`, `test_transfer_system_audit`.
+- Captures relues : `data/captures/apercu_partenariats_sobre.png`
+  (onglet), `apercu_partenariat_dialog_sobre.png` (dialogue).
+  `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JP - Fiches joueurs défilables, potentiel secret, Effectif épuré (28/12/2026)
+
+### 1) ASCENSEUR DES FICHES JOUEURS (show_player_profile)
+- Cause : le dialogue grandissait jusqu'à 760 px selon l'onglet, sans tenir
+  compte de la hauteur utile de l'écran. Sur portable (1366×768, mise à
+  l'échelle 125-150 %), le bas du dialogue passait sous la barre des tâches
+  et, comme le contenu tenait dans la zone interne, aucune barre de
+  défilement n'apparaissait : impossible de descendre.
+- Correctif : hauteur initiale calculée sur l'écran (`avail.height()`),
+  `_fit_profile_height` plafonné à `min(760, hauteur_écran - 56)` et
+  dialogue recentré dans l'écran utile. Le contenu qui dépasse fait
+  apparaître l'ascenseur (QScrollArea resizable), vérifié sur les 5 onglets.
+- L'onglet CARRIÈRE utilise le même style de barre de défilement sobre
+  (`ProfileScroll`, poignée 10 px, pas de flèches) et un pas de 28 px.
+
+### 2) POTENTIEL : NOTRE ÉQUIPE UNIQUEMENT, EN ÉTOILES SANS CHIFFRES
+- Fiche joueur : le bloc POTENTIEL n'est construit que pour `is_own`
+  (club ou prêt nous appartenant). Plus de grand nombre « 16 /20 » ni de
+  dénominateur : uniquement le libellé + `StarRatingWidget` (tooltip
+  « Potentiel affiché en étoiles »). Pour tout autre club, le bloc est
+  absent (aucun chiffre, aucune étoile, ni dans la fiche ni dans son infobulle).
+- Effectif : colonne POT en étoiles texte (`stars_compact`), sans chiffre,
+  largeur 72 px (minimum imposé même sur anciennes largeurs sauvegardées) ;
+  tri conservé sur la valeur interne. Cartes joueurs : POTENTIEL en étoiles.
+  Barre de sélection : NIV. et POT. en étoiles vectorielles.
+- Hors effectif : tableau du marché (`POTENTIEL` = « — », tooltip
+  « Potentiel masqué… », aucune icône, tri neutre), détail marché (mention
+  « Potentiel masqué »), cibles de prêt des partenaires (« — »), rapports
+  de scouting (le potentiel n'est mentionné que si le joueur appartient à
+  notre club). Les centres de formation (notre équipe) restent en étoiles.
+
+### 3) PAGE EFFECTIF
+- Suppression du panneau « fiche express » au-dessus du tableau (avatar
+  68 px + 6 barres QProgressBar TEC/PAS/FIN/DÉF/G/END) qui faisait doublon
+  avec le tableau et encombrait l'espace au-dessus du menu de la liste.
+- Nouvelle barre de sélection compacte (72 px) placée **sous** la liste :
+  avatar 56 px, nom, NIV. + POT. en étoiles, méta sur une ligne (poste, âge,
+  nationalité, état, forme, moral, contrat, salaire, mention prêt), bouton
+  **FICHE COMPLÈTE →**. `player_panel`, `player_name`, `player_meta`,
+  `player_avatar`, `player_stars`, `player_open_btn` conservés ;
+  `player_potential_stars` ajouté ; `player_bars` supprimé.
+- Le tableau gagne la hauteur du panneau (≈ 456 px à 900 px de haut, 10
+  lignes visibles), sans débordement horizontal à 1600 ni 1360.
+- Dialogue « Personnaliser » : libellé de l'option mis à jour (barre de
+  sélection sous le tableau), logique express/summary inchangée.
+
+### 4) VÉRIFICATIONS
+- `test_player_profile_tabs` : 5 onglets, potentiel étoiles seules (un seul
+  « /20 » dans le bloc note), dialogue réduit à 430 px → ascenseur
+  opérationnel jusqu'au bas, joueur d'un autre club sans POTENTIEL → PASS.
+- `test_roster_ux` : POT en étoiles sans chiffre (tableau + carte), tableaux
+  1600/1360 sans débordement, cartes, filtres, personnalisation → PASS.
+- `test_squad_audit` : barre de sélection sous le tableau, aucune barre de
+  stats, méta contrat/forme/moral → PASS.
+- `test_immersive_polish`, `test_images_audit` (avatar 56) → PASS.
+- `test_visual_glitches` : colonne POTENTIEL du marché entièrement masquée → PASS.
+- Suites voisines PASS : `test_loan_profiles`, `test_loan_tracking`,
+  `test_hidden_scouting`, `test_market_sort`, `test_market_columns`,
+  `test_ui_responsive_polish`, `test_contract_renewal`.
+- Captures relues : `data/captures/apercu_effectif_sobre.png`,
+  `apercu_fiche_joueur_sobre.png`, `apercu_fiche_joueur_autre.png`.
+  `data/error.log` : 0 octet ; sauvegardes utilisateur inchangées ;
+  aucun `.exe` reconstruit.
+
+## Annexe JQ - Rééquilibrage v7 : montée éclair corrigée, gros club Équilibre stabilisé (28/12/2026)
+
+### 1) DIAGNOSTIC DES SCÉNARIOS v3
+- Les 9 carrières v3 utilisaient des **recrutements d'appoint** massifs
+  (jusqu'à 60 par carrière) : `maintain_minimum_squad` complétait un club
+  sous 12 joueurs en prenant les meilleurs libres par valeur marchande,
+  sans plafond de division ni budget (d'où des stars L20 à 9 000 €/mois
+  dans un club de L6, et les montées L6 → L1 en 5-7 saisons).
+- Le simulateur créait les prolongations en statut `ready` sans `outcome` :
+  `react_messages` ne les validait jamais, tous les cadres partaient libres
+  à l'échéance (cause de l'effondrement « gros club Équilibre » L1 → L5).
+- `ensure_free_agents` cassait des contrats IA en cours chaque lundi
+  (`Fin de contrat — redevient libre` en pleine saison) pour alimenter le
+  marché ; le simulateur utilisait un plafond salarial statique (95 k€ en
+  L1) très inférieur au vrai `wage_budget` (314 k€) ; les arrivées
+  différées n'étaient pas comptées dans l'effectif (empilement de 10-16
+  signatures arrivant le même jour).
+
+### 2) CORRECTIFS APPLIQUÉS
+- `squad_engine.maintain_minimum_squad` : recrues filtrées par plafond de
+  niveau (`22 - 2×division + réputation//12`), proches du niveau du groupe,
+  salaire abordable (6 mois de budget), postes déficitaires prioritaires,
+  contrat ≥ 2 ans ; les jeunes promus complètent le reste.
+- `app.ensure_free_agents` : génère de vrais joueurs libres via
+  `generate_free_agents(count)` ; `rebuild_ai_squads` ne complète le vivier
+  qu'en dessous de 12 libres (plus de rupture de contrat).
+- Académie : `ACADEMY_POTENTIAL_BASE` 9,2 → 9,8 et `SPAN` 4,3 → 4,6
+  (moyenne élite 14,4/20 ; 17+ ≈ 18 %, 19+ ≈ 4 % — tests académie PASS).
+- Simulateur (`rapports_tests/simulate_career.py`) : prolongations en
+  statut `waiting` (résolues par le vrai moteur), plafond `wage_budget`
+  réel moins le staff, arrivées différées comptées dans l'effectif,
+  prolongations avant chantiers, offres de vente traitées avec noyau
+  protégé (top 5 niveau + top 4 potentiel, âge minimum, marge d'effectif),
+  `sell_age` 22/24/24 et `sell_mult` 1,15.
+
+### 3) ITÉRATIONS ET COMPARAISON
+- v4 (après garde-fou + marché libre + académie, avant corrections
+  simulateur) : petits clubs bloqués en L6/L5, gros Formation L1 → L3,
+  gros Équilibre L1 → L2, moyen Formation L1.
+- v5 (plafond réel + arrivées différées + académie) : gros Formation L1
+  (4 titres), gros Équilibre L1 → L2, moyen Formation L1 (2 titres),
+  petits clubs L6/L4.
+- v6 (prolongations avant chantiers + ventes) : gros Équilibre L1
+  (2 titres, 16,85), gros Formation L1 (2 titres), gros Stars L1
+  (7 titres) ; mais moyen Formation L3 → L4 (ventes trop faciles).
+- **v7 (politique de vente encadrée)** — résultats finaux :
+  | Scénario | v3 | v7 | Titres v7 | Rang moyen % |
+  |---|---|---|---:|---:|
+  | Petit • Formation | L6→L3 (5M/2R) | **L6→L3 (4M/1R)** | 1 | 40,0 |
+  | Petit • Équilibre | L6→L3 (4M/2R) | **L6→L6 (3M/3R)** | 0 | 56,0 |
+  | Petit • Stars | L6→L1 (5M/0R) | **L6→L3 (5M/1R)** | 4 | 35,0 |
+  | Moyen • Formation | L3→L2 (2M/1R) | **L3→L2 (2M/1R)** | 0 | 43,0 |
+  | Moyen • Équilibre | L3→L2 (3M/3R) | **L3→L2 (4M/4R)** | 2 | 59,0 |
+  | Moyen • Stars | L3→L1 (2M/0R) | **L3→L1 (2M/0R)** | 1 | 36,0 |
+  | Gros • Formation | L1→L1 (1M/1R) | **L1→L1 (0M/0R)** | 3 | 31,0 |
+  | Gros • Équilibre | L1→L5 (0M/5R) | **L1→L1 (0M/0R)** | 0 | 53,0 |
+  | Gros • Stars | L1→L1 (0M/0R) | **L1→L1 (0M/0R)** | 6 | 21,0 |
+- Totaux v7 : 90 saisons, 1 847 matchs du club testé, 48 600 matchs de
+  championnat, 5,14 buts/match, 0 erreur, 0 trésorerie négative, 0 gel de
+  transferts ; 138 transferts payants (22,86 M€), 130 promotions académiques,
+  13 signatures libres/appoint (contre 163 en v3), 113 produits académie
+  dans les effectifs finaux, 15,89 M€ investis au centre, 147 chantiers
+  (84,33 M€). Montée éclair L6 → L1 supprimée ; effondrement du gros club
+  Équilibre supprimé (stable en L1).
+
+### 4) VÉRIFICATIONS
+- `tests/test_squad_balance.py` créé : un club de L6 sous 12 joueurs ne
+  signe pas une star L20 du marché libre, contrats ≥ 2 ans ; `ensure_free_agents`
+  génère des libres sans casser de contrat en cours → PASS.
+- `test_academy_realism`, `test_academy_balance`, `test_academy_pipeline`,
+  `test_world_integrity`, `test_ai_scouting`, `test_economy_growth` → PASS.
+- Suite complète **143 suites** (`tests/run_tests.py`) : `RESULT : ALL OK`,
+  `data/error.log` 0 octet.
+- Livrables régénérés : `rapports_tests/Rapport_tests_9_carrieres_10_saisons.xlsx`
+  (1 009 707 octets), PDF (171 529 octets), `rapports_tests/README.md`,
+  9 sauvegardes `rapports_tests/sauvegardes/*_10saisons.db` +
+  `data/saves/Test10Saisons_*.db` (verify_saves.py : 9/9 OK, chargement
+  application OK).
+
+## Annexe JR - Dialogues sans cadre : ascenseurs, listes et menus déroulants cliquables (28/12/2026)
+
+### 1) PROBLÈMES SIGNALÉS
+- Fiches joueurs / partenariats : impossible de descendre en cliquant sur
+  l'ascenseur — le dialogue entier se déplaçait à la place.
+- Partenariats : le menu déroulant TYPE s'ouvrait mais cliquer un choix ne
+  validait pas la sélection ; même symptôme sur les listes de clubs.
+
+### 2) CAUSE
+- `GameDialog._install_dialog_drag` (dialogues sans cadre déplaçables)
+  posait son filtre de déplacement sur **tous** les widgets enfants sauf
+  quelques types, sans exclure leurs descendants. Les ascenseurs
+  (`QScrollBar`), viewports de `QScrollArea`/`QAbstractItemView` et le
+  conteneur/popup des `QComboBox` recevaient donc le filtre : chaque clic
+  était transformé en `startSystemMove()` (déplacement de la fenêtre) au
+  lieu d'atteindre l'ascenseur, la liste ou l'élément de menu.
+- `GameComboBox._apply_popup_style` rappelait `setWindowFlags()` sur le
+  popup déjà visible après `showPopup()` : le popup pouvait perdre son grab
+  souris (choix affichés mais non sélectionnables).
+- Même défaut latent dans `MainWindow._install_drag_areas` (en-tête / écran
+  de démarrage) qui ne skippait pas `QScrollBar`/`QScrollArea`.
+
+### 3) CORRECTIFS
+- `ui_components.GameDialog._install_dialog_drag` : liste d'exclusion
+  élargie (`QAbstractSlider`, `QScrollBar`, `QScrollArea`,
+  `QAbstractScrollArea`, `QDoubleSpinBox`, `QDateEdit`, `QMenu`…) + helper
+  `_interactive_ancestor()` : aucun widget interactif ni aucun de ses
+  descendants (viewport, ascenseur, popup, item) n'est marqué zone de
+  déplacement. Les en-têtes/fonds non interactifs restent déplaçables.
+- `app.MainWindow._install_drag_areas` : même logique d'ancêtres
+  interactifs ; imports `QScrollBar`, `QAbstractSlider`,
+  `QAbstractScrollArea`, `QDoubleSpinBox`, `QTabBar` complétés.
+- `ui_components.GameComboBox._apply_popup_style` : les flags/attributs
+  translucides du conteneur popup ne sont appliqués que lorsqu'il est
+  encore caché ; le style de la vue est réappliqué sans recréer la popup.
+
+### 4) VÉRIFICATIONS
+- Nouveau test `tests/test_dialog_mouse_events.py` :
+  1. dialogue générique (ascenseur, `QListWidget`, combo) : aucun contrôle
+     interactif marqué `dialogDragArea`, clic ascenseur → défilement sans
+     déplacement du dialogue, clic item de liste → sélection, clic choix
+     combo → sélection « Financier » ;
+  2. vraie fiche joueur (`open_player_profile`) réduite à 430 px :
+     ascenseur opérationnel sans déplacer le dialogue ;
+  3. vrai dialogue Partenariats : clic liste club, ouverture du menu TYPE
+     et clic sur « Financier », clic sur VALIDER → partenariat créé.
+- Suites ciblées PASS : `test_club_partnerships`, `test_player_profile_tabs`,
+  `test_interface_immersion`, `test_ui_audit_pages`, `test_roster_ux`.
+- Suite complète **144 suites** : `RESULT : ALL OK`, `data/error.log` 0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe JS - Chantier 1 : audit et robustesse de l'interface (28/12/2026)
+
+### 1) PÉRIMÈTRE
+- Dialogues réels : Options (`GameOptionsDialog`), contrat
+  (`counter_terms_dialog`, `confirm_player_contract`), colonnes de l'effectif,
+  personnaliser l'effectif, fiche club, fiche joueur, partenariats, prêt d'un
+  joueur, dialogue générique `GameDialog`.
+- 14 pages de carrière vérifiées en 1280×720, 1366×768, 1600×900 et 1920×1080.
+
+### 2) CORRECTIFS
+- `ui_components.GameDialog._fit_to_screen()` (appelé dans `showEvent`) :
+  centre le dialogue et le borne à `availableGeometry()` - 32 px (largeur
+  plancher préservée sur les écrans virtuels < 900 px) ; les fiches club /
+  options / rapports ne débordent plus sous l'écran en 768p ou scaling Windows.
+- Clavier :
+  - `GameDialog.keyPressEvent` : Échap ferme toujours ; Entrée active le bouton
+    par défaut ;
+  - `_install_dialog_keys()` + `eventFilter` : Entrée déclenche le bouton par
+    défaut depuis `QLineEdit`, `QSpinBox`, `QComboBox`, cases… ; les zones
+    `QTextEdit`/`QPlainTextEdit` et `QAbstractItemView` gardent Entrée ;
+  - `setDefault(True)` / `setAutoDefault(False)` ajoutés sur Options
+    (ENREGISTRER), Contrat (CONFIRMER), Prêt (ENVOYER LA DEMANDE), Colonnes
+    (FERMER), Personnaliser (APPLIQUER), Fiche club (FERMER LA FICHE) ;
+    Partenariats déjà en place.
+- Focus : `:focus` global pour cases/radios et listes/tableaux ; focus ajouté
+  dans la feuille de style des Options.
+- Infobulles : helper `attach_clear_button_tooltip()` pour les boutons
+  d'effacement des 5 champs de recherche ; flèches période précédente/suivante
+  + AUJOURD'HUI du calendrier d'entraînement ; vitesses de match (`×1`…) ;
+  cases de colonnes (« Afficher ou masquer la colonne … »).
+
+### 3) TESTS ET LIVRABLE
+- `tests/test_dialog_mouse_events.py` étendu à 8 scénarios : générique,
+  fiche joueur, partenariat, options, contrat, colonnes, fiche club, prêt ;
+  vérifie absence de zone de drag sur contrôles interactifs, ascenseurs,
+  listes, cases, onglets, combos, bouton par défaut, chaîne Tab, Entrée et
+  Échap, bornage à l'écran, libellés/infobulles.
+- `tests/test_ui_responsive_polish.py` étendu : 1280×720 et 1920×1080 sans
+  débordement/troncature sur les 14 pages + audit infobulles des boutons
+  icône/courts.
+- Livrable dédié : `AUDIT_UI.md`.
+- Tests ciblés PASS : `test_dialog_mouse_events`, `test_ui_responsive_polish`,
+  `test_interface_immersion`, `test_audio_options`, `test_club_partnerships`,
+  `test_player_profile_tabs`, `test_roster_ux`, `test_ui_audit_pages`.
+- Suite complète **144 suites** : `RESULT : ALL OK`, `data/error.log` 0 octet
+  (passage complet après ces modifications UI : 144/144 PASS).
+
+## Annexe JT - Chantier 2 : centre de match, caméras et replays (28/12/2026)
+
+### 1) CAMÉRAS TV / TACTIQUE / DERRIÈRE LE BUT
+- `Pitch3DView.CAMERAS = ("tactique", "tv", "but")` ; libellés `TACTIQUE`,
+  `TV`, `DERRIÈRE LE BUT`. Alias historique `bord` → `tv` conservé pour les
+  anciens appels et tests.
+- Nouvelle caméra TV : plus basse que la tactique (bord de salle), panoramique
+  sur le ballon/porteur (facteur 0,58), zoom sous tension et flottement
+  organique. Transitions douces : œil/cible/FOV amortis indépendamment,
+  `camera_is_transitioning()` et `CAMERA_TRANSITION_S = 0,85 s` ; aucun
+  changement de `match_state`.
+- Aide caméra de l'en-tête mise à jour (`tactique, TV (bord de salle) ou
+  derrière le but`).
+
+### 2) REPLAYS ET TEMPS FORTS
+- `match_pitch2d` : tampon circulaire `_replay_history` borné
+  (`REPLAY_MAX_FRAMES = 180`, `REPLAY_MAX_SECONDS = 2,8 s`) enregistré à chaque
+  frame (`_record_replay_frame`, lecture seule) ; `capture_replay()` fige un
+  extrait autonome (poses joueurs + ballon, couleurs, libellé) sans référence
+  aux entités.
+- Libellés : `goal` → `BUT`, `shot` → `OCCASION`, `yellow_card` →
+  `CARTON JAUNE`, `red` → `CARTON ROUGE`, `ten_metre` → `COUP FRANC 10 M`.
+- `MatchReplayInset` : incrustation QPainter en ralenti (`REPLAY_SPEED = 0,55`)
+  sur le terrain (mini-terrain, joueurs cercles/losanges, ballon avec traînée,
+  barre de progression, badge REPLAY), auto-masquée en fin de lecture ; enfant
+  de `MatchPitchView`, repositionnée au redimensionnement.
+- `app.py` : `_schedule_match_replay()` après `log_match_event()` (délais :
+  but 760 ms pour laisser le ballon entrer, occasion 320 ms, carton 240 ms),
+  `_start_scheduled_replay()`, `_replay_last_highlight()` (bouton `↻ REPLAY`
+  dans l'en-tête du terrain). Désactivé en mode Texte, pendant `FINIR` et hors
+  match en direct ; annulé au coup d'envoi / à la fin.
+
+### 3) RYTHME DU DIRECT
+- File de commentaire (`_commentary_queue`, max 8, timer 220 ms) : les lignes
+  de jeu courant restent affichées ≥ 1,1 s avant d'être remplacées, les temps
+  forts (`goal`, `shot`, `yellow_card`, `red`, `remplacement`, `coach`,
+  `ten_metre`, `injury`…) passent immédiatement devant.
+- Liseré de couleur par catégorie sur le ticker ; journal complet inchangé
+  dans `commentary_log`.
+
+### 4) REMPLACEMENTS ET CONSIGNES EN DIRECT
+- `quick_substitution_candidates()` / `open_live_substitution_menu()` :
+  rotations conseillées triées par gain (forme + qualité, bonus poste,
+  pénalité gardien), menu `ROTATIONS CONSEILLÉES` + `CHOISIR MANUELLEMENT…`
+  déclenché par `REMPLACER` (un clic suffit).
+- Dialogue manuel : sortants triés par fatigue croissante, remplaçants triés
+  pour le sortant choisi avec le meilleur gain présélectionné, bouton
+  `EFFECTUER LE CHANGEMENT` par défaut (Entrée).
+- Feedback terrain : `note_event("substitution")` retrouve l'entrant après
+  `⇢`, le met en avant (`_action_actor`, `_follow_ent`, `entered_at`) avec
+  anneau d'entrée 2,2 s et halo d'équipe ; la 3D affiche son nom et un halo.
+- Consignes : `coach_instruction_combo.activated` applique immédiatement la
+  consigne sélectionnée (`APPLIQUER` conservé) ; `apply_match_instruction()`
+  et `apply_touchline_shout()` passent par `note_event("instruction")` →
+  `flash_tactic_feedback()` (halo d'équipe 1,25 s en 2D et 3D) et bandeau
+  `CONSIGNE` (`MATCH_ACTION_LABELS` enrichi : instruction, cri, cartons,
+  tir à côté).
+- `perform_live_substitution()` et rotations automatiques transmettent le nom
+  de l'entrant au bandeau/terrain.
+
+### 5) OPTIMISATION 3D / MÉMOIRE GPU
+- `_capped_render_size()` plafonne le FBO de super-échantillonnage à
+  `MAX_SS_PIXELS = 4 000 000` pixels (~32 Mo RGBA8 + profondeur) ; l'ancien FBO
+  est libéré au redimensionnement, le FBO est relâché dans `hideEvent()` et
+  les VBO/FBO sont détruits à la fermeture (`release_gpu_resources`,
+  `_release_ss_fbo`, `_on_context_destroyed`).
+- `gpu_memory_bytes()`, `quality_report()` (palier, finesse, perf lissée, FPS
+  estimé, mémoire GPU, pic, taille FBO, caméra), signal `quality_changed` à
+  chaque changement de palier ; compteurs d'images et d'uploads.
+
+### 6) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_match_center_live.py` (145 suites au total) :
+  caméras/alias/transitions sans mutation, plafond VRAM/paliers/libération,
+  tampon et incrustation replay, replay en direct but/occasion/carton + mode
+  Texte, file de commentaire, remplacements rapides/menu/dialogue/feedback,
+  consignes/cris, charge **10 matchs visuels** (40 maillages, tampon borné).
+- Suite complète : `RESULT : ALL OK`, `data/error.log` 0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe JU - Chantier 3 : tactiques et plan de match (28/12/2026)
+
+### 1) ANALYSE ADVERSE ET PLAN CONSEILLÉ
+- Constantes `TACTICAL_PRESETS` (5 préréglages, labels courts + valeurs) et
+  `COACH_INSTRUCTIONS` (5 consignes du direct réutilisées par le plan auto).
+- `recommended_plan_for_style(style)` : recommandation argumentée par famille
+  adverse — `possession` → pressing, `pressing` → possession, `contre` →
+  possession, `equilibre` → equilibre (conseils + 2 points de vigilance).
+- `opponent_match_plan_report(fx=None)` : lit le prochain match (ou `fx`
+  fourni), l'identité tactique adverse (`opponent_tactical_identity`),
+  formation/pressing/tempo, forme récente (5 matchs), niveau estimé et arme
+  principale ; retourne `recommended_preset`, `recommended_title`, `summary`,
+  `advice`, `summary_line` et le plan courant. Repli propre sans match.
+
+### 2) DIALOGUE PLAN DE MATCH ET PERSISTANCE
+- Bouton `PLAN DE MATCH` dans la ligne de réglages de la page Tactiques (à
+  côté de `RÉGLAGES +`, sans changer la hauteur ni la largeur minimale de la
+  barre). Tooltip enrichi : conseil adverse + résumé du plan + état AUTO.
+- `_build_match_plan_dialog(fx=None)` : en-tête adversaire, analyse et conseil,
+  combo de plan de départ, bouton `APPLIQUER LE CONSEIL : …`, case
+  `ACTIVER LES AJUSTEMENTS AUTOMATIQUES EN DIRECT`, 3 combos de scénarios
+  (`reaction`, `protect`, `final_push`), aperçu vivant et bouton
+  `ENREGISTRER LE PLAN` par défaut.
+- Persistance `meta.match_plan_config` (`get_match_plan_config`,
+  `save_match_plan_config`, normalisation `normalize_match_plan_config`) ;
+  défaut `{"auto": False, "reaction": "pressing", "protect": "counter",
+  "final_push": "powerplay"}` (aucun changement de comportement du moteur
+  tant que l'auto n'est pas activé par le joueur).
+- `save_match_plan_config` / `_save_match_plan_from_dialog` : applique le plan
+  de départ choisi (préréglage), sauvegarde la config, met à jour le bouton
+  et le message `PLAN DE MATCH ENREGISTRÉ …`.
+- Avant-match (`start_match`) : ligne tactique + bouton `PLAN DE MATCH` +
+  résumé `Plan conseillé …` et plan de départ/AUTO, rafraîchis après fermeture
+  du dialogue imbriqué.
+
+### 3) AJUSTEMENTS AUTOMATIQUES EN DIRECT
+- `_launch_match_after_confirmation` fige `self._match_plan_runtime`
+  (`config`, `triggered`, `active`, `used`) au coup d'envoi.
+- `apply_match_instruction(key=None, source_label="")` accepte une clé directe
+  (utilisée par le plan) et conserve le flux manuel existant ; statut
+  `PLAN AUTO` + log `Plan de match (…)` + bandeau `CONSIGNE` + halo terrain.
+- `_evaluate_match_plan()` appelé à chaque tick de `advance_minute()` :
+  `final_push` (6 dernières minutes, diff ≤ 0 et ≥ −1), `reaction` (menés :
+  −2 ou après la 25e), `protect` (en tête : +2 ou après la 30e) ; une seule
+  fois par scénario et par match, jamais pendant le fast-forward, la
+  mi-temps/fin ou si une consigne est déjà active (priorité au coach).
+- `build_match_report` / `match_report_text` : trace `match_plan` (scénarios,
+  minutes, consignes) et ligne `AJUSTEMENTS AUTO : …` dans le rapport.
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_match_plan_tactics.py` (146 suites au total) :
+  recommandations par style + normalisation, page Tactiques et bouton,
+  dialogue (widgets, conseil 1 clic, sauvegarde/persistance, wrapper accept),
+  avant-match (labels/bouton), déclenchements automatiques menés/en tête/fin
+  serrée, usage unique, priorité consigne manuelle, rapport, auto désactivé.
+- Suites voisines PASS : `test_tactics_futsal_ux`, `test_tactics_render_audit`,
+  `test_tactics_layout`, `test_tactical_instructions_ui`, `test_tactics_realism`,
+  `test_match_engine_coherence`, `test_engine_balance`, `test_match_center_live`,
+  `test_ui_responsive_polish`.
+- Isolation des tests : `test_immersion_flow.py` et `test_old_save_boot.py`
+  redirigent désormais `OPTIONS_FILE` / `ROSTER_COLS_FILE` vers TEMP (plus de
+  dépendance aux options utilisateur, notamment `match_key_moments`).
+- Suite complète : `RESULT : ALL OK`, `data/error.log` 0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe JV - Retours match : bande-son v5, buts 8× et mouvements 3D (28/12/2026)
+
+### 1) BANDE-SON DU MATCH ENTIÈREMENT REVUE (immersion.py, AUDIO_VERSION 5)
+- 10 WAV locaux : `crowd`, `goal`, `whistle`, `buzzer`, `shot`, `save`, `pass`,
+  `post`, `applause`, `ooh`.
+- Synthèse retravaillée : foule bouclable 8 s (nappe chaude, respiration lente,
+  claps épars, raccord exact), clameur de but organique (formants vocaux +
+  claps denses + corne grave `_stadium_horn_chord`, retombée douce, plus de
+  fanfare mélodique), sifflet à pois 2,4 kHz adouci, klaxon grave feutré,
+  frappe/passe/arrêt/poteau feutrés, applaudissements et « oh » de salle.
+- Mixage : `SOUND_GAINS`, `SOUND_VOICES` (2–3 voix superposées), `SOUND_MIN_INTERVAL`,
+  `AMBIENCE_GAIN`, normalisation stéréo commune dans `_master`, baisse
+  temporaire de l'ambiance sous le but (`_duck_ambience`), `play()` sans
+  coupure des sons courts, `set_options()` applique les gains par son.
+- App : `SOUND_FOR_CATEGORY` enrichi (passe, faute, 10 m, corner/oh, etc.) et
+  anti-mitraillette des micro-sons de passe en 4×/8× / `FINIR` + espacement
+  minimal (0,34 s en jeu courant, 0,28 s sifflet).
+
+### 2) BUT EN 8× / MOMENTS CLÉS PLUS LISIBLES
+- `ui_components.GOAL_SLOW_MS = 6800` (temps bloqué du but).
+- `app.KEY_MOMENT_GOAL_WINDOW_S = 5.8` et `KEY_MOMENT_GOAL_WATCH_MS = 1200` :
+  `_reset_key_moment_watch(..., window, watch_interval)` et
+  `_key_watch_interval_override` ; `_resume_after_goal()` utilise cette
+  fenêtre dédiée (au lieu de 3,2 s / 900 ms), puis `_end_key_moment_watch()`
+  rend l'accélération 100 ms.
+- Replay de but : délai 950 ms (au lieu de 760) + apparition en fondu 220 ms
+  (`MatchReplayInset._shown_at`).
+- Transitions 2D ↔ 3D : `MatchPitchView._start_view_fade()` capture l'ancienne
+  vue, la pose en voile `QLabel` et l'estompe en 300 ms (OutCubic) avant la
+  nouvelle vue ; nettoyé au hide/resize.
+
+### 3) MOUVEMENTS 3D : PASSE, CONTRÔLE, RÉCUPÉRATION (match_pitch2d.py / match_pitch3d.py)
+- Modèle visuel : `face_angle` / `turn_lean` lissés (pivot progressif, jamais
+  180° en une frame), `run_phase` indexé sur la vitesse réelle, `run_intensity`.
+- Passe : `_pass_fx` (départ → point de chute) et `_receive_fx` (instant de
+  contrôle du receveur) créés par `note_event("pass")` et `_visual_circulate` ;
+  `control_at` posé à l'arrivée.
+- Récupération : `_duel` enrichi (`opp`, `started`, `duration` 0,72 s) ; le
+  défenseur adverse converge aussi vers le ballon pendant le duel.
+- 3D : orientation issue de `face_angle`, buste qui bascule en course/virages,
+  geste de passe latéral distinct du tir, appuis fléchis et jambe tendue en
+  duel/contrôle, amortissement du receveur ; tracé de passe pointillé au sol
+  avec pointe de flèche, halo de contrôle, anneaux de duel au sol.
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_match_sound_motion.py` (147 suites au total) :
+  stats des 10 WAV v5 (durées, canaux, peak/RMS/DC/stéréo, boucle foule,
+  attaque/retombée du but), anti-mitraillette des sons en direct, but 8×
+  (temps bloqué, fenêtre 5,8 s / 1200 ms, fondu 2D/3D), tracé de passe, halo
+  de contrôle, convergence des deux joueurs en récupération et orientation
+  lissée.
+- Suites voisines PASS : `test_audio_options`, `test_match_key_moments`,
+  `test_match_3d_gate`, `test_pitch3d_fluidity/quality`, `test_match_pitch2d`,
+  `test_match_flow_realism`, `test_match_polish`.
+- Robustesse de test : `test_match_engine_coherence.py` force
+  `inner._force_animate = True` pendant ses pas manuels (un but au tick 40:00
+  laisse sinon la page masquée et le ballon ne bouge plus dans l'assertion).
+- Suite complète : `RESULT : ALL OK`, `data/error.log` 0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe JW - Chantier 4 : messagerie et presse (28/12/2026)
+
+### 1) ÉTATS, TRI, PURGE ET ARCHIVAGE
+- `DOSSIER_MESSAGE_KINDS` et `INFORMATIONAL_MESSAGE_KINDS` distinguent les vrais
+  dossiers en cours des messages d'information. `_message_status_code` et la
+  fiche de lecture affichent `PRESSE`, `RAPPORT`, `INFO` au lieu de « À TRAITER »
+  ou « EN ATTENTE » pour la presse, les briefs club, rapports et saisons.
+- Nouveaux briefs club, anniversaires, messages presse et échos de conférence
+  enregistrés en `handled` ; le tri `Prioritaires` se base sur
+  `_message_is_actionable` (dossiers en attente ensuite).
+- `delete_all_messages` protège les offres actionnables et les dossiers
+  `waiting` de `DOSSIER_MESSAGE_KINDS` ; le texte de confirmation distingue
+  messages supprimés et dossiers conservés.
+- `archive_old_history` laisse partir les informations lues même si leur ancien
+  statut était `waiting`/`ready`, mais protège les dossiers en attente.
+
+### 2) RECHERCHE ET HISTORIQUE
+- `_fold_search_text` / `_message_search_haystack` : recherche multi-mots sans
+  accents sur titre, corps, type, catégorie, expéditeur, adresse, dates,
+  joueur, club, journaliste et rédaction.
+- `_build_message_archive_dialog` / `open_message_archive` : historique moderne
+  sans emoji, recherche, liste expéditeur/type/date, lecture détaillée avec
+  dates de réception et d'archivage.
+
+### 3) PRESSE SIGNÉE ET MÉMOIRE DES JOURNALISTES
+- `_press_journalist_for` (déterminisme stable), `_insert_media_message` :
+  chaque article porte `journalist`, `outlet`, `style`, `relation`,
+  `article_type` et son expéditeur réel (`journaliste@redaction.fm`, slugs).
+- `_generate_media_preview` : article « Avant-match » la veille des rencontres
+  du club (option `msg_media`), avec relation presse, buteur en forme et
+  dédoublonnage par date.
+- `_queue_press_echo` : compte rendu signé avec rédaction, journaliste, ton,
+  citations, relation libellée et statut `handled`.
+- `_press_relation_label` (`Bienveillante`, `Favorable`, `Neutre`, `Fragile`,
+  `Hostile`) ; `_journalist_relation` / `_apply_journalist_delta` persistent la
+  confiance par journaliste (`press_journalist_*`, départ 50), mise à jour à
+  chaque réponse de conférence et affichée dans le fil de la conférence.
+- Fiche article : blocs `SIGNATURE`, `RÉDACTION`, `RUBRIQUE`, `RELATION PRESSE`.
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_messaging_press_polish.py` (148 suites au total) :
+  états et tri, purge protectrice, recherche enrichie, article signé,
+  avant-match dédoublonné, relation et libellés, mémoire des trois journalistes
+  en conférence, archivage ciblé et historique recherchable.
+- Suites voisines PASS : `test_messagerie`, `test_message_badges`,
+  `test_messaging_ui`, `test_messaging_audit`, `test_messaging_smooth`,
+  `test_messaging_texts`, `test_new_features`, `test_press_conference`,
+  `test_staff_delegations`, `test_staff_delegations_extended`,
+  `test_dialog_mouse_events`.
+- Suite complète : `RESULT : ALL OK`, `data/error.log` 0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe JX - Chantier 5 : transferts, marché et agents (28/12/2026)
+
+### 1) AGENTS DE JOUEURS (`agents.py`)
+- `agent_for(player)` : profil déterministe par joueur (nom, agence, style
+  exigeant / ferme / négociateur / arrangeant / opportuniste, patience,
+  facteurs salaire et indemnité).
+- `get_relation` / `set_relation` / `adjust_relation` persistent la confiance
+  dans `meta` (`agent_relation_<id>`, départ 50) ; `salary_expectation` et
+  `fee_factor` modulent les exigences selon le style et la relation.
+- `app.py` : panneau marché avec ligne agent (`market_agent_label`), relation
+  mise à jour lors des contre-offres / refus / signatures, attente salariale
+  ajustée sur les négociations de transfert et de joueur libre, et rappel de
+  l'agent dans le dialogue de prolongation.
+
+### 2) NÉGOCIATIONS PLUS RICHES
+- **Paiement échelonné** : `submit_market_offer(..., installments=1..3)` ;
+  nouvelle table `transfer_installment` (schéma `app.py` + `db.py`) ; première
+  part débitée/créditée à la signature, échéances suivantes payées par
+  `process_transfer_installments` (appelé chaque jour) avec écritures
+  `finance_tx` et news.
+- **Clause de revente négociée** : `clause_pct` (0–25 %) stockée dans
+  `meta.transfer_clause_<id>` lors d'un achat ; `_apply_negotiated_clause`
+  reverse le pourcentage au club vendeur d'origine lors de la revente, en plus
+  de la clause de formation existante.
+- **Échange** : `swap_player_id` dans l'offre ; sa valeur (90 % de la valeur
+  marchande) entre dans l'évaluation du prix demandé, et le joueur rejoint le
+  club vendeur à l'accord (historique, effectif, dossiers clôturés).
+- **Prêt avec option d'achat** : colonne `player.loan_option_price` ;
+  `request_loan(..., option_price=...)`, `loan_engine.request_loan_out(...,
+  option_price=...)`, dialogue « PRÊT + OPTION D'ACHAT » dans le panneau
+  marché, bouton « LEVER L'OPTION D'ACHAT » dans l'onglet Prêts et
+  `exercise_loan_option` ; en fin de saison `return_outgoing_loans` exerce
+  l'option sortante si le club emprunteur peut la payer.
+
+### 3) MARCHÉ, CONCURRENCE ET SHORTLIST
+- `transfer_window_info` : phase, date de fermeture/réouverture et compte à
+  rebours (`J-36` / `J-78`) affichés dans l'en-tête du marché.
+- `market_rival_clubs` : clubs IA crédibles listés dans le payload d'offre
+  (`rival_ids`, `rival_interest`) et rappelés dans le corps du message.
+- `process_shortlist_alerts` : alertes `shortlist_alert` (valeur en hausse ou
+  en baisse ≥ 12 %, connaissance +25 points) sans doublon, catégorie Scouting.
+- `shortlist_compare_html` / `open_shortlist_compare_dialog` + bouton
+  « COMPARER LA SÉLECTION » : club, poste/âge, niveau estimé, connaissance,
+  valeur/prix, écart, agent et confiance agent.
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_transfer_market_agents.py` (149 suites au total) :
+  agents stables/exigences/relation, fenêtre lisible et panneau marché,
+  achat en 3 échéances + clause 15 %, échange, prêt entrant avec option levée
+  et prêt sortant avec option exercée en fin de saison, alertes et comparatif
+  shortlist, concurrence IA.
+- Suites voisines PASS : `test_transfer_system_audit`,
+  `test_transfer_competition`, `test_transfer_contracts`,
+  `test_transfer_window_deferral`, `test_precontract_negotiation`,
+  `test_precontract_season`, `test_loans`, `test_loan_tracking`,
+  `test_loan_profiles`, `test_wonderkid_poaching`, `test_market_columns`,
+  `test_market_sort`, `test_shortlist_cleanup`, `test_transfer_scouting_ui`,
+  `test_ui_labels_clean`.
+- Suite complète : `RESULT : ALL OK`, `data/error.log` 0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe JY - Chantier 6 : académie et formation (28/12/2026)
+
+### 1) PARCOURS DES JEUNES : FICHE DÉDIÉE, PLAN ET TUTEUR (`academy_plus.py`)
+- `academy_plus.py` (pur, sans Qt ni base) : `YOUTH_PLANS` (`equilibre`,
+  `technique`, `physique`, `mental`) avec poids d'attributs, bonus de
+  progression (+2,5 à +3 %), `apply_plan_to_weights`, `plan_growth_bonus`,
+  `TUTOR_MIN_AGE = 24`, `tutor_growth_bonus` (+4 %), `promotion_mood` et
+  `promotion_status` (`Pépite confirmée`, `Réussite`, `En formation`,
+  `Départ / échec`, `Promotion dispersée`).
+- `app.py` : `academy_youth_pathway_profile` lit `meta.youth_plan_<id>` /
+  `meta.youth_tutor_<id>` et valide le tuteur (club 1, non libre, non retraité,
+  âge ≥ 24, autre joueur) ; `save_youth_pathway` persiste les deux clés ;
+  `process_player_development` applique réellement les poids du plan (jeunes
+  ≤ 21 ans du club 1) et les bonus de progression plan + tuteur.
+- Page Académie : bouton `PARCOURS` à côté du tableau des jeunes (double-clic
+  sur une ligne), `academy_youth_path_btn` activé dès qu'un jeune existe ;
+  `_build_youth_pathway_dialog` / `open_youth_pathway_dialog` : avatar,
+  poste/âge/stade (`DÉCOUVERTE`, `PROGRESSION`, `PRÉ-GROUPE`, `SENIOR`),
+  étoiles niveau/potentiel, tuteur (liste des seniors du club), plan de
+  progression avec description/bonus, projection du prochain point d'attribut
+  (`format_development_eta`), statut du prêt formateur
+  (`loan_engine.loan_out_block_reason`) et bouton `PRÊTER CE JEUNE` (ouvre
+  `open_loan_out_dialog`).
+
+### 2) PROMOTIONS NARRATIVES ET COMPARAISON AUX ATTENTES
+- `process_academy_intake` enregistre `meta.academy_promo_report_<saison>`
+  (humeur `Année faste` / `Génération équilibrée` / `Année creuse`, note du
+  centre, attentes `talent`/`solid`/`raw`, `class_shift`, boost, joueurs avec
+  id/nom/poste/potentiel) ; la news de promotion ajoute l'humeur et les talents
+  17+ observés contre le pourcentage attendu.
+- `academy_promotion_narratives` calcule le bilan courant (joueurs encore au
+  club, niveau max, statut, ton) ; la page affiche `academy_promo_narrative`
+  (3 derniers bilans) dans le panneau des promotions, visible dès qu'un
+  rapport existe et masqué sinon (garde-fou `test_academy_facility`).
+
+### 3) CENTRE DE FORMATION PLUS LISIBLE
+- `academy_projection_table` : projection pour les 8 niveaux (note estimée
+  = 20 + 8 × (niveau − 1) + autres piliers, chances 17+/solide/brut via
+  `academy_potential_outlook`, facteur académie 0,63 → 0,94, facteur U18).
+- Page : `academy_projection_label` (niveau courant → note/17+, niveau
+  suivant, plafond niveau 8) et `academy_dev_bonus_label` (bonus cumulés des
+  projets : progression jeunes +x %, détection +y, projets livrés niveau n/3,
+  effets de la note).
+
+### 4) ÉQUILIBRE DU PETIT CLUB (ÉQUILIBRE PLUS RÉGULIER)
+- `PROMOTION_STABILITY_AIDE = {6: 110000, 5: 180000, 4: 260000, 3: 360000,
+  2: 520000}` et `award_promotion_stability(conn, club_id, old_division,
+  new_division, season)` : verse l'enveloppe au club promu (budget), trace
+  `meta.promotion_stability_<club_id>`, écrit une ligne `finance_tx`
+  « Performance » et une news pour le club 1. Appelé dans
+  `process_season_transition` pour chaque `kind == "promotion"` ; zones de
+  montée/descente inchangées (top 2 / bottom 2).
+- `rapports_tests/simulate_career.py` : drapeau `promo_grace` détecté au début
+  de saison via `club_honours` (`kind='promotion'`, saison précédente) ; en
+  première saison après montée, `budget_allowance` réserve moins (réserve
+  max(25 k€, 1,25 × masse salariale), 72 % du budget) et `try_facility` gèle
+  les chantiers secondaires pour orienter l'effectif.
+- Simulation ciblée TEMP (`petit_equilibre`, 10 saisons, `out_root` temporaire,
+  0 erreur, error.log 0 o) : L6→L6→L6→L5→L6→L6→L6→L6→L6→L6 ; plus
+  d'alternance L5/L6 ni de montée éclair (une seule montée, saison 3), niveau
+  moyen du club 9,25 → 11,09. Les rapports officiels de `rapports_tests/` n'ont
+  pas été écrasés.
+
+### 5) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_academy_pathway.py` (150 suites au total) :
+  parcours jeune (plan, tuteur validé/invalide, fiche, prêt), effet réel
+  plan + tuteur sur le développement (1,659 → 1,778), rapport/narratif de
+  promotion et comparaison attentes, projections 1→8 et bonus projets,
+  enveloppe de maintien (club 1 + IA, budget, finance_tx, meta, news),
+  mini-simulation 18 semaines sans dépasser le plafond.
+- Suites voisines PASS : `test_academy_facility`, `test_academy_options`,
+  `test_academy_development`, `test_academy_pipeline`, `test_academy_project`,
+  `test_academy_realism`, `test_academy_balance`, `test_squad_balance`,
+  `test_competitions_audit`, `test_new_features`, `audit_gameplay.py`.
+- Suite complète : **150/150 PASS**, `RESULT : ALL OK`, `data/error.log`
+  0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe JZ - Chantier 7 : staff et entraînement (28/12/2026)
+
+### 1) PLANS D'ENTRAÎNEMENT : SEMAINES TYPES, CHARGE PAR JOUEUR, ALERTES
+- `staff_plus.py` (pur, sans Qt ni base) : `clean_pattern`, `template_summary`
+  (séances et charge /20), `parse_templates` / `dump_templates`,
+  `upsert_template`, `delete_template`, `validate_template_name`
+  (3–32 caractères, doublon interdit, limite 8 modèles),
+  `player_load_index` (charge selon charge d'équipe, âge et forme),
+  `player_load_alert` (`BLESSÉ`, `FATIGUE`, `SURCHARGE`, `CHARGE HAUTE`,
+  `VIGILANCE`, `JEUNE`, `OK` + conseil), `team_player_loads` et
+  `alerts_summary`.
+- `app.py` : bouton `SEMAINES TYPES` (`training_templates_btn`) et dialogue
+  `_build_training_templates_dialog` / `open_training_week_templates_dialog` ;
+  `save_training_week_template`, `apply_training_week_template` (jours futurs
+  non terminés uniquement), `delete_training_week_template`,
+  `list_training_week_templates` ; persistance `meta.training_week_templates`.
+- Onglet Individuel : jauge `CHARGE` + statut + conseil par carte, pastille
+  `training_indiv_alert` (`ALERTES : n`) ; `training_alerts_info` et bandeau
+  `training_feedback` listant les alertes de la semaine.
+
+### 2) DÉLÉGATIONS : COMPTE-RENDU HEBDOMADAIRE
+- `build_delegation_report` compile les tâches actives (adjoint, séances
+  d'entraînement, tarif de billetterie, cibles ajoutées en shortlist).
+- `process_delegation_weekly_report` publié chaque lundi dans la boucle
+  quotidienne (après les délégations automatiques) : message `club_news`
+  « Compte-rendu du staff », marqueur `meta.delegation_report_week` (sans
+  doublon), dernier bilan `meta.delegation_report_last`.
+- Onglet DÉLÉGATIONS : panneau `DERNIER COMPTE-RENDU`
+  (`delegation_report_label`) mis à jour par `_refresh_staff_delegations`.
+
+### 3) STAFF : FICHES DE RÔLE, EFFETS CHIFFRÉS, FORMATION CONTINUE
+- `staff_plus.STAFF_ROLE_MISSIONS` : missions concrètes des 8 rôles.
+- Page Personnel du club : panneau `FICHE DE RÔLE` dans le conteneur défilable
+  (sélecteur `staff_role_combo`, titre/statut, missions, effets chiffrés
+  actuel → niveau suivant + salaire, formation continue avec coût/durée/note
+  et compteur de formations suivies) via `_refresh_staff_role_sheet`.
+- `process_staff_training` incrémente `meta.staff_formations_done_<rôle>` à
+  chaque niveau terminé (news et salaire revalorisé inchangés).
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_staff_training_workshop.py` (151 suites au
+  total) : semaines types (validation, sauvegarde, application 7 jours avec
+  jour terminé préservé, suppression, limite), charge/alertes par joueur
+  (module + cartes + bandeau), fiches de rôle (8 rôles, effets actuel/suivant)
+  et formation continue (niveau +1, compteur, news), compte-rendu du lundi
+  sans doublon (adjoint, entraînement, billetterie, veille) et absence de
+  rapport sans tâche déléguée.
+- Suites voisines PASS : `test_training_balance`, `test_training_ui`,
+  `test_training_visuals`, `test_staff_audit`, `test_staff_ui`,
+  `test_staff_delegations`, `test_staff_delegations_extended`,
+  `test_ui_responsive_polish`, `test_ui_labels_clean`, `test_daily_loop`,
+  `test_messagerie`, `test_message_badges`, `test_messaging_*`.
+- Suite complète du chantier 7 : 150/151 au run initial, seul
+  `test_wonderkid_poaching.py` a échoué sur son échantillonnage `RANDOM()`
+  (test rendu déterministe en isolant la pépite dans le marché IA) ; validé
+  dans la suite complète 152/152 ci-dessous, `data/error.log` 0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.
+
+## Annexe KA - Chantier 8 : économie et infrastructures (28/12/2026)
+
+### 1) TABLEAU DE BORD FINANCIER ET ALERTES (`economy_plus.py`)
+- `monthly_breakdown` (recettes/dépenses/net et catégories par mois),
+  `month_label`, `months_to_season_end`, `budget_forecast`,
+  `finance_alerts` (`negative`, `runway`, `deficit`, `payroll`, `forecast`).
+- `finance_dashboard_data(conn=None)` assemble les 6 derniers mois, l'estimation
+  mensuelle (`estimate_monthly_finance`), la projection fin de saison et les
+  alertes ; `_build_finance_dashboard_dialog` / `open_finance_dashboard`
+  affichent le tableau mensuel, la synthèse prévisionnelle et les alertes.
+- Vue d'ensemble Finances : bouton `TABLEAU DE BORD MENSUEL`
+  (`finance_dashboard_btn`) et badge d'état `finance_alert_badge` mis à jour par
+  `refresh_finance_visuals`.
+
+### 2) NOUVEAUX LEVIERS D'EXPLOITATION
+- **Billetterie dynamique** : `dynamic_ticket_price`, bouton
+  `PRIX DYNAMIQUE` (`fin_dynamic_btn`), `toggle_dynamic_ticket_pricing`,
+  `apply_dynamic_ticket_price` (appelé chaque jour, une seule application par
+  rencontre via `meta.dynamic_price_fixture`) ; le prix conseillé affiché dans
+  l'Exploitation devient dynamique quand l'option est active.
+- **Abonnements saison** : `suggested_season_ticket_price`,
+  `season_ticket_offer`, carte dans `LEVIERS DE DÉVELOPPEMENT`
+  (`fin_season_ticket_spin`, `fin_season_ticket_preview`,
+  `fin_season_ticket_btn`, `fin_season_ticket_status`) et
+  `launch_season_ticket_campaign` (recette immédiate, catégorie
+  `Abonnements`, `meta.season_ticket_*`, confiance supporters +5, unique par
+  saison).
+- **Boutique en ligne** : `online_shop_weekly`, `division_cost`, bouton
+  `fin_shop_online_btn` et `open_online_shop` (lancement payant 30 k€ dégressif
+  si boutique construite, `meta.shop_online`) ; `process_facility_revenue`
+  ajoute les ventes web du lundi et `estimate_monthly_finance` les intègre aux
+  revenus prévisionnels.
+- **Événement de la salle** : `events_gala_offer`, bouton `fin_gala_btn` et
+  `organize_events_gala` (gala unique par saison si salle d'événements,
+  `meta.events_gala_season`, catégorie `Événements`).
+
+### 3) PLANIFICATION DES CHANTIERS ET IMPACT SPORTIF
+- `economy_plus` : `parse_facility_plan`, `dump_facility_plan`,
+  `facility_plan_add`, `facility_plan_move`, `facility_plan_remove` (8 entrées
+  max, ordre = priorité).
+- `app.py` : `_facility_upgrade_catalog` (catalogue coûts/durées/verrous),
+  `_facility_impact_details` (impact **sportif** et **recettes** chiffré pour
+  chaque bâtiment/service), `facility_plan_items`, `add_facility_plan_item`,
+  `move_facility_plan_item`, `remove_facility_plan_item`,
+  `_build_facility_plan_dialog` / `open_facility_plan_dialog`.
+- Bouton `PLAN • n` (`facility_plan_btn`) dans le bandeau de pilotage
+  Infrastructure → Gestion ; persistance `meta.facility_plan`.
+- `auto_start_planned_projects(conn,current_date)` appelé par
+  `process_facility_projects` : lance le premier chantier planifié faisable
+  (place et budget disponibles), débite le budget, inscrit `facility_project`
+  et `finance_tx`, publie une news, retire les entrées périmées et conserve
+  les suivantes en attente.
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_economy_infrastructure_plus.py` (152 suites au
+  total) : module pur (mensuel, prévisionnel, alertes, leviers, plan),
+  tableau de bord et badge d'alerte, prix dynamique (bascule, tarif, marqueur),
+  abonnements (campagne unique, recette, supporters +5), boutique en ligne
+  (lancement, ventes hebdomadaires, estimation), gala (salle requise, net,
+  unique par saison), plan de chantiers (catalogue, priorités, dialogue,
+  auto-lancement, place libérée, budget insuffisant, entrée périmée,
+  intégration livraison → lancement).
+- Test `test_wonderkid_poaching.py` stabilisé (marché IA isolé sur la pépite
+  ciblée pour éviter l'échantillonnage aléatoire `RANDOM()`).
+- Suites voisines PASS : `test_finance_exploitation`, `test_finances_audit`,
+  `test_finance_sponsors_ui`, `test_economy_growth`, `test_facility_gestion_fit`,
+  `test_facility_gestion_actions`, `test_facility_new_buildings`,
+  `test_facility_project_repair`, `test_facility_arena_repair`,
+  `test_ui_responsive_polish`, `test_ui_labels_clean`, `test_daily_loop`,
+  `audit_scenarios`.
+- Suite complète : **152/152 PASS**, `RESULT : ALL OK`, `data/error.log`
+  0 octet.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
+  `.exe` reconstruit.

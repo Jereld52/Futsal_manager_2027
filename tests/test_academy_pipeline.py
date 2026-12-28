@@ -69,15 +69,15 @@ def new_players(after_id):
 before = max_player_id()
 c = app.db(); w.process_academy_intake(c, 2); c.commit(); c.close()
 promo = new_players(before)
-assert 1 <= len(promo) <= 3, len(promo)
+assert 1 <= len(promo) <= 5, len(promo)
 c = app.db()
 for p in promo:
     pot = int(p["potential_fixed"] or 0)
     assert int(p["club_id"]) == 1
-    assert 15 <= int(p["age"]) <= 17, (p["first_name"], p["age"])
+    assert 15 <= int(p["age"]) <= 16, (p["first_name"], p["age"])
     assert str(p["position"]) in POSITIONS, p["position"]
     assert 1 <= pot <= 20, pot
-    assert int(p["contract_years"]) == 3, p["contract_years"]
+    assert int(p["contract_years"]) == 8, p["contract_years"]
     assert int(p["salary"] or 0) > 0
     assert 85 <= int(p["condition"]) <= 100 and 62 <= int(p["morale"]) <= 84
     for key in app.TRAINING_ATTRIBUTE_LABELS:

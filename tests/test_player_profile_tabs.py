@@ -23,7 +23,8 @@ try:
                           "color1": "#2f6fed", "color2": "#14171f", "division": 2})
 
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QTabWidget, QDialog
+    from PySide6.QtWidgets import QApplication, QLabel, QScrollArea, QTabWidget, QDialog, QProgressBar
+    from PySide6.QtTest import QTest
     q = QApplication.instance() or QApplication([])
     q.setStyleSheet(app.style_for_theme("Nuit violette"))
     app.MainWindow.show_game_message = lambda self, *a, **k: True
@@ -75,18 +76,46 @@ try:
     assert isinstance(stats, QScrollArea) and isinstance(gest, QScrollArea)
 
     t_prof = texts(prof)
-    assert "COMPÉTITION" in t_prof, "la forme récente doit être dans PROFIL"
+    assert "FORME & DISPONIBILITÉ" in t_prof and "PROFIL DE JEU" in t_prof
     assert "CONTRAT" not in t_prof and "GESTION DU JOUEUR" not in t_prof
     assert "ATTRIBUTS" not in t_prof
     t_attr = texts(attr)
     assert "ATTRIBUTS" in t_attr and "MENTAL CACHÉ" in t_attr, "attributs et traits dans ATTRIBUTS"
     assert "STATISTIQUES DÉTAILLÉES" not in t_attr
     t_stats = texts(stats)
-    assert "STATISTIQUES DÉTAILLÉES" in t_stats
+    assert "STATISTIQUES DÉTAILLÉES" in t_stats and "COMPÉTITION" in t_stats
+    assert "RENDEMENT DE LA SAISON" in t_stats
     t_gest = texts(gest)
     assert "GESTION DU JOUEUR" in t_gest and "CONTRAT" in t_gest and "VALEUR" in t_gest
+    assert "CONSEIL DU STAFF" in t_gest
     assert career is not None and career.findChildren(QLabel), "onglet CARRIÈRE vide"
-    print("2) contenus répartis : forme/profil, attributs, stats, carrière, contrat/gestion")
+    radar = dlg.findChild(app.PlayerRadarWidget)
+    assert radar is not None and len(radar.labels) == 6 and len(radar.values) == 6
+    assert all(v > 0 for v in radar.values) and radar.height() >= 200
+    # Modernisation : plus aucune barre de statistiques, des chiffres 1-20 lisibles.
+    for tab_name, tab in (("PROFIL", prof), ("ATTRIBUTS", attr), ("STATISTIQUES", stats)):
+        assert not tab.findChildren(QProgressBar), (tab_name, "barres de stats encore présentes")
+    prof_vals = [lbl.text() for lbl in prof.findChildren(QLabel)
+                 if lbl.text().isdigit() and 1 <= int(lbl.text()) <= 20]
+    assert len(prof_vals) >= 4, prof_vals
+    assert sum(1 for lbl in prof.findChildren(QLabel) if lbl.text().strip() == "/20") >= 4
+    attr_vals = [lbl.text() for lbl in attr.findChildren(QLabel)
+                 if lbl.text().isdigit() and 1 <= int(lbl.text()) <= 20]
+    assert len(attr_vals) >= 10, attr_vals
+    assert sum(1 for lbl in attr.findChildren(QLabel) if lbl.text().strip() == "/20") >= 10
+    all_texts = " | ".join(lbl.text() for lbl in dlg.findChildren(QLabel))
+    assert "NIVEAU" in all_texts and "POTENTIEL" in all_texts
+    assert "CONTRAT" not in t_prof and "GESTION DU JOUEUR" not in t_prof
+    # Potentiel de NOTRE équipe : étoiles seules, aucun chiffre /20.
+    score = dlg.findChild(app.QFrame, "HeroScore")
+    assert score is not None
+    assert score.findChild(QLabel, "ProfilePotentialCaption") is not None
+    pot_stars = score.findChild(app.StarRatingWidget, "ProfilePotentialStars")
+    assert pot_stars is not None and "/20" not in pot_stars.toolTip()
+    assert sum(1 for lbl in score.findChildren(QLabel) if lbl.text().strip() == "/20") == 1, \
+        [lbl.text() for lbl in score.findChildren(QLabel)]
+    print("2b) potentiel de notre équipe : étoiles seules, sans chiffre /20")
+    print("2) contenus répartis : pods numériques 1-20 + radar, attributs sans barres, stats, carrière, gestion")
 
     # Chaque onglet défile verticalement et ne déborde jamais horizontalement.
     for idx in range(tabs.count()):
@@ -122,7 +151,44 @@ try:
     assert checked == 4
     print("4) ascenseur vertical opérationnel dans PROFIL / ATTRIBUTS / STATISTIQUES / GESTION")
 
+    # Écran contraint (portable 1366×768 / mise à l'échelle) : le dialogue est
+    # borné à l'écran et le contenu de l'onglet défile par l'ascenseur.
+    tabs.setCurrentIndex(0); q.processEvents()
+    dlg.resize(dlg.width(), 430); q.processEvents()
+    sb_cap = prof.verticalScrollBar()
+    assert sb_cap.maximum() > 0, ("contenu plus haut que le dialogue", sb_cap.maximum())
+    sb_cap.setValue(sb_cap.maximum()); q.processEvents()
+    assert sb_cap.value() == sb_cap.maximum() and sb_cap.value() > 0
+    sb_cap.setValue(0); q.processEvents()
+    print("4b) dialogue borné à l'écran : l'ascenseur descend jusqu'au bas du contenu")
+
     dlg.close(); q.processEvents()
+
+    # Fiche d'un joueur d'un AUTRE club : potentiel masqué (ni bloc, ni étoiles).
+    _c2 = app.db()
+    _other_id = int(_c2.execute("SELECT id FROM player WHERE club_id<>1 ORDER BY id LIMIT 1").fetchone()["id"])
+    _c2.close()
+    seen2 = {}
+    orig_exec2 = QDialog.exec
+    def fake_exec2(d2, *a, **k):
+        d2.setAttribute(Qt.WA_DontShowOnScreen, True)
+        d2.show(); q.processEvents(); QTest.qWait(80); q.processEvents()
+        seen2["dlg"] = d2
+        return 0
+    QDialog.exec = fake_exec2
+    try:
+        w.open_club_player_profile(_other_id); q.processEvents()
+    finally:
+        QDialog.exec = orig_exec2
+    d2 = seen2.get("dlg")
+    assert d2 is not None, "fiche joueur adverse non ouverte"
+    assert d2.findChild(QLabel, "ProfilePotentialCaption") is None, "potentiel visible pour un autre club"
+    assert d2.findChild(app.StarRatingWidget, "ProfilePotentialStars") is None, "étoiles potentiel visibles pour un autre club"
+    _txt2 = " | ".join(lbl.text() for lbl in d2.findChildren(QLabel))
+    assert "POTENTIEL" not in _txt2, [t for t in _txt2.split(" | ") if "POTENTIEL" in t]
+    d2.close(); q.processEvents()
+    print("4c) joueur d'un autre club : potentiel entièrement masqué")
+
     w.close(); q.processEvents()
 finally:
     shutil.rmtree(TMP, ignore_errors=True)

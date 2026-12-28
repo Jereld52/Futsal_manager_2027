@@ -63,15 +63,18 @@ assert "/20" not in table.item(row, 14).text(), table.item(row, 14).text()
 assert table.item(row, 21).text() == "2J/1S", table.item(row, 21).text()
 print("1) tableau :", table.horizontalScrollBar().maximum(), "dépassement ·", table.item(row, 15).text(), "·", table.item(row, 17).text())
 
-# ---------- 2) Fiche express : visible, au-dessus du tableau, lisible ----------
+# ---------- 2) Barre de sélection : sous le tableau, sans stats dupliquées ----------
 table.setCurrentCell(row, 2); w.update_player_panel(row); q.processEvents()
-assert w.player_panel.isVisible(), "fiche express cachée"
+assert w.player_panel.isVisible(), "barre de sélection cachée"
 assert w.player_name.text() and "SÉLECTIONNE" not in w.player_name.text(), w.player_name.text()
 page = w.stack.currentWidget()
-assert w.player_panel.mapTo(page, QPoint(0, 0)).y() < w.roster_table.mapTo(page, QPoint(0, 0)).y()
+assert w.player_panel.mapTo(page, QPoint(0, 0)).y() > w.roster_table.mapTo(page, QPoint(0, 0)).y(), \
+    "la barre de sélection doit être SOUS le tableau (plus de stats joueur au-dessus du menu)"
+assert not w.player_panel.findChildren(app.QProgressBar), "anciennes barres de stats encore dans la barre"
+assert w.player_potential_stars is not None and not w.player_potential_stars.isHidden()
 assert "CONTRAT 1 an" in w.player_meta.text(), w.player_meta.text()
 assert "FORME" in w.player_meta.text() and "MORAL" in w.player_meta.text()
-print("2) fiche express :", w.player_name.text(), "|", w.player_meta.text().splitlines()[-1][:60])
+print("2) barre de sélection sous le tableau :", w.player_name.text(), "|", w.player_meta.text()[:60])
 
 # ---------- 3) Fiche joueur : contrat exact pour un joueur du club ----------
 CAPTURED.clear()

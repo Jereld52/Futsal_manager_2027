@@ -177,7 +177,7 @@ w._set_message_filter("action"); q.processEvents()
 ids = [w.action_message_list.item(i).data(app.Qt.UserRole) for i in range(w.action_message_list.count())]
 assert int(fresh["id"]) in ids, ids
 assert int(accepted["id"]) not in ids and int(rival["id"]) not in ids and int(refused["id"]) not in ids
-assert w.msg_hero_action.text() == "2", w.msg_hero_action.text()
+assert w.msg_folder_counts["action"].text() == "2", w.msg_folder_counts["action"].text()
 print("4) « À traiter »:", len(ids), "dossier(s), les clos exclus")
 
 # ---------- 4) Lecture : pastilles d'issue + boutons ----------

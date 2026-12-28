@@ -77,7 +77,7 @@ c.close()
 w.refresh_loans_tab()
 assert w.loans_out_table.rowCount() == 1, w.loans_out_table.rowCount()
 assert w.loans_in_table.rowCount() == 0
-assert w.mercato_tabs.count() == 6
+assert w.mercato_tabs.count() == 7
 print("onglet prets : 1 sortant affiche")
 
 # Trois lundis de temps de jeu.

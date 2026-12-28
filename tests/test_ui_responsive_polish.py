@@ -29,7 +29,7 @@ app.init_db(fresh_universe=True, selected_division=2,
             identity={"name": "Horizon Futsal", "arena_name": "Arena Horizon",
                       "color1": "#2f6fed", "color2": "#14171f", "division": 2})
 
-from PySide6.QtWidgets import QApplication, QLabel, QComboBox, QAbstractButton, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QComboBox, QAbstractButton, QWidget, QCheckBox, QRadioButton
 from PySide6.QtCore import Qt, QPoint, QPointF
 from PySide6.QtGui import QWheelEvent, QFontMetrics, QColor
 from PySide6.QtTest import QTest
@@ -182,6 +182,36 @@ for _ in range(4):
 dt = (time.perf_counter() - t0) / 4.0
 assert dt < 0.05, ("maillage dynamique trop lent", dt)
 print("3) style homogène, onglets responsifs, maillage 3D mis en cache (%.1f ms/frame)" % (dt * 1000))
+
+# 4) Autres tailles demandées : 1280x720 et 1920x1080, 14 pages sans
+# débordement horizontal ni troncature de libellé/bouton/menu.
+for size_w, size_h in ((1280, 720), (1920, 1080)):
+    w.resize(size_w, size_h); QTest.qWait(100); q.processEvents()
+    for idx, title in enumerate(TITLES):
+        w.show_page(idx); QTest.qWait(45); q.processEvents()
+        assert w.main_scroll.horizontalScrollBar().maximum() == 0, (size_w, size_h, title, "hscroll")
+        clips = visible_clips(w.pages[idx])
+        assert not clips, (size_w, size_h, title, clips[:4])
+    for b in w.nav_buttons:
+        if b.isVisible():
+            assert b.height() >= 36, (size_w, size_h, b.text(), b.height())
+            assert b.fontMetrics().horizontalAdvance(b.text()) + 16 <= b.width(), (size_w, size_h, b.text(), b.width())
+print("4) 1280x720 et 1920x1080 : 14 pages sans débordement horizontal ni texte tronqué")
+
+# 5) Infobulles : aucun bouton visible sans libellé ni infobulle (y compris
+# boutons icône/effacement des recherches) sur les 14 pages.
+w.resize(1600, 900); QTest.qWait(80); q.processEvents()
+for idx, title in enumerate(TITLES):
+    w.show_page(idx); QTest.qWait(45); q.processEvents()
+    for b in w.pages[idx].findChildren(QAbstractButton):
+        if not b.isVisible() or isinstance(b, (QCheckBox, QRadioButton)):
+            continue
+        txt = (b.text() or "").strip(); tip = (b.toolTip() or "").strip()
+        if not txt:
+            assert tip, (title, "bouton sans libellé ni infobulle", type(b).__name__)
+        elif len(txt) <= 2 and b.icon().isNull():
+            assert tip, (title, "bouton court sans infobulle", txt)
+print("5) infobulles : boutons icône/courts documentés sur les 14 pages")
 
 w.close(); q.processEvents()
 print("RESULT: ALL OK")

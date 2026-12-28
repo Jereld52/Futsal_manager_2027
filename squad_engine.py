@@ -4,7 +4,13 @@ import random
 
 
 def maintain_minimum_squad(host, conn, minimum=12):
-    """Sous 12 joueurs, recrute des libres puis promeut des jeunes."""
+    """Sous 12 joueurs, recrute des libres adaptés au club puis promeut des jeunes.
+
+    Garde-fou de fin de saison : le club ne doit pas être complété par les
+    stars du marché libre (exploit / saut de niveau irréaliste). Les recrues
+    respectent la division, la réputation et la trésorerie du club, avec un
+    contrat de 2 ans minimum pour éviter les départs immédiats.
+    """
     from app import (next_shirt_number, record_player_history, player_level_from_row,
                      player_potential_from_row, random_player_name, set_birth_date,
                      career_year_of, compute_fair_salary, compute_market_value,
@@ -13,12 +19,55 @@ def maintain_minimum_squad(host, conn, minimum=12):
         count=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=1 AND COALESCE(is_free_agent,0)=0").fetchone()["n"] or 0)
         if count>=minimum: return 0
         need=minimum-count; added=[]
-        frees=conn.execute("SELECT * FROM player WHERE is_free_agent=1 AND COALESCE(retired,0)=0 ORDER BY market_value DESC LIMIT ?",(need,)).fetchall()
-        for p in frees:
-            number=next_shirt_number(conn,1)
-            conn.execute("UPDATE player SET club_id=1,is_free_agent=0,transfer_listed=0,shirt_number=?,contract_years=MAX(1,contract_years),salary=MAX(1200,salary) WHERE id=?",(number,int(p["id"])))
-            record_player_history(conn,int(p["id"]),1,"free","Recrutement d'appoint (effectif minimum)")
-            added.append(f"{p['first_name']} {p['last_name']}")
+        club=conn.execute("SELECT division,reputation,budget FROM club WHERE id=1").fetchone()
+        division=max(1,min(6,int((club["division"] if club else 6) or 6)))
+        reputation=int((club["reputation"] if club else 20) or 20)
+        budget=int((club["budget"] if club else 0) or 0)
+        level_cap=max(6,22-division*2)+reputation//12
+        roster=conn.execute("SELECT * FROM player WHERE club_id=1 AND COALESCE(is_free_agent,0)=0").fetchall()
+        levels=[player_level_from_row(p) for p in roster]
+        avg=(sum(levels)/len(levels)) if levels else {1:15.0,2:14.0,3:12.5,4:11.0,5:10.0,6:9.0}.get(division,9.0)
+        pos_counts={}
+        for p in roster:
+            _pos=str(p["position"] or "")
+            pos_counts[_pos]=pos_counts.get(_pos,0)+1
+        market=conn.execute("""SELECT * FROM player WHERE is_free_agent=1 AND COALESCE(retired,0)=0
+                               AND injury_matches<=0 AND injury_days<=0 AND suspension_matches<=0""").fetchall()
+        def _eligible(p, spread):
+            try: lvl=player_level_from_row(p)
+            except Exception: return False
+            sal=max(1200,int(p["salary"] or 0))
+            if lvl>level_cap+0.5: return False
+            if abs(lvl-avg)>spread: return False
+            if budget<=0 or sal*6>budget: return False
+            return True
+        def _deficits():
+            out=set()
+            for key,minc in (("Gardien",1),("Défenseur",2),("Ailier",2),("Pivot",1)):
+                if pos_counts.get(key,0)<minc: out.add(key)
+            return out
+        picked=[]
+        for spread in (2.5,4.0,7.0):
+            if len(picked)>=need: break
+            pool=[p for p in market
+                  if int(p["id"]) not in picked and _eligible(p,spread)]
+            while pool and len(picked)<need:
+                deficits=_deficits()
+                pool.sort(key=lambda q:(0 if str(q["position"] or "") in deficits else 1,
+                                        abs(player_level_from_row(q)-avg),
+                                        int(q["salary"] or 0), int(q["age"] or 0)))
+                p=pool.pop(0)
+                number=next_shirt_number(conn,1)
+                salary=max(1200,int(p["salary"] or 0))
+                conn.execute("""UPDATE player SET club_id=1,is_free_agent=0,free_agent_since='',
+                                       transfer_listed=0,shirt_number=?,contract_years=MAX(2,contract_years),
+                                       salary=? WHERE id=?""",
+                             (number,salary,int(p["id"])))
+                record_player_history(conn,int(p["id"]),1,"free","Recrutement d'appoint (effectif minimum)")
+                picked.append(int(p["id"]))
+                _pos=str(p["position"] or "")
+                pos_counts[_pos]=pos_counts.get(_pos,0)+1
+                added.append(f"{p['first_name']} {p['last_name']}")
         mods={"Gardien":{"technique":-6,"passing":-3,"finishing":-20,"defense":3,"goalkeeper":22,"stamina":0,"dribble":-12,"speed":-3,"positioning":13},
               "Défenseur":{"technique":-2,"passing":1,"finishing":-9,"defense":13,"goalkeeper":-35,"stamina":5,"dribble":2,"speed":4,"positioning":9},
               "Ailier":{"technique":9,"passing":5,"finishing":4,"defense":-5,"goalkeeper":-40,"stamina":8,"dribble":13,"speed":13,"positioning":4},
@@ -126,8 +175,17 @@ def rebuild_ai_squads(host, conn, current_iso_date):
                 conn.execute("UPDATE player SET club_id=?,is_free_agent=0,free_agent_since='',transfer_listed=0,shirt_number=?,contract_years=MAX(1,contract_years) WHERE id=?",(int(cl["id"]),number,int(p["id"])))
                 record_player_history(conn,int(p["id"]),int(cl["id"]),"free",f"Recrutement d'appoint ({cl['name']})")
                 signed+=1; added+=1
-        try: ensure_free_agents(conn)
-        except Exception: pass
+        # Ne JAMAIS casser un contrat en cours pour alimenter le marché libre :
+        # on génère de vrais joueurs libres, et seulement si le vivier est
+        # presque vide en cours de saison (le gros du réassort se fait à la
+        # clôture de saison dans process_season_transition).
+        try:
+            from app import generate_free_agents
+            free_now=int(conn.execute("SELECT COUNT(*) n FROM player WHERE is_free_agent=1 AND COALESCE(retired,0)=0").fetchone()["n"] or 0)
+            if free_now<12:
+                generate_free_agents(conn,12-free_now)
+        except Exception:
+            pass
         return signed
     except Exception as exc:
         host.log_error("ai_squad_rebuild",exc); return 0

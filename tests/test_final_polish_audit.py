@@ -47,6 +47,14 @@ assert "NIVEAU 6/8" in label and font.pointSize() <= 12
 assert QFontMetrics(font).horizontalAdvance(label) <= avail + 1, (label, avail)
 print("3) légende tribunes : police ajustée pour ne jamais être tronquée")
 
+# ---------------------------------------------------------------- 3b) 3D : faisceaux volumétriques
+import match_pitch3d as m3
+from PySide6.QtGui import QColor
+_beam = m3._MeshBuilder()
+m3._add_light_beam(_beam, 0.0, 20.0, 10.0, 0.0, 4.0, QColor("#fff0c8"), 0.03)
+assert _beam.triangles == 8 and _beam.vertex_count() == 24
+print("3b) 3D : faisceaux de projecteurs et architecture enrichie")
+
 # ---------------------------------------------------------------- 4) fenêtre principale
 TMP = tempfile.mkdtemp(prefix="fm_final_audit_")
 try:

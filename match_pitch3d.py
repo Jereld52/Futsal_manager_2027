@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 """match_pitch3d.py — Salle de futsal 3D OpenGL pour le centre de match.
 
 Le moteur et le déroulement du match restent inchangés : ce module ne fait que
@@ -8,19 +8,26 @@ shader), la vue bascule automatiquement sur le terrain 2D existant.
 """
 import array as _array
 import math
+
+try:
+    import numpy as _np
+except Exception:
+    _np = None
 import os
 import struct
 import sys
 import time
 import random
 
-from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal
+from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QRect, Signal
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPen, QBrush,
                            QLinearGradient, QRadialGradient, QOpenGLFunctions,
-                           QMatrix4x4, QVector3D, QPainterPath, QPolygonF)
+                           QMatrix4x4, QVector3D, QPainterPath, QPolygonF, QSurfaceFormat)
 from PySide6.QtWidgets import QWidget, QSizePolicy, QStackedLayout, QLabel
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
-from PySide6.QtOpenGL import QOpenGLShaderProgram, QOpenGLShader, QOpenGLBuffer
+from PySide6.QtOpenGL import (QOpenGLShaderProgram, QOpenGLShader, QOpenGLBuffer,
+                               QOpenGLFramebufferObject, QOpenGLFramebufferObjectFormat,
+                               QOpenGLTextureBlitter)
 
 from match_pitch2d import (Pitch2DWidget, display_team_colors, MARKER_MS, FLASH_MS,
                            ACTION_TEXT)
@@ -35,6 +42,28 @@ GL_SRC_ALPHA = 0x0302
 GL_ONE_MINUS_SRC_ALPHA = 0x0303
 GL_FLOAT = 0x1406
 GL_TRIANGLES = 0x0004
+
+
+_SPHERE_GRID = {}
+
+
+def _sphere_grid(segments, rings):
+    """Points unitaires (nx, ny, nz) d'une sphère, mis en cache par maille."""
+    key = (int(segments), int(rings))
+    grid = _SPHERE_GRID.get(key)
+    if grid is not None:
+        return grid
+    rows = []
+    for r in range(rings + 1):
+        lat = -math.pi / 2.0 + math.pi * r / rings
+        cl, sl = math.cos(lat), math.sin(lat)
+        row = []
+        for s in range(segments + 1):
+            lon = 2.0 * math.pi * s / segments
+            row.append((cl * math.cos(lon), cl * math.sin(lon), sl))
+        rows.append(row)
+    _SPHERE_GRID[key] = rows
+    return rows
 
 
 def _clamp(v, low, high):
@@ -55,6 +84,14 @@ class _MeshBuilder:
         self.v = []
         self.triangles = 0
         self._color_cache = {}
+        # Qualité adaptative : < 1.0 allège les maillages (segments/anneaux) ;
+        # 1.0 par défaut conserve la finesse maximale.
+        self.detail = 1.0
+
+    def _segs(self, segments, minimum=3):
+        if self.detail >= 0.999:
+            return int(segments)
+        return max(minimum, int(round(segments * self.detail)))
 
     def _rgba(self, color, alpha=1.0):
         try:
@@ -81,14 +118,23 @@ class _MeshBuilder:
         else:
             nx, ny, nz = normal
         r, g, b, a = self._rgba(color, alpha)
-        v = self.v
-        for p in (p0, p1, p2):
-            v.extend((p[0], p[1], p[2], nx, ny, nz, r, g, b, a))
+        self.v.extend((p0[0], p0[1], p0[2], nx, ny, nz, r, g, b, a,
+                       p1[0], p1[1], p1[2], nx, ny, nz, r, g, b, a,
+                       p2[0], p2[1], p2[2], nx, ny, nz, r, g, b, a))
         self.triangles += 1
-
     def add_quad(self, p0, p1, p2, p3, color, normal=None, alpha=1.0):
         self.add_tri(p0, p1, p2, color, normal, alpha)
         self.add_tri(p0, p2, p3, color, normal, alpha)
+
+    def add_tri_n(self, p0, p1, p2, n0, n1, n2, color, alpha=1.0):
+        r, g, b, a = self._rgba(color, alpha)
+        self.v.extend((p0[0], p0[1], p0[2], n0[0], n0[1], n0[2], r, g, b, a,
+                       p1[0], p1[1], p1[2], n1[0], n1[1], n1[2], r, g, b, a,
+                       p2[0], p2[1], p2[2], n2[0], n2[1], n2[2], r, g, b, a))
+        self.triangles += 1
+    def add_quad_n(self, p0, p1, p2, p3, n0, n1, n2, n3, color, alpha=1.0):
+        self.add_tri_n(p0, p1, p2, n0, n1, n2, color, alpha)
+        self.add_tri_n(p0, p2, p3, n0, n2, n3, color, alpha)
 
     def add_box(self, cx, cy, cz, sx, sy, sz, color, top_color=None,
                 side_color=None, alpha=1.0):
@@ -112,12 +158,13 @@ class _MeshBuilder:
             ca, sa = math.cos(a), math.sin(a)
             pts.append(((cx + ca * r0, cy + sa * r0, z0), (cx + ca * r1, cy + sa * r1, z1),
                         (ca, sa, 0.0)))
+        slope = (r0 - r1) / max(0.01, z1 - z0)
         for i in range(segments):
             b0, t0, n0 = pts[i]
             b1, t1, n1 = pts[(i + 1) % segments]
-            nx, ny, nz = _norm3((n0[0] + n1[0]) * 0.5, (n0[1] + n1[1]) * 0.5,
-                                (r0 - r1) / max(0.01, z1 - z0))
-            self.add_quad(b0, b1, t1, t0, color, (nx, ny, nz), alpha)
+            nb0 = _norm3(n0[0], n0[1], slope)
+            nb1 = _norm3(n1[0], n1[1], slope)
+            self.add_quad_n(b0, b1, t1, t0, nb0, nb1, nb1, nb0, color, alpha)
         if cap and r1 > 0.005:
             center = (cx, cy, z1)
             for i in range(segments):
@@ -126,90 +173,131 @@ class _MeshBuilder:
                 self.add_tri(center, t0, t1, top, (0, 0, 1), alpha)
 
     def add_sphere(self, cx, cy, cz, radius, color, segments=7, rings=4,
-                   panel_color=None, alpha=1.0):
-        pts = []
-        for r in range(rings + 1):
-            lat = -math.pi / 2.0 + math.pi * r / rings
-            cl, sl = math.cos(lat), math.sin(lat)
-            row = []
-            for s in range(segments + 1):
-                lon = 2.0 * math.pi * s / segments
-                nx, ny, nz = cl * math.cos(lon), cl * math.sin(lon), sl
-                row.append(((cx + nx * radius, cy + ny * radius, cz + nz * radius),
-                            (nx, ny, nz)))
-            pts.append(row)
+                   panel_color=None, alpha=1.0, panel_phase=0):
+        if self.detail < 0.999:
+            segments = self._segs(segments, 4)
+            rings = self._segs(rings, 2)
+        grid = _sphere_grid(segments, rings)
+        rows = []
+        for row in grid:
+            rows.append([(cx + nx * radius, cy + ny * radius, cz + nz * radius, nx, ny, nz)
+                         for (nx, ny, nz) in row])
+        v = self.v
+        c0 = self._rgba(color, alpha)
+        c1 = self._rgba(panel_color, alpha) if panel_color is not None else c0
+        r0, g0, b0, a0 = c0
+        r1, g1, b1, a1 = c1
+        use_panel = panel_color is not None
+        phase = int(panel_phase)
         for r in range(rings):
+            row0 = rows[r]
+            row1 = rows[r + 1]
             for s in range(segments):
-                p00, n00 = pts[r][s]
-                p10, n10 = pts[r][s + 1]
-                p11, n11 = pts[r + 1][s + 1]
-                p01, n01 = pts[r + 1][s]
-                nx, ny, nz = _norm3((n00[0] + n10[0] + n11[0] + n01[0]) / 4.0,
-                                    (n00[1] + n10[1] + n11[1] + n01[1]) / 4.0,
-                                    (n00[2] + n10[2] + n11[2] + n01[2]) / 4.0)
-                col = panel_color if (panel_color is not None and (s + r) % 2 == 0) else color
-                if r == 0:
-                    self.add_tri(p00, p11, p01, col, (nx, ny, nz), alpha)
-                elif r == rings - 1:
-                    self.add_tri(p00, p10, p11, col, (nx, ny, nz), alpha)
+                p00 = row0[s]; p10 = row0[s + 1]; p11 = row1[s + 1]; p01 = row1[s]
+                if use_panel and (s + r + phase) % 2 == 0:
+                    cr, cg, cb, ca = r1, g1, b1, a1
                 else:
-                    self.add_quad(p00, p10, p11, p01, col, (nx, ny, nz), alpha)
-
+                    cr, cg, cb, ca = r0, g0, b0, a0
+                if r == 0:
+                    v.extend((p00[0], p00[1], p00[2], p00[3], p00[4], p00[5], cr, cg, cb, ca,
+                              p11[0], p11[1], p11[2], p11[3], p11[4], p11[5], cr, cg, cb, ca,
+                              p01[0], p01[1], p01[2], p01[3], p01[4], p01[5], cr, cg, cb, ca))
+                    self.triangles += 1
+                elif r == rings - 1:
+                    v.extend((p00[0], p00[1], p00[2], p00[3], p00[4], p00[5], cr, cg, cb, ca,
+                              p10[0], p10[1], p10[2], p10[3], p10[4], p10[5], cr, cg, cb, ca,
+                              p11[0], p11[1], p11[2], p11[3], p11[4], p11[5], cr, cg, cb, ca))
+                    self.triangles += 1
+                else:
+                    v.extend((p00[0], p00[1], p00[2], p00[3], p00[4], p00[5], cr, cg, cb, ca,
+                              p10[0], p10[1], p10[2], p10[3], p10[4], p10[5], cr, cg, cb, ca,
+                              p11[0], p11[1], p11[2], p11[3], p11[4], p11[5], cr, cg, cb, ca,
+                              p00[0], p00[1], p00[2], p00[3], p00[4], p00[5], cr, cg, cb, ca,
+                              p11[0], p11[1], p11[2], p11[3], p11[4], p11[5], cr, cg, cb, ca,
+                              p01[0], p01[1], p01[2], p01[3], p01[4], p01[5], cr, cg, cb, ca))
+                    self.triangles += 2
     def add_limb(self, p0, p1, r0, r1, color, segments=4, cap=True, alpha=1.0):
+        if self.detail < 0.999:
+            segments = self._segs(segments, 3)
         ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
         length = math.sqrt(ax * ax + ay * ay + az * az)
         if length < 1e-6:
             return
         ax, ay, az = ax / length, ay / length, az / length
-        # base orthonormée autour de l'axe
         if abs(az) < 0.9:
             ux, uy, uz = _norm3(-ay, ax, 0.0)
         else:
             ux, uy, uz = _norm3(1.0, 0.0, 0.0)
         vx, vy, vz = ay * uz - az * uy, az * ux - ax * uz, ax * uy - ay * ux
+        p0x, p0y, p0z = p0
+        p1x, p1y, p1z = p1
         ring0, ring1 = [], []
+        tau = 2.0 * math.pi
         for i in range(segments):
-            a = 2.0 * math.pi * i / segments
+            a = tau * i / segments
             ca, sa = math.cos(a), math.sin(a)
             dx, dy, dz = ux * ca + vx * sa, uy * ca + vy * sa, uz * ca + vz * sa
-            ring0.append((p0[0] + dx * r0, p0[1] + dy * r0, p0[2] + dz * r0, dx, dy, dz))
-            ring1.append((p1[0] + dx * r1, p1[1] + dy * r1, p1[2] + dz * r1, dx, dy, dz))
+            ring0.append((p0x + dx * r0, p0y + dy * r0, p0z + dz * r0, dx, dy, dz))
+            ring1.append((p1x + dx * r1, p1y + dy * r1, p1z + dz * r1, dx, dy, dz))
+        r, g, b, a = self._rgba(color, alpha)
+        v = self.v
         for i in range(segments):
-            a0, a1 = ring0[i], ring0[(i + 1) % segments]
-            b0, b1 = ring1[i], ring1[(i + 1) % segments]
-            nx, ny, nz = _norm3(a0[3] + a1[3], a0[4] + a1[4], a0[5] + a1[5])
-            self.add_quad(a0[:3], a1[:3], b1[:3], b0[:3], color, (nx, ny, nz), alpha)
+            j = (i + 1) % segments
+            a0 = ring0[i]; a1 = ring0[j]; b0 = ring1[i]; b1 = ring1[j]
+            v.extend((a0[0], a0[1], a0[2], a0[3], a0[4], a0[5], r, g, b, a,
+                      a1[0], a1[1], a1[2], a1[3], a1[4], a1[5], r, g, b, a,
+                      b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], r, g, b, a,
+                      a0[0], a0[1], a0[2], a0[3], a0[4], a0[5], r, g, b, a,
+                      b1[0], b1[1], b1[2], b1[3], b1[4], b1[5], r, g, b, a,
+                      b0[0], b0[1], b0[2], b0[3], b0[4], b0[5], r, g, b, a))
+            self.triangles += 2
         if cap:
             for i in range(segments):
-                b0, b1 = ring1[i], ring1[(i + 1) % segments]
-                self.add_tri(p1, b0[:3], b1[:3], color, (ax, ay, az), alpha)
-
+                b0 = ring1[i]; b1 = ring1[(i + 1) % segments]
+                v.extend((p1x, p1y, p1z, ax, ay, az, r, g, b, a,
+                          b0[0], b0[1], b0[2], ax, ay, az, r, g, b, a,
+                          b1[0], b1[1], b1[2], ax, ay, az, r, g, b, a))
+                self.triangles += 1
     def add_disc(self, cx, cy, z, radius, color, segments=12, alpha=1.0):
-        center = (cx, cy, z)
+        if self.detail < 0.999:
+            segments = self._segs(segments, 6)
+        r, g, b, a = self._rgba(color, alpha)
+        v = self.v
+        cos, sin, tau = math.cos, math.sin, 2.0 * math.pi
+        px, py = cx + radius, cy
         for i in range(segments):
-            a0 = 2.0 * math.pi * i / segments
-            a1 = 2.0 * math.pi * (i + 1) / segments
-            p0 = (cx + math.cos(a0) * radius, cy + math.sin(a0) * radius, z)
-            p1 = (cx + math.cos(a1) * radius, cy + math.sin(a1) * radius, z)
-            self.add_tri(center, p0, p1, color, (0, 0, 1), alpha)
-
+            ang = tau * (i + 1) / segments
+            qx, qy = cx + cos(ang) * radius, cy + sin(ang) * radius
+            v.extend((cx, cy, z, 0.0, 0.0, 1.0, r, g, b, a,
+                      px, py, z, 0.0, 0.0, 1.0, r, g, b, a,
+                      qx, qy, z, 0.0, 0.0, 1.0, r, g, b, a))
+            px, py = qx, qy
+        self.triangles += segments
     def add_ring(self, cx, cy, z, r_in, r_out, color, segments=24, alpha=1.0,
                  start_angle=0.0, end_angle=None):
+        if self.detail < 0.999:
+            segments = self._segs(segments, 8)
         if end_angle is None:
             end_angle = start_angle + 2.0 * math.pi
+        r, g, b, a = self._rgba(color, alpha)
+        v = self.v
+        step = (end_angle - start_angle) / float(segments)
         for i in range(segments):
-            t0 = i / float(segments)
-            t1 = (i + 1) / float(segments)
-            a0 = start_angle + (end_angle - start_angle) * t0
-            a1 = start_angle + (end_angle - start_angle) * t1
+            a0 = start_angle + step * i
+            a1 = a0 + step
             c0, s0 = math.cos(a0), math.sin(a0)
             c1, s1 = math.cos(a1), math.sin(a1)
-            self.add_quad((cx + c0 * r_in, cy + s0 * r_in, z),
-                          (cx + c0 * r_out, cy + s0 * r_out, z),
-                          (cx + c1 * r_out, cy + s1 * r_out, z),
-                          (cx + c1 * r_in, cy + s1 * r_in, z),
-                          color, (0, 0, 1), alpha)
-
+            x0i, y0i = cx + c0 * r_in, cy + s0 * r_in
+            x0o, y0o = cx + c0 * r_out, cy + s0 * r_out
+            x1i, y1i = cx + c1 * r_in, cy + s1 * r_in
+            x1o, y1o = cx + c1 * r_out, cy + s1 * r_out
+            v.extend((x0i, y0i, z, 0.0, 0.0, 1.0, r, g, b, a,
+                      x0o, y0o, z, 0.0, 0.0, 1.0, r, g, b, a,
+                      x1o, y1o, z, 0.0, 0.0, 1.0, r, g, b, a,
+                      x0i, y0i, z, 0.0, 0.0, 1.0, r, g, b, a,
+                      x1o, y1o, z, 0.0, 0.0, 1.0, r, g, b, a,
+                      x1i, y1i, z, 0.0, 0.0, 1.0, r, g, b, a))
+            self.triangles += 2
     def add_line_2d(self, x1, y1, x2, y2, width, z, color):
         dx, dy = x2 - x1, y2 - y1
         length = math.hypot(dx, dy)
@@ -223,8 +311,12 @@ class _MeshBuilder:
     def data(self):
         if not self.v:
             return b""
+        if _np is not None:
+            try:
+                return _array.array("f", self.v).tobytes()
+            except Exception:
+                return _np.asarray(self.v, dtype=_np.float32).tobytes()
         return _array.array("f", self.v).tobytes()
-
     def vertex_count(self):
         return len(self.v) // 10
 
@@ -451,9 +543,14 @@ def _crowd_layout(home, away, fill=0.78):
         hair = QColor(rng.choice(_CROWD_HAIRS))
         standing = bool(force_stand or rng.random() < (0.34 if section == "front" else 0.10))
         arms_up = bool(rng.random() < (0.30 if section == "front" else 0.06))
+        scarf = None
+        if rng.random() < (0.34 if section == "front" else 0.16):
+            scarf = QColor(rng.choice((home, away, _mix(home, "#ffffff", 0.32),
+                                       QColor("#ffd166"), QColor("#f4f8ff"),
+                                       _mix(away, "#ffffff", 0.30))))
         out.append({"x": x, "y": y, "z": z, "shirt": shirt, "skin": skin,
                     "hair": hair, "scale": scale, "standing": standing,
-                    "arms_up": arms_up, "section": section, "bias": bias,
+                    "arms_up": arms_up, "scarf": scarf, "section": section, "bias": bias,
                     "tier": tier, "priority": rng.random()})
     # Gradins du fond (côté positif y), avec allées entre les blocs
     aisles_x = (-13.2, -4.4, 4.4, 13.2)
@@ -525,7 +622,7 @@ def _cheer_spots(home, away, fill=0.78):
 
 
 def _add_spectator(b, x, y, z, shirt, skin, hair, scale=1.0,
-                   standing=False, arms_up=False):
+                   standing=False, arms_up=False, scarf=None):
     """Spectateur low-poly lisible : buste galbé, tête sphérique, chevelure,
     bras (levés pour encourager) et jambes pour les fans debout."""
     s = float(scale)
@@ -560,6 +657,12 @@ def _add_spectator(b, x, y, z, shirt, skin, hair, scale=1.0,
                    segments=3, cap=True)
     b.add_limb((x, y, torso_top - 0.03 * s), (x, y, head_z - 0.06 * s),
                0.045 * s, 0.042 * s, skin, segments=3, cap=False)
+    if scarf is not None:
+        sc = QColor(scarf)
+        b.add_box(x, y - 0.158 * s, torso_top - 0.16 * s, 0.21 * s, 0.045 * s,
+                  0.46 * s, sc, top_color=sc.lighter(130), side_color=sc.darker(125))
+        b.add_box(x, y - 0.17 * s, torso_top - 0.39 * s, 0.17 * s, 0.035 * s,
+                  0.06 * s, sc.lighter(150))
     b.add_sphere(x, y, head_z, 0.108 * s, skin, segments=5, rings=3)
     b.add_sphere(x, y + 0.018 * s, hair_z, 0.100 * s, hair, segments=5, rings=2)
 
@@ -642,6 +745,22 @@ def _build_static_mesh(model):
                QColor("#05080f"), (0, 0, 1))
     b.add_quad((-25, -15, -0.06), (25, -15, -0.06), (25, 15, -0.06), (-25, 15, -0.06),
                QColor("#0a1727"), (0, 0, 1))
+    # bordure boisée autour du terrain (cadre chaleureux de la salle)
+    for i in range(10):
+        xa=-21.2+42.4*i/10.0; xb=-21.2+42.4*(i+1)/10.0
+        wood=_mix(v2 if i%2 else v1, QColor("#3a2618"), 0.22+0.06*(i%3))
+        b.add_quad((xa,-11.25,0.002),(xb,-11.25,0.002),(xb,-10.0,0.002),(xa,-10.0,0.002),wood,(0,0,1))
+        b.add_quad((xa,10.0,0.002),(xb,10.0,0.002),(xb,11.25,0.002),(xa,11.25,0.002),wood,(0,0,1))
+    for i in range(5):
+        ya=-10.0+20.0*i/5.0; yb=-10.0+20.0*(i+1)/5.0
+        for sx in (-1,1):
+            wood=_mix(v1 if sx<0 else v2, QColor("#3a2618"), 0.22)
+            x0=-21.2 if sx<0 else 20.0; x1=-20.0 if sx<0 else 21.2
+            b.add_quad((x0,ya,0.002),(x1,ya,0.002),(x1,yb,0.002),(x0,yb,0.002),wood,(0,0,1))
+    _edge_col=_mix(v1, "#ffffff", 0.55)
+    for (lx1,ly1,lx2,ly2) in ((-20.16,-10.16,20.16,-10.16),(-20.16,10.16,20.16,10.16),
+                              (-20.16,-10.16,-20.16,10.16),(20.16,-10.16,20.16,10.16)):
+        b.add_line_2d(lx1,ly1,lx2,ly2,0.055,0.014,_edge_col)
     # Parquet de futsal : lames nuancées + pool de lumière central
     strips = 16
     rows = 8
@@ -664,10 +783,21 @@ def _build_static_mesh(model):
             # joint discret entre les lames
             if y0 > -10.0:
                 b.add_line_2d(x0, y0, x1, y0, 0.025, 0.006, QColor("#0e4b37"))
+    # zones de 6 m légèrement teintées aux couleurs de la salle
+    b.add_quad((-19.96,-4.94,0.003),(-14.03,-4.94,0.003),(-14.03,4.94,0.003),(-19.96,4.94,0.003),
+               _mix(v2, QColor("#176a4d"), 0.10), (0, 0, 1))
+    b.add_quad((14.03,-4.94,0.003),(19.96,-4.94,0.003),(19.96,4.94,0.003),(14.03,4.94,0.003),
+               _mix(v1, QColor("#176a4d"), 0.12), (0, 0, 1))
     # emblème central peint au sol (couleurs du club hôte de la salle)
     b.add_disc(0, 0, 0.010, 1.28, _mix(v1, "#0f3a2c", 0.60), segments=30)
     b.add_ring(0, 0, 0.013, 1.19, 1.27, _mix(v1, "#ffffff", 0.42), segments=30)
     b.add_ring(0, 0, 0.014, 0.78, 0.84, _mix(v2, "#ffffff", 0.28), segments=24)
+    for _k in range(8):
+        _a0=2.0*math.pi*_k/8.0; _a1=_a0+math.pi/4.0
+        _col=_mix(v1, "#ffd166", 0.55) if _k%2==0 else _mix(v2, "#ffffff", 0.34)
+        b.add_tri((0,0,0.016),(math.cos(_a0)*0.66,math.sin(_a0)*0.66,0.016),
+                  (math.cos(_a1)*0.66,math.sin(_a1)*0.66,0.016),_col,(0,0,1))
+    b.add_ring(0,0,0.017,0.30,0.35,QColor("#ffe9a8"),segments=20)
     # Lignes de terrain
     zl = 0.028
     width = 0.13
@@ -725,6 +855,14 @@ def _build_static_mesh(model):
             c = _led_board_color(model, v1, v2, x_board, yb)
             b.add_box(x_board, yb, 0.48, 0.12, 1.86, 0.78,
                       c, top_color=c.lighter(125), side_color=c.darker(150))
+    # liserés lumineux des panneaux LED périphériques
+    _led_trim = QColor("#eef6ff")
+    for y_board in (-11.7, 11.7):
+        b.add_box(0, y_board, 0.915, 41.4, 0.13, 0.035, _led_trim, top_color=QColor("#ffffff"))
+        b.add_box(0, y_board, 0.065, 41.4, 0.16, 0.05, QColor("#14243a"))
+    for x_board in (-22.2, 22.2):
+        b.add_box(x_board, 0, 0.915, 0.13, 21.8, 0.035, _led_trim, top_color=QColor("#ffffff"))
+        b.add_box(x_board, 0, 0.065, 0.16, 21.8, 0.05, QColor("#14243a"))
     # Gradins du fond (côté positif y), avec allées entre les blocs
     for t in range(5):
         y0 = 13.0 + t * 1.55
@@ -756,11 +894,56 @@ def _build_static_mesh(model):
         b.add_box(0, y0 - 0.72, z_top / 2.0, 42.0, 1.45, z_top,
                   QColor("#0b1524"), top_color=QColor("#101d30"), side_color=QColor("#0a1320"))
         b.add_box(0, y0 - 0.06, z_top - 0.06, 42.0, 0.16, 0.12, seat)
+    # garde-corps, marches d'escalier et structure de la salle
+    _rail = QColor("#8ea6c4"); _rail_hi = QColor("#d8e6f7")
+    b.add_box(0, 12.28, 1.46, 44.6, 0.055, 0.055, _rail, top_color=_rail_hi)
+    for k in range(-10, 11):
+        b.add_box(k * 2.2, 12.28, 1.12, 0.045, 0.045, 0.64, _rail)
+    for _sgn in (-1, 1):
+        xr = _sgn * 22.52
+        b.add_box(xr, 0, 1.36, 0.055, 34.4, 0.055, _rail, top_color=_rail_hi)
+        for k in range(-8, 9):
+            b.add_box(xr, k * 2.2, 1.04, 0.045, 0.045, 0.60, _rail)
+    for ax in (-13.2, -4.4, 4.4, 13.2):
+        for t in range(5):
+            y_face = 13.0 + t * 1.55 - 0.04
+            z_top = 1.15 + t * 0.72
+            b.add_box(ax, y_face, z_top - 0.15, 0.86, 0.06, 0.055,
+                      QColor("#48688a"), top_color=QColor("#9cb9d8"))
+    # charpente de toit
+    b.add_box(0, 21.55, 10.68, 47.0, 0.34, 0.20, QColor("#0c192b"),
+              top_color=QColor("#1e3857"), side_color=QColor("#081220"))
+    for x_truss in (-16.0, -8.0, 0.0, 8.0, 16.0):
+        b.add_box(x_truss, 21.55, 10.55, 0.20, 0.44, 0.34,
+                  QColor("#19324f"), top_color=QColor("#31557c"))
+    for _sgn in (-1, 1):
+        b.add_box(_sgn * 24.2, 21.55, 10.20, 0.42, 0.58, 1.05,
+                  QColor("#0e1c30"), top_color=QColor("#2a4a6c"))
+    # poteaux, bannières verticales et bandeaux lumineux sur les murs latéraux
+    for _sgn in (-1, 1):
+        _side_col = v1 if _sgn < 0 else v2
+        for yy in (-18.4, -13.6, 13.6, 18.4):
+            xcol = _sgn * 31.25
+            b.add_box(xcol, yy, 7.55, 0.30, 0.30, 5.4, QColor("#0e1b2d"),
+                      top_color=QColor("#1c3452"), side_color=QColor("#08111e"))
+            b.add_box(xcol - _sgn * 0.17, yy, 7.55, 0.05, 0.06, 5.0,
+                      _mix(_side_col, "#ffffff", 0.26))
+            b.add_box(xcol, yy, 10.28, 0.38, 0.38, 0.15, QColor("#112137"),
+                      top_color=QColor("#325377"))
+        for yy, col in ((-15.8, _mix(v2, "#08111f", 0.25)), (15.8, _mix(v1, "#08111f", 0.25))):
+            xf = _sgn * 31.48
+            b.add_quad((xf, yy - 0.80, 5.65), (xf, yy + 0.80, 5.65),
+                       (xf, yy + 0.80, 8.55), (xf, yy - 0.80, 8.55), col, (-_sgn, 0, 0))
+            b.add_quad((xf - _sgn * 0.01, yy - 0.30, 5.80), (xf - _sgn * 0.01, yy + 0.30, 5.80),
+                       (xf - _sgn * 0.01, yy + 0.30, 8.40), (xf - _sgn * 0.01, yy - 0.30, 8.40),
+                       _mix(col, "#ffffff", 0.35), (-_sgn, 0, 0))
+            b.add_box(xf, yy, 8.58, 0.06, 1.72, 0.09, accent, top_color=QColor("#fff1c2"))
+            b.add_box(xf, yy, 5.62, 0.06, 1.72, 0.09, accent, top_color=QColor("#fff1c2"))
     # Spectateurs détaillés : densité pilotée par l'affluence attendue
     crowd_fill = _model_fill(model)
     for sp in _crowd_layout(v1, v2, crowd_fill):
         _add_spectator(b, sp["x"], sp["y"], sp["z"], sp["shirt"], sp["skin"], sp["hair"],
-                       sp["scale"], sp["standing"], sp["arms_up"])
+                       sp["scale"], sp["standing"], sp["arms_up"], sp.get("scarf"))
     # Drapeaux supporters dans la tribune basse (côté caméra)
     for fx, fy, fz, fc in ((-11.5, -14.3, 2.55, v1), (10.3, -15.7, 2.35, v2),
                             (-4.0, -17.1, 2.65, v2), (14.6, -14.3, 2.45, v1),
@@ -887,66 +1070,155 @@ def _build_static_mesh(model):
             skin = QColor(_CROWD_SKINS[k % 4])
             hair = QColor(_CROWD_HAIRS[k % 4])
             _add_spectator(b, sx, -12.66, 0.70, shirt, skin, hair, 1.0, False, False)
+        b.add_box(xbench, -13.29, 0.24, 6.6, 0.07, 0.36, _mix(team_col, "#0a1524", 0.42),
+                  top_color=_mix(team_col, "#ffffff", 0.22), side_color=_mix(team_col, "#0a1524", 0.62))
+        for px in (xbench - 3.28, xbench + 3.28):
+            b.add_box(px, -12.55, 0.86, 0.07, 0.07, 1.62, QColor("#233d58"),
+                      top_color=QColor("#5d84a8"))
         _add_spectator(b, xbench + 3.30, -12.42, 0.0,
                        _mix(team_col, "#0b1220", 0.36),
                        QColor("#d79b62"), QColor("#2b1d14"), 1.04, True, False)
     return b
 
 
-def _add_player(builder, shadow_builder, model, side, ent, index, now, palette, skin):
-    """Joueur low-poly articulé : torse galbé avec bande de club, short, bras
-    avec manches et avant-bras, jambes avec genoux, chaussettes et crampons,
-    tête avec chevelure. S'anime en course, en frappe, en célébration et en
-    plongeon pour le gardien."""
-    try:
-        ux, uy = float(ent["pos"][0]), float(ent["pos"][1])
-    except Exception:
-        return None
+def _add_player(builder, shadow_builder, model, side, ent, index, now, palette, skin,
+                pose=None):
+    """Joueur articulé et modulé : morphologie selon le poste et le niveau
+    (pivot puissant, ailier vif, gardien avec gants), maillot du club, short,
+    chaussettes, crampons, brassard du capitaine, couleur de crampons selon
+    le niveau, animation course/frappe/plongeon/célébration et respiration à
+    l'arrêt. Normales lissées pour un rendu sans facettes.
+
+    `pose` (optionnel) = (ux, uy, vx, vy) échantillonnés à l'instant de rendu
+    par le modèle (interpolation/antidatage) ; sinon la position brute de
+    l'entité est utilisée."""
+    if pose is not None:
+        try:
+            ux, uy, pvx, pvy = pose
+            ux = float(ux); uy = float(uy)
+            pvx = float(pvx); pvy = float(pvy)
+        except Exception:
+            pose = None
+    if pose is None:
+        try:
+            ux, uy = float(ent["pos"][0]), float(ent["pos"][1])
+        except Exception:
+            return None
+        pvx = float(ent.get("vx", 0.0) or 0.0)
+        pvy = float(ent.get("vy", 0.0) or 0.0)
     x = (ux - 0.5) * 40.0
     y = (uy - 0.5) * 20.0
-    vx = float(ent.get("vx", 0.0) or 0.0) * 40.0
-    vy = float(ent.get("vy", 0.0) or 0.0) * 20.0
+    vx = pvx * 40.0
+    vy = pvy * 20.0
     speed = math.hypot(vx, vy)
-    moving = speed > 0.35
-    if moving:
-        fx, fy = vx / speed, vy / speed
-    else:
-        fx, fy = None, None
+    run_intensity = max(0.0, min(1.0, float(ent.get("run_intensity", 0.0) or 0.0)))
+    moving = speed > 0.22 or run_intensity > 0.07
+    face_angle = ent.get("face_angle")
+    if face_angle is not None:
         try:
-            bx = (float(model._ball["pos"][0]) - 0.5) * 40.0
-            by = (float(model._ball["pos"][1]) - 0.5) * 20.0
-            dx, dy = bx - x, by - y
-            dl = math.hypot(dx, dy)
-            if dl > 0.05:
-                fx, fy = dx / dl, dy / dl
+            fa = float(face_angle)
+            fx, fy = math.cos(fa), math.sin(fa)
         except Exception:
-            fx = None
-        if fx is None:
-            right_attack = model._side_attacks_right(side)
-            fx, fy = (1.0, 0.0) if right_attack else (-1.0, 0.0)
+            face_angle = None
+    if face_angle is None:
+        if moving and speed > 0.22:
+            fx, fy = vx / speed, vy / speed
+        else:
+            fx, fy = None, None
+            try:
+                bx = (float(model._ball["pos"][0]) - 0.5) * 40.0
+                by = (float(model._ball["pos"][1]) - 0.5) * 20.0
+                dx, dy = bx - x, by - y
+                dl = math.hypot(dx, dy)
+                if dl > 0.05:
+                    fx, fy = dx / dl, dy / dl
+            except Exception:
+                fx = None
+            if fx is None:
+                right_attack = model._side_attacks_right(side)
+                fx, fy = (1.0, 0.0) if right_attack else (-1.0, 0.0)
     rx, ry = -fy, fx
     gk = bool(ent.get("gk"))
     primary, shorts, trim = palette
+    role = str(ent.get("role") or "")
+    attrs = ent.get("attrs") or {}
+    try:
+        energy = max(0.45, min(1.0, float(ent.get("energy", 1.0) or 1.0)))
+    except Exception:
+        energy = 1.0
+    height = 1.0; build = 1.0
+    if role == "Pivot":
+        height, build = 1.045, 1.085
+    elif role == "Ailier":
+        height, build = 0.975, 0.925
+    elif role == "Gardien":
+        height, build = 1.035, 1.055
+    elif role == "Défenseur":
+        height, build = 1.020, 1.040
+    try:
+        speed_attr = float(attrs.get("speed", 55) or 55)
+        fin_attr = float(attrs.get("finishing", 55) or 55)
+        drb_attr = float(attrs.get("dribble", 55) or 55)
+    except Exception:
+        speed_attr = fin_attr = drb_attr = 55.0
+    star = (speed_attr + fin_attr + drb_attr) / 300.0
     if gk:
-        jersey = QColor("#ffd36e")
-        shorts = QColor("#1a2334")
-        trim = QColor("#fff3c9")
+        jersey = QColor("#ffd36e"); shorts = QColor("#1a2334"); trim = QColor("#fff3c9")
+        sock_col = QColor("#fff0c2"); shoe_col = QColor("#f4f8ff")
     else:
         jersey = primary
-    cycle = now * 9.5 + index * 1.7 + (0.0 if side == "h" else 1.4)
-    run_amt = min(1.0, speed / 3.4)
+        sock_col = _mix(jersey, "#ffffff", 0.42)
+        shoe_col = (QColor("#ffd166") if star > 0.76 else (QColor("#ff6b6b") if star > 0.69 else QColor("#0b111b")))
+    captain = bool((not gk) and index == 1)
+    phase_base = ent.get("run_phase")
+    if phase_base is not None:
+        try:
+            cycle = float(phase_base) + index * 0.62 + (0.0 if side == "h" else 0.9)
+        except Exception:
+            cycle = now * (7.6 + min(4.2, speed * 1.35)) + index * 1.7
+    else:
+        cycle = now * (7.6 + min(4.2, speed * 1.35)) + index * 1.7 + (0.0 if side == "h" else 1.4)
+    idle = math.sin(now * 2.05 + index * 1.9 + (0.0 if side == "h" else 1.2))
+    if phase_base is not None:
+        speed_level = max(run_intensity, min(1.0, speed / 7.2))
+    else:
+        speed_level = min(1.0, speed / 3.1)
+    run_amt = (speed_level * (0.70 + 0.30 * energy)) if moving else 0.0
+    turn_lean = max(-0.36, min(0.36, float(ent.get("turn_lean", 0.0) or 0.0)))
     stride = math.sin(cycle) * run_amt
-    bob = abs(math.sin(cycle)) * 0.032 * min(1.0, speed / 3.0)
+    bob = abs(math.sin(cycle)) * 0.030 * speed_level * (0.75 + 0.25 * energy)
+    if not moving:
+        bob += abs(idle) * 0.008 + 0.004 * math.sin(now * 1.25 + index)
     celebrating = bool(model._celebrate and model._celebrate.get("side") == side
                        and model._celebrate.get("until", 0.0) > now)
     if celebrating:
-        bob += 0.10 + 0.06 * abs(math.sin(now * 9.0 + index))
+        bob += 0.10 + 0.07 * abs(math.sin(now * 9.0 + index))
     strike = getattr(model, "_strike_anim", None)
     kicking = bool(strike and strike[1] is ent and now < strike[2])
+    strike_kind = str(strike[3]) if (strike and len(strike) > 3) else "shot"
+    duel = getattr(model, "_duel", None)
+    dueling = bool(duel and now < float(duel.get("until", 0.0) or 0.0)
+                   and duel.get("ent") is ent and not gk)
+    duel_opp = bool(duel and now < float(duel.get("until", 0.0) or 0.0)
+                    and duel.get("opp") is ent and not gk)
+    rfx = getattr(model, "_receive_fx", None)
+    receiving = bool(rfx and rfx.get("ent") is ent and not gk
+                     and float(rfx.get("at", 1e9)) - 0.10 <= now <= float(rfx.get("until", 0.0)) + 0.16)
+    control_at = float(ent.get("control_at", 0.0) or 0.0)
+    controlling = bool(control_at and 0.0 <= now - control_at < 0.42)
+    if controlling:
+        receiving = True
+    crouch = 0.0
+    if dueling:
+        crouch = 0.24
+    elif duel_opp:
+        crouch = 0.17
+    elif receiving:
+        _recv_at = float(rfx.get("at", control_at or now)) if rfx else (control_at or now)
+        crouch = 0.14 + 0.05 * max(0.0, 1.0 - abs(now - _recv_at) / 0.30)
     dive = getattr(model, "_dive", None)
     diving = bool(dive and dive.get("ent") is ent and now < dive.get("until", 0.0))
-    dive_dir = 0.0
-    dive_angle = 0.0
+    dive_dir = 0.0; dive_angle = 0.0
     if diving:
         try:
             dive_y = (float(dive.get("y", 0.5)) - 0.5) * 20.0
@@ -955,100 +1227,239 @@ def _add_player(builder, shadow_builder, model, side, ent, index, now, palette, 
         dive_dir = 1.0 if dive_y >= y else -1.0
         total = max(0.2, 1.05 * float(getattr(model, "_pace_k", 1.0) or 1.0))
         prog = 1.0 - max(0.0, min(1.0, (float(dive.get("until", now)) - now) / total))
-        dive_angle = math.radians(16.0 + 58.0 * min(1.0, prog * 2.4))
+        dive_angle = math.radians(14.0 + 60.0 * min(1.0, prog * 2.4))
     base = 0.02
-    # ombre portée décalée selon la lumière
-    shadow_builder.add_disc(x + 0.06, y + 0.10, 0.055,
-                            0.34 + 0.12 * run_amt + (0.16 if diving else 0.0),
-                            QColor("#000000"), segments=12, alpha=0.30)
+    # double ombre portée (pénombre douce + cœur)
+    shadow_builder.add_disc(x + 0.08, y + 0.12, 0.050, 0.46 + 0.14 * run_amt,
+                            QColor("#000000"), segments=10, alpha=0.13)
+    shadow_builder.add_disc(x + 0.06, y + 0.10, 0.054, 0.30 + 0.10 * run_amt + (0.14 if diving else 0.0),
+                            QColor("#000000"), segments=12, alpha=0.26)
+    # halos au sol : contrôle de passe (receveur) et duel de récupération
+    try:
+        if dueling or duel_opp:
+            _pulse = 0.5 + 0.5 * math.sin(now * 17.0 + index)
+            _duel_col = QColor("#ffe2a0") if dueling else QColor("#ffd0c0")
+            shadow_builder.add_ring(x, y, 0.048, 0.43 + 0.10 * _pulse,
+                                    0.50 + 0.10 * _pulse, _duel_col,
+                                    segments=20, alpha=0.72 if dueling else 0.46)
+            shadow_builder.add_ring(x, y, 0.051, 0.63, 0.67, QColor("#fff8e8"),
+                                    segments=20, alpha=0.26)
+        elif receiving:
+            try:
+                _base_at = float(rfx.get("at", control_at or now)) if rfx else (control_at or now)
+                _age = max(0.0, now - (_base_at - 0.08))
+                _rp = min(1.0, _age / 0.55)
+                _rc = QColor(primary).lighter(145)
+                shadow_builder.add_ring(x, y, 0.047, 0.40 + 0.26 * _rp,
+                                        0.47 + 0.26 * _rp, _rc,
+                                        segments=20, alpha=0.70 * (1.0 - 0.75 * _rp))
+                shadow_builder.add_disc(x, y, 0.052, 0.36, _rc, segments=14, alpha=0.11)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    lean = (0.0 if diving else max(0.0, (0.20 + 0.04 * run_amt) * run_amt * (1.0 if moving else 0.0)))
 
     def A(rc, zc):
-        lx = x + rx * rc
-        ly = y + ry * rc
-        lz = base + zc + bob
+        lx = x + rx * rc * build
+        ly = y + ry * rc * build
+        if not diving:
+            lf = max(0.0, zc - 0.60) * lean
+            lx += fx * lf; ly += fy * lf
+            if zc > 0.24:
+                # balancement du buste en course + inclinaison dans les virages
+                _sway = math.sin(cycle + 0.65) * 0.024 * run_amt + turn_lean * zc * 0.14
+                lx += rx * _sway * build; ly += ry * _sway * build
+        lz = base + (zc - max(0.0, zc - 0.18) * crouch) * height + bob
         if diving and dive_angle > 0.001:
-            lz = base + math.cos(dive_angle) * zc + bob
-            ly += math.sin(dive_angle) * zc * dive_dir
+            lz = base + math.cos(dive_angle) * zc * height + bob
+            ly += math.sin(dive_angle) * zc * height * dive_dir
         return lx, ly, lz
 
     def P(rc, fc, zc):
         lx, ly, lz = A(rc, zc)
-        return lx + fx * fc, ly + fy * fc, lz
+        return lx + fx * fc * build, ly + fy * fc * build, lz
 
-    sock_col = _mix(jersey, "#ffffff", 0.38) if not gk else QColor("#fff0c2")
-    shoe_col = QColor("#0b111b")
-    # jambes : cuisse, short, genou, tibia, chaussette, crampon
+    # jambes : cuisse, short, tibia, chaussette (bande du club), crampon
     for sign in (-1.0, 1.0):
         if diving:
-            hip = A(sign * 0.11, 0.62)
-            knee = A(sign * 0.11, 0.34)
-            foot = A(sign * 0.11, 0.06)
+            hip = A(sign * 0.11, 0.62); knee = A(sign * 0.11, 0.35); foot = A(sign * 0.11, 0.06)
             sock_top = A(sign * 0.11, 0.22)
         elif kicking and sign > 0:
-            hip = A(0.13, 0.65)
-            knee = P(0.13, 0.22, 0.42)
-            foot = P(0.14, 0.50, 0.24)
-            sock_top = (knee[0] * 0.45 + foot[0] * 0.55,
-                        knee[1] * 0.45 + foot[1] * 0.55,
-                        knee[2] * 0.45 + foot[2] * 0.55)
+            if strike_kind == "pass":
+                # passe : petit mouvement latéral du pied, appui stable
+                hip = A(0.135, 0.64); knee = P(0.145, 0.16, 0.40); foot = P(0.15, 0.35, 0.21)
+            else:
+                hip = A(0.13, 0.65); knee = P(0.13, 0.24, 0.42); foot = P(0.14, 0.54, 0.22)
+            sock_top = (knee[0] * 0.42 + foot[0] * 0.58, knee[1] * 0.42 + foot[1] * 0.58,
+                        knee[2] * 0.42 + foot[2] * 0.58)
+        elif dueling or duel_opp:
+            # duel de récupération : appuis fléchis, jambe avant qui attaque le ballon
+            _reach = 0.19 if dueling else 0.12
+            if sign > 0:
+                hip = A(sign * 0.155, 0.60)
+                knee = P(sign * 0.16, _reach * 0.58, 0.35)
+                foot = P(sign * 0.16, _reach, 0.075)
+            else:
+                hip = A(sign * 0.155, 0.60)
+                knee = A(sign * 0.16, 0.34)
+                foot = P(sign * 0.16, -0.05, 0.06)
+            sock_top = (knee[0] + (foot[0] - knee[0]) * 0.48,
+                        knee[1] + (foot[1] - knee[1]) * 0.48,
+                        knee[2] + (foot[2] - knee[2]) * 0.48)
+        elif receiving and sign > 0:
+            # contrôle : pied qui amortit le ballon, genou souple
+            hip = A(0.14, 0.63); knee = P(0.145, 0.12, 0.37); foot = P(0.15, 0.19, 0.095)
+            sock_top = (knee[0] + (foot[0] - knee[0]) * 0.48,
+                        knee[1] + (foot[1] - knee[1]) * 0.48,
+                        knee[2] + (foot[2] - knee[2]) * 0.48)
         else:
             sw = stride * sign
-            lift = max(0.0, sw) * 0.11 * run_amt
+            if not moving:
+                sw += idle * sign * 0.075
+            lift = max(0.0, sw) * 0.105 * max(run_amt, 0.30 if not moving else 0.0)
             hip = A(sign * 0.125, 0.65)
-            knee = P(sign * 0.135, sw * 0.14, 0.36 + lift * 0.60)
-            foot = P(sign * 0.14, sw * 0.30, 0.06 + lift)
-            sock_top = (knee[0] + (foot[0] - knee[0]) * 0.46,
-                        knee[1] + (foot[1] - knee[1]) * 0.46,
-                        knee[2] + (foot[2] - knee[2]) * 0.46)
-        builder.add_limb(hip, knee, 0.086, 0.068, skin, segments=4, cap=True)
-        builder.add_limb(A(sign * 0.12, 0.66), A(sign * 0.135, 0.47),
-                         0.095, 0.082, shorts, segments=4, cap=False)
-        builder.add_limb(knee, foot, 0.066, 0.050, skin, segments=4, cap=True)
-        builder.add_limb(sock_top, foot, 0.062, 0.052, sock_col, segments=3, cap=False)
-        toe = (foot[0] + fx * 0.14, foot[1] + fy * 0.14, max(0.025, foot[2] - 0.012))
-        builder.add_limb(foot, toe, 0.064, 0.044, shoe_col, segments=3, cap=True)
-    # short et ceinture
-    builder.add_limb(A(0.0, 0.42), A(0.0, 0.70), 0.245, 0.255, shorts, segments=6, cap=True)
-    builder.add_limb(A(0.0, 0.68), A(0.0, 0.72), 0.255, 0.258,
+            knee = P(sign * 0.135, sw * 0.15, 0.36 + lift * 0.62)
+            foot = P(sign * 0.14, sw * 0.32, 0.06 + lift)
+            sock_top = (knee[0] + (foot[0] - knee[0]) * 0.48,
+                        knee[1] + (foot[1] - knee[1]) * 0.48,
+                        knee[2] + (foot[2] - knee[2]) * 0.48)
+        builder.add_limb(hip, knee, 0.080 * build, 0.064 * build, skin, segments=5, cap=True)
+        builder.add_limb(A(sign * 0.122, 0.67), A(sign * 0.138, 0.45), 0.096 * build, 0.082 * build,
+                         shorts, segments=5, cap=False)
+        builder.add_limb(knee, foot, 0.061 * build, 0.047 * build, skin, segments=4, cap=True)
+        builder.add_limb(sock_top, foot, 0.058 * build, 0.049 * build, sock_col, segments=4, cap=False)
+        band_top = (sock_top[0] + (foot[0] - sock_top[0]) * 0.12,
+                    sock_top[1] + (foot[1] - sock_top[1]) * 0.12,
+                    sock_top[2] + (foot[2] - sock_top[2]) * 0.12)
+        band_bot = (sock_top[0] + (foot[0] - sock_top[0]) * 0.24,
+                    sock_top[1] + (foot[1] - sock_top[1]) * 0.24,
+                    sock_top[2] + (foot[2] - sock_top[2]) * 0.24)
+        builder.add_limb(band_top, band_bot, 0.060 * build, 0.057 * build,
+                         trim if not gk else QColor("#ffffff"), segments=4, cap=False)
+        toe = (foot[0] + fx * 0.15, foot[1] + fy * 0.15, max(0.025, foot[2] - 0.010))
+        builder.add_limb(foot, toe, 0.060 * build, 0.042 * build, shoe_col, segments=3, cap=True)
+        heel = (foot[0] - fx * 0.02, foot[1] - fy * 0.02, max(0.018, foot[2] - 0.032))
+        builder.add_limb(heel, toe, 0.044 * build, 0.032 * build,
+                         QColor("#eef2f8") if not gk else QColor("#1a2434"), segments=3, cap=False)
+    # bassin / short / ceinture
+    builder.add_limb(A(0.0, 0.40), A(0.0, 0.70), 0.238 * build, 0.250 * build, shorts, segments=6, cap=True)
+    if not gk:
+        builder.add_limb(A(0.0, 0.46), A(0.0, 0.55), 0.246 * build, 0.248 * build,
+                         _mix(shorts, trim, 0.55), segments=6, cap=False)
+    builder.add_limb(A(0.0, 0.675), A(0.0, 0.725), 0.252 * build, 0.256 * build,
                      trim if not gk else QColor("#fff0c2"), segments=6, cap=False)
-    # torse galbé (maillot) et bande de poitrine du club
-    builder.add_limb(A(0.0, 0.68), A(0.0, 1.22), 0.235, 0.285, jersey, segments=6, cap=True)
-    builder.add_limb(A(0.0, 1.00), A(0.0, 1.09), 0.270, 0.278,
+    # torse : taille, poitrine galbée, bande club, col
+    builder.add_limb(A(0.0, 0.69), A(0.0, 0.95), 0.232 * build, 0.258 * build, jersey, segments=6, cap=True)
+    builder.add_limb(A(0.0, 0.93), A(0.0, 1.215), 0.258 * build, 0.292 * build, jersey, segments=6, cap=True)
+    builder.add_limb(A(0.0, 1.00), A(0.0, 1.085), 0.274 * build, 0.286 * build,
                      trim if not gk else QColor("#fff0c2"), segments=6, cap=False)
-    # bras : manche maillot, avant-bras et main (gants clairs pour le gardien)
+    builder.add_limb(A(0.0, 1.215), A(0.0, 1.265), 0.078 * build, 0.068 * build,
+                     trim if not gk else QColor("#fff0c2"), segments=5, cap=False)
+    # manches / bras / mains (gants du gardien, brassard du capitaine)
     for sign in (-1.0, 1.0):
-        shoulder = A(sign * 0.285, 1.16)
+        shoulder = A(sign * 0.280, 1.165)
         if celebrating:
-            hand = P(sign * 0.44, 0.04, 1.70)
+            hand = P(sign * 0.44, 0.05, 1.72)
         elif diving:
-            hand = A(sign * 0.42, 1.38)
+            hand = A(sign * 0.44, 1.40)
+        elif dueling:
+            hand = P(sign * 0.45, 0.18 if sign > 0 else 0.08, 0.86)
+        elif duel_opp:
+            hand = P(sign * 0.43, 0.08, 0.94)
         elif kicking:
-            hand = P(sign * 0.36, -sign * 0.18, 0.88)
+            if strike_kind == "pass":
+                hand = P(sign * 0.38, -sign * 0.10, 0.96)
+            else:
+                hand = P(sign * 0.36, -sign * 0.20, 0.88)
+        elif receiving:
+            hand = P(sign * 0.40, 0.12, 0.86 + 0.04 * math.sin(now * 10.0 + index))
+        elif gk and not moving:
+            hand = P(sign * 0.47, 0.10, 0.84 + 0.05 * idle * sign)
         else:
             asw = -stride * sign
-            hand = P(sign * 0.35, asw * 0.20, 0.80 + max(0.0, asw) * 0.08)
-        elbow = ((shoulder[0] + hand[0]) * 0.5 + rx * sign * 0.045,
-                 (shoulder[1] + hand[1]) * 0.5 + ry * sign * 0.045,
+            if not moving:
+                asw += idle * sign * 0.09
+            hand = P(sign * 0.35, asw * (0.24 + 0.06 * run_amt), 0.78 + max(0.0, asw) * 0.11)
+        elbow = ((shoulder[0] + hand[0]) * 0.5 + rx * sign * 0.045 * build,
+                 (shoulder[1] + hand[1]) * 0.5 + ry * sign * 0.045 * build,
                  (shoulder[2] + hand[2]) * 0.5 - 0.02)
-        builder.add_limb(shoulder, elbow, 0.078, 0.062, jersey, segments=4, cap=True)
-        builder.add_limb(elbow, hand, 0.058, 0.047, skin, segments=4, cap=True)
+        sleeve_end = (shoulder[0] + (elbow[0] - shoulder[0]) * (0.78 if gk else 0.46),
+                      shoulder[1] + (elbow[1] - shoulder[1]) * (0.78 if gk else 0.46),
+                      shoulder[2] + (elbow[2] - shoulder[2]) * (0.78 if gk else 0.46))
+        builder.add_limb(shoulder, sleeve_end, 0.075 * build, 0.060 * build, jersey, segments=5, cap=True)
+        builder.add_limb(sleeve_end, elbow, 0.056 * build, 0.049 * build,
+                         jersey if gk else skin, segments=4, cap=True)
+        builder.add_limb(elbow, hand, 0.047 * build, 0.039 * build, skin, segments=4, cap=True)
+        if captain and sign > 0:
+            armband0 = (sleeve_end[0] + (elbow[0] - sleeve_end[0]) * 0.10,
+                        sleeve_end[1] + (elbow[1] - sleeve_end[1]) * 0.10,
+                        sleeve_end[2] + (elbow[2] - sleeve_end[2]) * 0.10)
+            armband1 = (sleeve_end[0] + (elbow[0] - sleeve_end[0]) * 0.34,
+                        sleeve_end[1] + (elbow[1] - sleeve_end[1]) * 0.34,
+                        sleeve_end[2] + (elbow[2] - sleeve_end[2]) * 0.34)
+            builder.add_limb(armband0, armband1, 0.060 * build, 0.057 * build,
+                             QColor("#ffd166"), segments=5, cap=False)
         if gk:
-            builder.add_sphere(hand[0], hand[1], hand[2], 0.068, QColor("#fff0c2"),
-                               segments=4, rings=2)
-    # cou, tête et chevelure
-    builder.add_limb(A(0.0, 1.22), A(0.0, 1.33), 0.070, 0.066, skin,
-                     segments=4, cap=False)
-    head = A(0.0, 1.47)
-    builder.add_sphere(head[0], head[1], head[2], 0.150, skin, segments=6, rings=4)
+            builder.add_sphere(hand[0], hand[1], hand[2], 0.072, QColor("#fff0c2"), segments=6, rings=4)
+        else:
+            builder.add_sphere(hand[0], hand[1], hand[2], 0.043, skin, segments=4, rings=2)
+    # cou, tête, oreilles, chevelure
+    builder.add_limb(A(0.0, 1.25), A(0.0, 1.35), 0.065, 0.060, skin, segments=5, cap=False)
+    head = A(0.0, 1.475)
+    builder.add_sphere(head[0], head[1], head[2], 0.146, skin, segments=8, rings=6)
+    for sign in (-1.0, 1.0):
+        ear = A(sign * 0.143, 1.475)
+        builder.add_sphere(ear[0], ear[1], ear[2], 0.030, skin, segments=4, rings=3)
     hair = A(0.0, 1.535)
-    builder.add_sphere(hair[0] - fx * 0.022, hair[1] - fy * 0.022, hair[2], 0.142,
-                       _hair_color(index, side), segments=6, rings=2)
+    hair_col = _hair_color(index, side)
+    builder.add_sphere(hair[0] - fx * 0.020, hair[1] - fy * 0.020, hair[2], 0.148,
+                       hair_col, segments=8, rings=4)
+    fringe = P(0.0, 0.085, 1.575)
+    builder.add_sphere(fringe[0], fringe[1], fringe[2], 0.072, hair_col, segments=5, rings=3)
     return x, y, gk, primary
 
 
-def _build_dynamic_mesh(model, now, palette_cache):
+def _add_light_beam(builder, x, y, z, tx, ty, color, alpha=0.04, spread=2.6):
+    """Faisceau volumétrique stylisé d'un projecteur vers le parquet."""
+    col = QColor(color)
+    apex = (x, y, z)
+    corners = [(tx + spread * math.cos(a), ty + spread * math.sin(a), 0.045)
+               for a in (0.0, math.pi / 2.0, math.pi, 3.0 * math.pi / 2.0)]
+    for i in range(4):
+        builder.add_tri(apex, corners[i], corners[(i + 1) % 4], col, None, alpha)
+    core = spread * 0.42
+    corners2 = [(tx + core * math.cos(a), ty + core * math.sin(a), 0.045)
+                for a in (0.0, math.pi / 2.0, math.pi, 3.0 * math.pi / 2.0)]
+    for i in range(4):
+        builder.add_tri(apex, corners2[i], corners2[(i + 1) % 4], col.lighter(115), None, alpha * 1.45)
+
+
+def _build_dynamic_mesh(model, now, palette_cache, detail=1.0, poses=None):
     opaque = _MeshBuilder()
     trans = _MeshBuilder()
+    try:
+        d = max(0.45, min(1.0, float(detail)))
+    except Exception:
+        d = 1.0
+    if d < 0.999:
+        opaque.detail = d
+        trans.detail = d
+    # Positions échantillonnées à l'instant de rendu (interpolation temporelle) :
+    # aucune écriture dans le modèle ni dans match_state.
+    if poses is None:
+        poses = {}
+        sample_pt = getattr(model, "sample_entity", None)
+        if sample_pt is not None:
+            for _side in ("h", "a"):
+                for _ent in (model._teams.get(_side) or []):
+                    try:
+                        poses[id(_ent)] = sample_pt(_ent, now)
+                    except Exception:
+                        pass
+    else:
+        poses = dict(poses)
     home = QColor((model._colors or {}).get("h", "#2f6fed"))
     away = QColor((model._colors or {}).get("a", "#f0a34e"))
     if not home.isValid(): home = QColor("#2f6fed")
@@ -1059,17 +1470,147 @@ def _build_dynamic_mesh(model, now, palette_cache):
             side, actor = model._action_actor[0], model._action_actor[1]
             for ent in model._teams.get(side, []):
                 if ent is actor and ent.get("shown"):
-                    ax = (ent["pos"][0] - 0.5) * 40.0
-                    ay = (ent["pos"][1] - 0.5) * 20.0
-                    trans.add_ring(ax, ay, 0.065, 0.48, 0.60, QColor("#ffd166"), segments=20, alpha=0.85)
+                    _p = poses.get(id(ent))
+                    _ux, _uy = (_p[0], _p[1]) if _p else (ent["pos"][0], ent["pos"][1])
+                    ax = (_ux - 0.5) * 40.0
+                    ay = (_uy - 0.5) * 20.0
+                    trans.add_ring(ax, ay, 0.065, 0.48, 0.62, QColor("#ffd166"), segments=20, alpha=0.90)
+                    trans.add_ring(ax, ay, 0.062, 0.68, 0.74, QColor("#ffe8a8"), segments=22, alpha=0.32)
         poss = getattr(model, "_possession", None)
         if poss in ("h", "a"):
             holder = model._carrier_entity(poss)
             if holder and holder.get("shown"):
-                hx = (holder["pos"][0] - 0.5) * 40.0
-                hy = (holder["pos"][1] - 0.5) * 20.0
+                _hp = poses.get(id(holder))
+                _hux, _huy = ((_hp[0], _hp[1]) if _hp
+                              else (holder["pos"][0], holder["pos"][1]))
+                hx = (_hux - 0.5) * 40.0
+                hy = (_huy - 0.5) * 20.0
                 col = QColor(model._colors.get(poss, "#ffffff"))
-                trans.add_ring(hx, hy, 0.06, 0.40, 0.48, col.lighter(125), segments=18, alpha=0.55)
+                trans.add_ring(hx, hy, 0.06, 0.40, 0.47, col.lighter(125), segments=18, alpha=0.62)
+                trans.add_ring(hx, hy, 0.058, 0.55, 0.61, col.lighter(150), segments=20, alpha=0.26)
+                trans.add_disc(hx, hy, 0.052, 0.34, col, segments=16, alpha=0.12)
+    except Exception:
+        pass
+    # effets de passe (tracé au sol) et de récupération (anneau de duel)
+    try:
+        _pfx = getattr(model, "_pass_fx", None)
+        if _pfx and now < float(_pfx.get("until", 0.0) or 0.0):
+            _frm = _pfx.get("from") or (0.5, 0.5)
+            _to = _pfx.get("to") or (0.5, 0.5)
+            _x0 = (float(_frm[0]) - 0.5) * 40.0; _y0 = (float(_frm[1]) - 0.5) * 20.0
+            _x1 = (float(_to[0]) - 0.5) * 40.0; _y1 = (float(_to[1]) - 0.5) * 20.0
+            _dx = _x1 - _x0; _dy = _y1 - _y0; _dist = math.hypot(_dx, _dy)
+            if _dist > 0.35:
+                _ux, _uy = _dx / _dist, _dy / _dist
+                _px, _py = -_uy, _ux
+                _start = float(_pfx.get("started", now) or now)
+                _until = float(_pfx.get("until", now + 0.4) or now + 0.4)
+                _life = max(0.0, min(1.0, (_until - now) / max(0.08, _until - _start)))
+                _pcol = QColor((model._colors or {}).get(_pfx.get("side"), "#ffffff")).lighter(155)
+                _segs = max(3, int(round(7 * max(0.55, d))))
+                _half_w = 0.045
+                _dash_phase = (now * 1.7) % 1.0
+                for _k in range(_segs):
+                    _t0 = (_k + 0.10 + _dash_phase * 0.25) / _segs
+                    _t1 = _t0 + 0.52 / _segs
+                    if _t0 > 0.90:
+                        break
+                    _t1 = min(0.94, _t1)
+                    _ax = _x0 + _dx * _t0; _ay = _y0 + _dy * _t0
+                    _bx = _x0 + _dx * _t1; _by = _y0 + _dy * _t1
+                    trans.add_quad((_ax - _px * _half_w, _ay - _py * _half_w, 0.060),
+                                   (_ax + _px * _half_w, _ay + _py * _half_w, 0.060),
+                                   (_bx + _px * _half_w, _by + _py * _half_w, 0.060),
+                                   (_bx - _px * _half_w, _by - _py * _half_w, 0.060),
+                                   _pcol, (0.0, 0.0, 1.0), alpha=0.34 * _life)
+                # pointe de flèche vers le point de chute
+                _tx = _x0 + _dx * 0.92; _ty = _y0 + _dy * 0.92
+                _hx = _tx + _ux * 0.42; _hy = _ty + _uy * 0.42
+                trans.add_tri((_hx, _hy, 0.061),
+                              (_tx - _px * 0.22, _ty - _py * 0.22, 0.061),
+                              (_tx + _px * 0.22, _ty + _py * 0.22, 0.061),
+                              _pcol, (0.0, 0.0, 1.0), alpha=0.40 * _life)
+        _duel = getattr(model, "_duel", None)
+        if _duel and now < float(_duel.get("until", 0.0) or 0.0):
+            _ent = _duel.get("ent")
+            if _ent is not None and _ent.get("shown"):
+                _dp = poses.get(id(_ent))
+                _dux, _duy = ((_dp[0], _dp[1]) if _dp else (_ent["pos"][0], _ent["pos"][1]))
+                _ax = (_dux - 0.5) * 40.0; _ay = (_duy - 0.5) * 20.0
+                _ds = float(_duel.get("started", now) or now)
+                _du = float(_duel.get("duration", 0.55) or 0.55)
+                _dq = max(0.0, min(1.0, (now - _ds) / max(0.1, _du)))
+                _rr = 0.58 + 0.44 * _dq
+                _da = 0.62 * (1.0 - 0.70 * _dq)
+                trans.add_ring(_ax, _ay, 0.066, _rr, _rr + 0.075, QColor("#ffe4a6"),
+                               segments=22, alpha=_da)
+                trans.add_ring(_ax, _ay, 0.064, _rr + 0.20, _rr + 0.235, QColor("#fff8e8"),
+                               segments=22, alpha=_da * 0.42)
+    except Exception:
+        pass
+    # faisceaux volumétriques des projecteurs de toit
+    try:
+        _th = _arena_theme(model, home, away)
+        _lv = int(_th.get("lighting", 1) or 1)
+        _beam_col = QColor("#fff0c8") if _lv >= 4 else QColor("#cfe4ff")
+        _ba = 0.022 + 0.005 * max(1, min(8, _lv))
+        for _k in range(6):
+            _x0 = -20.0 + 8.0 * _k
+            _pulse = 0.88 + 0.12 * math.sin(now * 0.85 + _k * 1.3)
+            _add_light_beam(trans, _x0, 21.15, 10.32, _x0 * 0.34, 4.6 + (0.6 if _k % 2 else -0.3),
+                            _beam_col, _ba * _pulse, spread=3.1)
+        if _lv >= 3:
+            for _sg in (-1, 1):
+                _pulse = 0.88 + 0.12 * math.sin(now * 0.72 + _sg * 1.7)
+                _add_light_beam(trans, _sg * 21.6, 9.2, 9.55, _sg * 8.4, 2.2,
+                                _beam_col, _ba * 0.82 * _pulse, spread=2.45)
+    except Exception:
+        pass
+    # ambiance de salle : liseré LED animé + éclairs d'appareils photo dans les tribunes
+    try:
+        _th = _arena_theme(model, home, away)
+        _lvl = int(_th.get("lighting", 1) or 1)
+        _lp = 0.5 + 0.5 * math.sin(now * 2.4)
+        _la = 0.085 + 0.055 * _lp
+        for _yb, _col in ((-11.55, away), (11.55, home)):
+            trans.add_quad((-20.4, _yb, 0.925), (20.4, _yb, 0.925),
+                           (20.4, _yb, 0.975), (-20.4, _yb, 0.975), _col, None, alpha=_la)
+        for _xb, _col in ((-22.05, home), (22.05, away)):
+            trans.add_quad((_xb, -10.4, 0.925), (_xb, 10.4, 0.925),
+                           (_xb, 10.4, 0.975), (_xb, -10.4, 0.975), _col, None, alpha=_la)
+    except Exception:
+        pass
+    try:
+        _fill = _model_fill(model)
+        if _fill > 0.12:
+            _lvl = int(_arena_theme(model, home, away).get("level", 1) or 1)
+            _nfl = 7 + min(7, _lvl)
+            if d < 0.999:
+                _nfl = max(3, int(round(_nfl * d)))
+            for _k in range(_nfl):
+                _t = now * 5.2 + _k * 2.317
+                _cell = int(_t)
+                _frac = _t - _cell
+                _h = ((_cell * 1103515245 + _k * 12345) >> 4) & 0xFFFF
+                if _frac >= 0.085 or ((_h % 5) != 0 and _frac >= 0.03):
+                    continue
+                _stand = (_h >> 3) % 3
+                if _stand == 0:
+                    _fx = -20.0 + ((_h >> 5) % 40)
+                    _fy = 13.5 + ((_h >> 9) % 7)
+                    _fz = 1.8 + ((_h >> 11) % 5) * 0.55
+                elif _stand == 1:
+                    _fx = -20.0 + ((_h >> 5) % 40)
+                    _fy = -14.2 - ((_h >> 9) % 3)
+                    _fz = 1.2 + ((_h >> 11) % 4) * 0.45
+                else:
+                    _sx = -1 if (_h % 2) else 1
+                    _fx = _sx * (24.0 + ((_h >> 5) % 6))
+                    _fy = -16.0 + ((_h >> 8) % 32)
+                    _fz = 1.4 + ((_h >> 12) % 5) * 0.5
+                _alpha = min(0.9, 0.80 * (1.0 - _frac / 0.085)) * max(0.45, min(1.0, _fill + 0.15))
+                trans.add_sphere(_fx, _fy, _fz, 0.105, QColor("#fff7e0"),
+                                 segments=4, rings=2, alpha=_alpha)
     except Exception:
         pass
     # joueurs
@@ -1088,7 +1629,8 @@ def _build_dynamic_mesh(model, now, palette_cache):
             off_slot = getattr(model, "_sent_off_slot", {}).get(side)
             if off_slot is not None and i == off_slot:
                 continue
-            _add_player(opaque, trans, model, side, ent, i, now, palette, _skin_color(ent, i, side))
+            _add_player(opaque, trans, model, side, ent, i, now, palette,
+                        _skin_color(ent, i, side), pose=poses.get(id(ent)))
     # arbitres sur les lignes de touche (suivent le ballon)
     try:
         for ri, (rx, ry) in enumerate(_referee_positions(model)):
@@ -1098,7 +1640,8 @@ def _build_dynamic_mesh(model, now, palette_cache):
     # célébration : supporters debout qui lèvent les bras + confettis
     try:
         flash = getattr(model, "_goal_flash", None)
-        goal_live = bool(flash and now < flash[1])
+        _reveal_at = float(getattr(model, "_goal_reveal_at", 0.0) or 0.0)
+        goal_live = bool(flash and now < flash[1] and now >= _reveal_at)
         crowd_fill = _model_fill(model)
         if goal_live:
             vtheme = _arena_theme(model, home, away)
@@ -1116,7 +1659,8 @@ def _build_dynamic_mesh(model, now, palette_cache):
                                     segments=3, cap=True)
             conf_cols = (home.lighter(145), away.lighter(145), QColor("#ffd166"),
                          QColor("#f8fbff"), QColor("#8fd8ff"), QColor("#ff9b7a"))
-            for i in range(44):
+            _nconf = 44 if d >= 0.999 else max(18, int(round(44 * d)))
+            for i in range(_nconf):
                 cx = -18.0 + 36.0 * ((i * 0.754877) % 1.0)
                 cy = -10.0 + 22.0 * ((i * 0.569840) % 1.0)
                 phase = (now * (0.45 + (i % 5) * 0.07) + i * 0.173) % 1.0
@@ -1132,14 +1676,72 @@ def _build_dynamic_mesh(model, now, palette_cache):
                               (cx + dx, cy - dy, cz + 0.02), c, (0, 0, 1), alpha=0.85)
     except Exception:
         pass
-    # ballon
+    # impact filet : petites étincelles au fond du but dès que le ballon entre
     try:
-        bx = (float(model._ball["pos"][0]) - 0.5) * 40.0
-        by = (float(model._ball["pos"][1]) - 0.5) * 20.0
-        bz_n = _clamp(float(model._ball.get("z", 0.0) or 0.0), 0.0, 0.8)
+        _flash = getattr(model, "_goal_flash", None)
+        if _flash and now < _flash[1]:
+            _gside, _guntil = _flash[0], _flash[1]
+            _gt = getattr(model, "_goal_target", None)
+            if _gt is not None:
+                _gx = 20.28 if float(_gt[0]) > 0.5 else -20.28
+                _gy = max(-1.25, min(1.25, (float(_gt[1]) - 0.5) * 20.0))
+            else:
+                _att_right = model._side_attacks_right(_gside)
+                _gx = 20.28 if _att_right else -20.28
+                _gy = max(-1.25, min(1.25, (float(model._ball["pos"][1]) - 0.5) * 20.0))
+            _pulse = 0.5 + 0.5 * math.sin(now * 17.0)
+            _net_col = QColor((model._colors or {}).get(_gside, "#ffffff")).lighter(160)
+            for _k in range(5):
+                _yy = _gy + (_k - 2) * 0.24
+                _zz = 0.35 + 1.25 * ((_k * 37) % 5) / 4.0
+                opaque.add_sphere(_gx, _yy, _zz, 0.045 + 0.025 * _pulse,
+                                  _net_col, segments=5, rings=3)
+    except Exception:
+        pass
+    # ballon (position interpolée + traînée de vitesse pour les frappes)
+    try:
+        sample_ball = getattr(model, "sample_ball", None)
+        if sample_ball is not None:
+            _bux, _buy, _bz_n, _bvx, _bvy = sample_ball(now)
+        else:
+            _bux = float(model._ball["pos"][0])
+            _buy = float(model._ball["pos"][1])
+            _bz_n = float(model._ball.get("z", 0.0) or 0.0)
+            _bvx = float(model._ball.get("vx", 0.0) or 0.0)
+            _bvy = float(model._ball.get("vy", 0.0) or 0.0)
+        bx = (float(_bux) - 0.5) * 40.0
+        by = (float(_buy) - 0.5) * 20.0
+        bz_n = _clamp(float(_bz_n or 0.0), 0.0, 0.8)
         bz = 0.20 + bz_n * 2.0
         trans.add_disc(bx, by, 0.05, 0.24 - bz_n * 0.05, QColor("#000000"), segments=10,
                        alpha=0.30 - bz_n * 0.12)
+        trans.add_ring(bx, by, 0.054, 0.27, 0.33, QColor("#e4f1ff"), segments=18,
+                       alpha=0.24 + 0.07 * math.sin(now * 6.5))
+        try:
+            _wvx = float(_bvx or 0.0) * 40.0
+            _wvy = float(_bvy or 0.0) * 20.0
+            _wspd = math.hypot(_wvx, _wvy)
+            if _wspd > 4.5:
+                _strength = min(1.0, (_wspd - 4.5) / 9.0)
+                _slen = min(2.1, 0.12 + _wspd * 0.045)
+                _dx = _wvx / _wspd
+                _dy = _wvy / _wspd
+                _px = -_dy
+                _py = _dx
+                _w0 = 0.055 * (0.6 + 0.4 * _strength)
+                _sx = bx - _dx * _slen
+                _sy = by - _dy * _slen
+                _sc = QColor("#e8f4ff")
+                trans.add_tri((bx + _px * _w0, by + _py * _w0, bz),
+                              (bx - _px * _w0, by - _py * _w0, bz),
+                              (_sx, _sy, bz - 0.02), _sc, (0.0, 0.0, 1.0),
+                              alpha=0.30 * _strength)
+                trans.add_tri((bx - _px * _w0, by - _py * _w0, bz),
+                              (bx + _px * _w0, by + _py * _w0, bz),
+                              (_sx, _sy, bz - 0.02), _sc, (0.0, 0.0, 1.0),
+                              alpha=0.16 * _strength)
+        except Exception:
+            pass
         for tx, ty, stamp in list(getattr(model, "_ball_trail", []) or []):
             age = now - stamp
             if age < 0 or age >= 0.40:
@@ -1148,8 +1750,9 @@ def _build_dynamic_mesh(model, now, palette_cache):
             txw = (tx - 0.5) * 40.0; tyw = (ty - 0.5) * 20.0
             trans.add_disc(txw, tyw, 0.07, 0.16 + 0.12 * life, QColor("#dbe9fa"),
                            segments=8, alpha=0.34 * life)
-        opaque.add_sphere(bx, by, bz, 0.22, QColor("#f8fbff"), segments=8, rings=5,
-                          panel_color=QColor("#1c2636"))
+        _roll = int((bx + by) * 0.85) % 2
+        opaque.add_sphere(bx, by, bz, 0.235, QColor("#f8fbff"), segments=12, rings=8,
+                          panel_color=QColor("#1a2433"), panel_phase=_roll)
     except Exception:
         pass
     return opaque, trans
@@ -1161,9 +1764,16 @@ class Pitch3DView(QOpenGLWidget):
     fallback_requested = Signal(str)
     frame_tick = Signal()
     camera_changed = Signal(str)
+    quality_changed = Signal(int)
 
-    CAMERAS = ("tactique", "bord", "but")
-    CAMERA_LABELS = {"tactique": "TACTIQUE", "bord": "BORD DE SALLE", "but": "DERRIÈRE LE BUT"}
+    CAMERAS = ("tactique", "tv", "but")
+    CAMERA_LABELS = {"tactique": "TACTIQUE", "tv": "TV", "but": "DERRIÈRE LE BUT"}
+    CAMERA_ALIASES = {
+        "bord": "tv", "bord de salle": "tv", "bord_de_salle": "tv",
+        "tactical": "tactique", "behind": "but", "derriere": "but",
+    }
+    CAMERA_TRANSITION_S = 0.85
+    MAX_SS_PIXELS = 4_000_000
 
     def __init__(self, model, parent=None):
         super().__init__(parent)
@@ -1171,7 +1781,16 @@ class Pitch3DView(QOpenGLWidget):
         self.setObjectName("Pitch3D")
         self.setMinimumSize(420, 250)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setUpdateBehavior(QOpenGLWidget.PartialUpdate)
+        try:
+            fmt = QSurfaceFormat()
+            fmt.setSamples(4)
+            fmt.setDepthBufferSize(24)
+            fmt.setStencilBufferSize(8)
+            fmt.setSwapBehavior(QSurfaceFormat.DoubleBuffer)
+            self.setFormat(fmt)
+        except Exception:
+            pass
+        self.setUpdateBehavior(QOpenGLWidget.NoPartialUpdate)
         self.gl_ok = False
         self.gl_failed = False
         self.fallback_reason = ""
@@ -1184,6 +1803,9 @@ class Pitch3DView(QOpenGLWidget):
         self._prog = None
         self._gl = None
         self._palette_cache = {}
+        self._ss_fbo = None
+        self._ss_size = None
+        self._blitter = None
         self._camera_mode = "tactique"
         self._mvp = QMatrix4x4()
         self._view = QMatrix4x4()
@@ -1193,25 +1815,75 @@ class Pitch3DView(QOpenGLWidget):
         self._cam_center = None
         self._cam_fov = None
         self._cam_last = time.monotonic()
+        self._cam_transition_until = 0.0
+        self._cam_transitions = 0
         self._aspect = 1.6
         self._clock = time.monotonic()
         self._timer = QTimer(self)
         self._timer.setInterval(16)
+        try:
+            self._timer.setTimerType(Qt.PreciseTimer)
+        except Exception:
+            pass
         self._timer.timeout.connect(self._on_frame)
         self._frame_serial = 0
+        # Qualité adaptative (frame pacing) : niveau 0 = finesse maximale,
+        # 1/2 = allégé automatiquement si le CPU/GPU peine à tenir 60 fps.
+        self._quality_level = 0
+        self._perf_ema = 0.0
+        self._perf_slow = 0
+        self._perf_fast = 0
+        self._last_frame_ms = 0.0
+        self._detail = 1.0
+        self._perf_scale = 1.0
+        self._frames_drawn = 0
+        self._gpu_upload_bytes = 0
+        self._gpu_peak_bytes = 0
+        self._last_ss_size = None
+        # Positions monde échantillonnées pour la frame (alignement HUD / 3D).
+        self._render_poses = {}
+        self._render_now = 0.0
 
     # ------------------------------------------------------------------ cycle de vie
     def initializeGL(self):
         try:
             self._gl = QOpenGLFunctions()
             self._gl.initializeOpenGLFunctions()
+            try:
+                self._gl.glEnable(0x809D)  # GL_MULTISAMPLE
+            except Exception:
+                pass
             self._init_shaders()
             self._init_buffers()
+            try:
+                self._blitter = QOpenGLTextureBlitter()
+                if not self._blitter.create():
+                    self._blitter = None
+            except Exception:
+                self._blitter = None
             self.gl_ok = True
             self.gl_failed = False
             self._static_dirty = True
+            try:
+                ctx = self.context()
+                if ctx is not None and not getattr(self, "_ctx_hooked", False):
+                    ctx.aboutToBeDestroyed.connect(self._on_context_destroyed)
+                    self._ctx_hooked = True
+            except Exception:
+                pass
         except Exception as exc:
             self._fail("initialisation OpenGL : %s" % exc)
+
+    def _on_context_destroyed(self):
+        """Le contexte OpenGL va disparaître : on oublie les handles GPU."""
+        self._static_vbo = None
+        self._dyn_vbo = None
+        self._trans_vbo = None
+        self._ss_fbo = None
+        self._ss_size = None
+        self._last_ss_size = None
+        self._static_count = 0
+        self.gl_ok = False
 
     def _init_shaders(self):
         prog = QOpenGLShaderProgram(self)
@@ -1242,15 +1914,49 @@ class Pitch3DView(QOpenGLWidget):
         void main(){
             vec3 n = normalize(vNormal);
             vec3 l = normalize(uLightDir);
-            float diff = max(dot(n, l), 0.0);
+            vec3 l2 = normalize(vec3(-0.58, 0.34, 0.56));
+            vec3 l3 = normalize(vec3(0.10, 0.75, 0.45));
             vec3 eyeDir = normalize(uEye - vWorld);
-            float hemi = 0.44 + 0.10 * (n.z * 0.5 + 0.5);
-            float light = hemi + 0.62 * diff;
-            float rim = pow(1.0 - max(dot(n, eyeDir), 0.0), 2.2) * 0.16;
+            float diff = max(dot(n, l), 0.0);
+            float fill = max(dot(n, l2), 0.0);
+            float back = max(dot(n, l3), 0.0);
+            float sky = n.z * 0.5 + 0.5;
+            vec3 ambient = mix(vec3(0.10, 0.13, 0.20), vec3(0.32, 0.40, 0.54), sky);
+            bool floor = (n.z > 0.85 && vWorld.z < 0.12);
+            vec3 base = vColor.rgb;
+            vec3 light = ambient * 0.88
+                       + vec3(1.00, 0.95, 0.86) * (0.78 * diff)
+                       + vec3(0.56, 0.72, 1.00) * (0.30 * fill)
+                       + vec3(0.82, 0.90, 1.00) * (0.14 * back);
+            float ndv = max(dot(n, eyeDir), 0.0);
+            float rim = pow(1.0 - ndv, 2.8) * 0.24;
             vec3 h = normalize(l + eyeDir);
-            float spec = pow(max(dot(n, h), 0.0), 26.0) * 0.16;
-            vec3 col = vColor.rgb * light + vec3(spec) + vec3(rim);
-            FragColor = vec4(col, vColor.a);
+            float gloss = floor ? 110.0 : 34.0;
+            float spec = pow(max(dot(n, h), 0.0), gloss) * (floor ? 0.52 : 0.26);
+            vec3 h2 = normalize(l2 + eyeDir);
+            float spec2 = floor ? pow(max(dot(n, h2), 0.0), 70.0) * 0.26
+                                : pow(max(dot(n, h2), 0.0), 36.0) * 0.08;
+            float lum = dot(base, vec3(0.30, 0.59, 0.11));
+            float emissive = smoothstep(0.55, 0.95, lum)
+                           * (0.12 + 0.30 * max(base.r, max(base.g, base.b)));
+            vec3 col = base * (light + emissive)
+                     + vec3(1.00, 0.95, 0.84) * spec
+                     + vec3(0.70, 0.85, 1.00) * spec2
+                     + vec3(0.78, 0.90, 1.06) * rim;
+            if (floor) {
+                float fres = pow(1.0 - ndv, 3.5);
+                col += vec3(0.16, 0.25, 0.36) * fres * 0.55;
+            }
+            float dist = length(uEye - vWorld);
+            float fogT = clamp((dist - 26.0) / 58.0, 0.0, 1.0);
+            float fog = 1.0 - exp(-fogT * fogT * 1.9);
+            vec3 fogCol = vec3(0.030, 0.058, 0.100);
+            col = mix(col, fogCol, clamp(fog * 0.78, 0.0, 0.72));
+            vec3 gray = vec3(dot(col, vec3(0.30, 0.59, 0.11)));
+            col = mix(gray, col, 1.06);
+            col = (col - 0.5) * 1.05 + 0.5 + 0.015;
+            col = pow(max(col, vec3(0.0)), vec3(1.0 / 1.08));
+            FragColor = vec4(min(col, vec3(1.0)), vColor.a);
         }
         """
         if not prog.addShaderFromSourceCode(QOpenGLShader.Vertex, vertex):
@@ -1304,7 +2010,116 @@ class Pitch3DView(QOpenGLWidget):
 
     def hideEvent(self, event):
         self.stop()
+        # Libère le gros FBO de super-échantillonnage quand la vue 3D n'est
+        # plus affichée (2D/Texte, changement de page) pour contenir la VRAM.
+        try:
+            self._release_ss_fbo()
+        except Exception:
+            pass
         super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self.stop()
+        try:
+            self.release_gpu_resources(full=True)
+        except Exception:
+            pass
+        super().closeEvent(event)
+
+    def _release_ss_fbo(self):
+        """Détruit le FBO de super-échantillonnage et efface ses références."""
+        fbo = getattr(self, "_ss_fbo", None)
+        self._ss_fbo = None
+        self._ss_size = None
+        if fbo is None:
+            return
+        made = False
+        try:
+            ctx = self.context()
+            if ctx is not None and ctx.isValid():
+                self.makeCurrent()
+                made = True
+        except Exception:
+            pass
+        try:
+            fbo.release()
+        except Exception:
+            pass
+        try:
+            if made:
+                self.doneCurrent()
+        except Exception:
+            pass
+
+    def release_gpu_resources(self, full=False):
+        """Libère explicitement les ressources GPU (FBO, et VBO si `full`)."""
+        self._release_ss_fbo()
+        if not full:
+            return
+        made = False
+        try:
+            ctx = self.context()
+            if ctx is not None and ctx.isValid():
+                self.makeCurrent()
+                made = True
+        except Exception:
+            pass
+        for attr in ("_static_vbo", "_dyn_vbo", "_trans_vbo"):
+            vbo = getattr(self, attr, None)
+            try:
+                if vbo is not None and vbo.isCreated():
+                    vbo.destroy()
+            except Exception:
+                pass
+            setattr(self, attr, None)
+        self._static_count = 0
+        self._static_dirty = True
+        if made:
+            try:
+                self.doneCurrent()
+            except Exception:
+                pass
+
+    def gpu_memory_bytes(self):
+        """Estimation de la mémoire GPU utilisée par la vue (VBO + FBO)."""
+        total = 0
+        for attr in ("_static_vbo", "_dyn_vbo", "_trans_vbo"):
+            try:
+                vbo = getattr(self, attr, None)
+                if vbo is not None:
+                    total += max(0, int(vbo.size() or 0))
+            except Exception:
+                pass
+        try:
+            fbo = getattr(self, "_ss_fbo", None)
+            if fbo is not None:
+                # RGBA8 (4 octets) + depth/stencil (4 octets) par pixel.
+                total += max(0, int(fbo.width())) * max(0, int(fbo.height())) * 8
+        except Exception:
+            pass
+        return int(total)
+
+    def quality_report(self):
+        """État lisible du rendu : finesse adaptative, frame pacing, mémoire GPU."""
+        try:
+            perf = float(getattr(self, "_perf_ema", 0.0) or 0.0)
+            fps = (1000.0 / perf) if perf > 0.01 else 0.0
+            return {
+                "level": int(getattr(self, "_quality_level", 0) or 0),
+                "detail": round(float(getattr(self, "_detail", 1.0) or 1.0), 3),
+                "perf_scale": round(float(getattr(self, "_perf_scale", 1.0) or 1.0), 3),
+                "perf_ms": round(perf, 2),
+                "fps_estimate": round(fps, 1),
+                "frames": int(getattr(self, "_frames_drawn", 0) or 0),
+                "gpu_memory_bytes": self.gpu_memory_bytes(),
+                "gpu_peak_bytes": int(getattr(self, "_gpu_peak_bytes", 0) or 0),
+                "ss_size": getattr(self, "_last_ss_size", None),
+                "camera": getattr(self, "_camera_mode", "tactique"),
+            }
+        except Exception:
+            return {"level": 0, "detail": 1.0, "perf_scale": 1.0, "perf_ms": 0.0,
+                    "fps_estimate": 0.0, "frames": 0, "gpu_memory_bytes": 0,
+                    "gpu_peak_bytes": 0, "ss_size": None, "camera": "tactique"}
 
     def _check_context(self):
         if self.gl_failed or self.gl_ok:
@@ -1324,15 +2139,133 @@ class Pitch3DView(QOpenGLWidget):
         except Exception:
             pass
 
+    # ------------------------------------------------------------------ qualité / interpolation
+    def quality_level(self):
+        """Niveau de qualité courant (0 = maximal, 1/2 = allégé si machine lente)."""
+        return int(getattr(self, "_quality_level", 0))
+
+    def perf_ms(self):
+        """Temps CPU moyen par frame (lissé) en millisecondes."""
+        return float(getattr(self, "_perf_ema", 0.0))
+
+    def _capped_render_size(self, fw, fh, ss):
+        """Taille du FBO de super-échantillonnage, plafonnée en pixels VRAM."""
+        fw = max(1, int(fw)); fh = max(1, int(fh))
+        ss = max(1.0, float(ss))
+        max_pixels = float(getattr(self, "MAX_SS_PIXELS", 4_000_000) or 4_000_000)
+        if fw * fh * ss * ss > max_pixels:
+            ss = max(1.0, math.sqrt(max_pixels / float(fw * fh)))
+        return max(1, int(fw * ss)), max(1, int(fh * ss)), ss
+
+    def _adapt_quality(self, elapsed_ms):
+        """Ajuste la finesse de rendu selon le coût CPU/GPU par frame.
+
+        Se déclenche seulement après une trentaine de frames lentes (jamais
+        d'oscillation sur une frame isolée) et remonte progressivement quand
+        la marge redevient confortable ; chaque changement de palier émet
+        `quality_changed`."""
+        try:
+            ms = max(0.0, float(elapsed_ms))
+        except Exception:
+            return
+        self._last_frame_ms = ms
+        ema = float(getattr(self, "_perf_ema", 0.0) or 0.0)
+        self._perf_ema = ms if ema <= 0.0 else (ema + (ms - ema) * 0.08)
+        ema = self._perf_ema
+        if ema > 15.5:
+            self._perf_slow = int(getattr(self, "_perf_slow", 0)) + 1
+            self._perf_fast = 0
+        elif ema < 8.5:
+            self._perf_fast = int(getattr(self, "_perf_fast", 0)) + 1
+            self._perf_slow = 0
+        else:
+            self._perf_slow = 0
+            self._perf_fast = 0
+        level = int(getattr(self, "_quality_level", 0) or 0)
+        if self._perf_slow >= 30 and level < 2:
+            # une marche à la fois, puis on repart en observation
+            level = min(2, level + 1)
+            self._perf_slow = 0
+        elif self._perf_fast >= 240 and level > 0:
+            level = max(0, level - 1)
+            self._perf_fast = 0
+        previous = int(getattr(self, "_quality_level", 0) or 0)
+        self._quality_level = level
+        if level <= 0:
+            self._detail = 1.0
+            self._perf_scale = 1.0
+        elif level == 1:
+            self._detail = 0.80
+            self._perf_scale = 0.82
+        else:
+            self._detail = 0.62
+            self._perf_scale = 0.62
+        if level != previous:
+            try:
+                self.quality_changed.emit(level)
+            except Exception:
+                pass
+
+    def _snapshot_poses(self, now):
+        """Instantané des positions d'entités à l'instant de rendu (lecture seule)."""
+        poses = {}
+        model = self.model
+        sample = getattr(model, "sample_entity", None)
+        try:
+            for side in ("h", "a"):
+                for ent in (model._teams.get(side) or []):
+                    if sample is not None:
+                        try:
+                            poses[id(ent)] = sample(ent, now)
+                            continue
+                        except Exception:
+                            pass
+                    try:
+                        poses[id(ent)] = (float(ent["pos"][0]), float(ent["pos"][1]),
+                                          float(ent.get("vx", 0.0) or 0.0),
+                                          float(ent.get("vy", 0.0) or 0.0))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        self._render_poses = poses
+        self._render_now = float(now)
+        return poses
+
+    def entity_world_pos(self, ent):
+        """Position monde (mètres) d'un joueur à la frame courante (HUD aligné)."""
+        p = getattr(self, "_render_poses", {}).get(id(ent))
+        if p is None:
+            now = getattr(self, "_render_now", 0.0)
+            sample = getattr(self.model, "sample_entity", None)
+            if sample is not None and now > 0.0:
+                try:
+                    p = sample(ent, now)
+                except Exception:
+                    p = None
+        if p is None:
+            try:
+                p = (float(ent["pos"][0]), float(ent["pos"][1]))
+            except Exception:
+                return None
+        return (float(p[0]) - 0.5) * 40.0, (float(p[1]) - 0.5) * 20.0
+
     # ------------------------------------------------------------------ caméra
     def camera_label(self):
         return self.CAMERA_LABELS.get(self._camera_mode, "TACTIQUE")
 
     def set_camera_mode(self, mode):
-        mode = str(mode or "tactique").lower()
+        mode = str(mode or "tactique").strip().lower()
+        mode = self.CAMERA_ALIASES.get(mode, mode)
         if mode not in self.CAMERAS:
             mode = "tactique"
+        changed = (mode != getattr(self, "_camera_mode", None))
         self._camera_mode = mode
+        if changed:
+            # Transition douce : les tangages reprennent depuis l'œil courant
+            # vers la nouvelle cible, avec un indicateur de transition borné.
+            self._cam_transition_until = time.monotonic() + float(self.CAMERA_TRANSITION_S)
+            self._cam_transitions = int(getattr(self, "_cam_transitions", 0) or 0) + 1
         try: self.camera_changed.emit(self.camera_label())
         except Exception: pass
         try: self.update()
@@ -1343,29 +2276,103 @@ class Pitch3DView(QOpenGLWidget):
         idx = self.CAMERAS.index(self._camera_mode) if self._camera_mode in self.CAMERAS else 0
         return self.set_camera_mode(self.CAMERAS[(idx + 1) % len(self.CAMERAS)])
 
+    def camera_is_transitioning(self, now=None):
+        try:
+            now = time.monotonic() if now is None else float(now)
+            return bool(now < float(getattr(self, "_cam_transition_until", 0.0) or 0.0))
+        except Exception:
+            return False
+
     def _update_camera(self, now):
+        """Caméra « façon Football Manager » : suivi souple du ballon et de
+        l'action, anticipation de la trajectoire, zoom dynamique quand le jeu
+        approche des buts, amortissement indépendant du framerate."""
         w = max(1, self.width()); h = max(1, self.height())
         self._aspect = max(0.2, float(w) / float(h))
-        bx, by = 0.5, 0.5
+        model = self.model
+        bx, by, bvx, bvy = 0.5, 0.5, 0.0, 0.0
         try:
-            bx = float(self.model._ball["pos"][0]); by = float(self.model._ball["pos"][1])
+            sample_ball = getattr(model, "sample_ball", None)
+            if sample_ball is not None:
+                bx, by, _bz, bvx, bvy = sample_ball(now)
+            else:
+                bx = float(model._ball["pos"][0]); by = float(model._ball["pos"][1])
+                bvx = float(model._ball.get("vx", 0.0) or 0.0)
+                bvy = float(model._ball.get("vy", 0.0) or 0.0)
         except Exception:
             pass
-        bwx = (bx - 0.5) * 40.0; bwy = (by - 0.5) * 20.0
-        sway = math.sin(now * 0.35) * 0.12
+        bwx = (float(bx) - 0.5) * 40.0
+        bwy = (float(by) - 0.5) * 20.0
+        # Point d'intérêt : ballon, pondéré par l'acteur de l'action / le porteur
+        # / le receveur suivi pour cadrer l'action comme une caméra TV.
+        fxw, fyw = bwx, bwy
+        focus_ent = None
+        try:
+            if getattr(model, "_action_actor", None) and now < getattr(model, "_action_until", 0.0):
+                focus_ent = model._action_actor[1]
+            if (getattr(model, "_follow_ent", None) is not None
+                    and now < getattr(model, "_follow_until", 0.0)
+                    and model._follow_ent.get("shown")):
+                focus_ent = model._follow_ent
+            if focus_ent is None and getattr(model, "_possession", None) in ("h", "a"):
+                focus_ent = model._carrier_entity(model._possession)
+            if focus_ent is not None and focus_ent.get("shown"):
+                sample_ent = getattr(model, "sample_entity", None)
+                if sample_ent is not None:
+                    fex, fey = sample_ent(focus_ent, now)[:2]
+                else:
+                    fex, fey = focus_ent["pos"][0], focus_ent["pos"][1]
+                fxw = bwx * 0.68 + (float(fex) - 0.5) * 40.0 * 0.32
+                fyw = bwy * 0.68 + (float(fey) - 0.5) * 20.0 * 0.32
+        except Exception:
+            fxw, fyw = bwx, bwy
+        # anticipation : la caméra précède légèrement le ballon dans sa course
+        fxw += max(-2.8, min(2.8, float(bvx or 0.0) * 40.0 * 0.32))
+        fyw += max(-1.4, min(1.4, float(bvy or 0.0) * 20.0 * 0.28))
+        # tension : le jeu se rapproche d'une cage ou une action chaude se joue
+        tension = max(0.0, min(1.0, (abs(fxw) - 8.5) / 10.5))
+        try:
+            if (getattr(model, "_strike_anim", None) or getattr(model, "_dive", None)):
+                tension = min(1.0, tension + 0.30)
+            flash = getattr(model, "_goal_flash", None)
+            if flash and now < flash[1]:
+                tension = 1.0
+        except Exception:
+            pass
+        # léger flottement organique (caméra épaule), jamais brusque
+        sway = (math.sin(now * 0.37) * 0.10 + math.sin(now * 0.83 + 1.2) * 0.035)
+        sway2 = math.cos(now * 0.29 + 0.4) * 0.05
+        shake_x = shake_y = 0.0
+        try:
+            flash = getattr(model, "_goal_flash", None)
+            if flash and now < flash[1]:
+                age = max(0.0, FLASH_MS / 1000.0 - (flash[1] - now))
+                if age < 0.65:
+                    decay = 1.0 - age / 0.65
+                    shake_x = math.sin(age * 54.0) * 0.075 * decay
+                    shake_y = math.cos(age * 47.0) * 0.055 * decay
+        except Exception:
+            pass
         mode = self._camera_mode
-        if mode == "bord":
-            eye = (bwx * 0.12 + sway, -18.5, 10.0)
-            center = (bwx * 0.08, bwy * 0.05 + 1.4, 1.5)
-            fov = 48.0
+        if mode in ("tv", "bord"):
+            # Caméra TV : depuis le bord de salle, panoramique qui accompagne
+            # l'action et zoome légèrement quand le jeu se tend près d'une cage.
+            eye = (fxw * 0.58 + sway + shake_x, -21.2 - fyw * 0.07,
+                   13.2 - 1.1 * tension + sway2 * 0.4)
+            center = (fxw * 0.52, fyw * 0.34 + 0.7 + shake_y, 1.45)
+            fov = 44.0 - 4.0 * tension
+            rates = (5.8, 7.4, 4.7)
         elif mode == "but":
-            eye = (-28.0 + bwx * 0.05, bwy * 0.15 + sway, 9.8)
-            center = (0.5, 0.0, 1.25)
-            fov = 45.0
+            eye = (-27.8 + fxw * 0.06, fyw * 0.34 + sway + shake_y, 9.6 - 0.9 * tension)
+            center = (fxw * 0.20 + 0.4 + shake_x, fyw * 0.26, 1.3)
+            fov = 45.0 - 3.5 * tension
+            rates = (4.6, 6.4, 4.0)
         else:
-            eye = (bwx * 0.05 + sway * 0.6, -27.5, 24.0)
-            center = (bwx * 0.035, bwy * 0.025 + 0.8, 2.5)
-            fov = 44.0
+            eye = (fxw * 0.18 + sway + shake_x, -29.0 + fyw * 0.07,
+                   25.2 - 1.5 * tension + sway2 * 0.5)
+            center = (fxw * 0.15, fyw * 0.18 + 0.6 + shake_y, 2.3)
+            fov = 44.0 - 3.5 * tension
+            rates = (5.0, 6.8, 4.2)
         target_eye = QVector3D(*eye)
         target_center = QVector3D(*center)
         dt = max(0.001, min(0.08, now - getattr(self, "_cam_last", now)))
@@ -1376,16 +2383,18 @@ class Pitch3DView(QOpenGLWidget):
             self._cam_center = target_center
             self._cam_fov = float(fov)
         else:
-            k = 1.0 - math.exp(-6.0 * dt)
+            ke = 1.0 - math.exp(-rates[0] * dt)
+            kc = 1.0 - math.exp(-rates[1] * dt)
+            kf = 1.0 - math.exp(-rates[2] * dt)
             self._cam_eye = QVector3D(
-                self._cam_eye.x() + (target_eye.x() - self._cam_eye.x()) * k,
-                self._cam_eye.y() + (target_eye.y() - self._cam_eye.y()) * k,
-                self._cam_eye.z() + (target_eye.z() - self._cam_eye.z()) * k)
+                self._cam_eye.x() + (target_eye.x() - self._cam_eye.x()) * ke,
+                self._cam_eye.y() + (target_eye.y() - self._cam_eye.y()) * ke,
+                self._cam_eye.z() + (target_eye.z() - self._cam_eye.z()) * ke)
             self._cam_center = QVector3D(
-                self._cam_center.x() + (target_center.x() - self._cam_center.x()) * k,
-                self._cam_center.y() + (target_center.y() - self._cam_center.y()) * k,
-                self._cam_center.z() + (target_center.z() - self._cam_center.z()) * k)
-            self._cam_fov = self._cam_fov + (float(fov) - self._cam_fov) * k
+                self._cam_center.x() + (target_center.x() - self._cam_center.x()) * kc,
+                self._cam_center.y() + (target_center.y() - self._cam_center.y()) * kc,
+                self._cam_center.z() + (target_center.z() - self._cam_center.z()) * kc)
+            self._cam_fov = self._cam_fov + (float(fov) - self._cam_fov) * kf
         self._eye = QVector3D(self._cam_eye)
         self._view.setToIdentity()
         self._view.lookAt(self._eye, QVector3D(self._cam_center), QVector3D(0.0, 0.0, 1.0))
@@ -1415,9 +2424,22 @@ class Pitch3DView(QOpenGLWidget):
             vbo.allocate(b"", 0)
             vbo.release()
             return 0
+        nbytes = len(data)
         vbo.bind()
-        vbo.allocate(data, len(data))
-        vbo.release()
+        try:
+            # Réutilise l'espace GPU existant : pas de réallocation à chaque frame.
+            if usage_dynamic and vbo.size() >= nbytes:
+                vbo.write(0, data, nbytes)
+            else:
+                vbo.allocate(data, nbytes)
+            self._gpu_upload_bytes = int(getattr(self, "_gpu_upload_bytes", 0) or 0) + nbytes
+        except Exception:
+            try:
+                vbo.allocate(data, nbytes)
+            except Exception:
+                pass
+        finally:
+            vbo.release()
         return builder.vertex_count()
 
     def _draw(self, vbo, count):
@@ -1450,20 +2472,64 @@ class Pitch3DView(QOpenGLWidget):
             return
         try:
             f = gl
-            f.glViewport(0, 0, max(1, int(self.width() * self.devicePixelRatioF())),
-                         max(1, int(self.height() * self.devicePixelRatioF())))
+            dpr = float(self.devicePixelRatioF() or 1.0)
+            fw = max(1, int(self.width() * dpr)); fh = max(1, int(self.height() * dpr))
+            # Super-échantillonnage : le rendu est calculé plus grand puis réduit
+            # en douceur (bords nets, suppression de l'effet pixelisé) sans dépendre
+            # du MSAA du contexte OpenGL.
+            pixels = fw * fh
+            ss = 2.0 if pixels <= 1_200_000 else (1.5 if pixels <= 3_000_000 else 1.25)
+            if self._perf_scale < 0.999:
+                ss = max(1.0, ss * self._perf_scale)
+            # Plafond VRAM : jamais plus de MAX_SS_PIXELS pixels dans le FBO
+            # (4 Mpx ≈ 32 Mo RGBA8 + profondeur, même en 4K ou multi-écrans).
+            rw, rh, ss = self._capped_render_size(fw, fh, ss)
+            use_ss = bool(self._blitter is not None and ss > 1.01)
+            if use_ss:
+                if self._ss_fbo is None or self._ss_size != (rw, rh):
+                    try:
+                        ffmt = QOpenGLFramebufferObjectFormat()
+                        ffmt.setAttachment(QOpenGLFramebufferObject.Attachment.Depth)
+                        ffmt.setInternalTextureFormat(0x8058)  # GL_RGBA8
+                        fbo = QOpenGLFramebufferObject(rw, rh, ffmt)
+                        if fbo.isValid():
+                            old_fbo = self._ss_fbo
+                            self._ss_fbo = fbo
+                            self._ss_size = (rw, rh)
+                            if old_fbo is not None:
+                                # Remplace l'ancien FBO (redimensionnement) sans
+                                # laisser traîner une texture GPU orpheline.
+                                try:
+                                    old_fbo.release()
+                                except Exception:
+                                    pass
+                        else:
+                            self._release_ss_fbo()
+                    except Exception:
+                        self._release_ss_fbo()
+                use_ss = self._ss_fbo is not None
+                if use_ss:
+                    self._last_ss_size = (int(self._ss_fbo.width()), int(self._ss_fbo.height()))
+            if use_ss:
+                self._ss_fbo.bind()
+                f.glViewport(0, 0, rw, rh)
+            else:
+                f.glViewport(0, 0, fw, fh)
             f.glClearColor(0.018, 0.030, 0.052, 1.0)
             f.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
             f.glEnable(GL_DEPTH_TEST)
             f.glDepthFunc(GL_LEQUAL)
             f.glDisable(0x0B44)  # GL_CULL_FACE
+            _frame_t0 = time.perf_counter()
             now = time.monotonic()
             self._update_camera(now)
+            poses = self._snapshot_poses(now)
             if self._static_dirty or self._static_vbo is None or self._static_count == 0:
                 static = _build_static_mesh(self.model)
                 self._static_count = self._upload(self._static_vbo, static, usage_dynamic=False)
                 self._static_dirty = False
-            dyn, trans = _build_dynamic_mesh(self.model, now, self._palette_cache)
+            dyn, trans = _build_dynamic_mesh(self.model, now, self._palette_cache,
+                                             detail=self._detail, poses=poses)
             dyn_count = self._upload(self._dyn_vbo, dyn, usage_dynamic=True)
             trans_count = self._upload(self._trans_vbo, trans, usage_dynamic=True)
             prog = self._prog
@@ -1481,6 +2547,35 @@ class Pitch3DView(QOpenGLWidget):
                 f.glDisable(GL_BLEND)
             self._draw(self._dyn_vbo, dyn_count)
             prog.release()
+            if use_ss:
+                self._ss_fbo.release()
+                try:
+                    f.glBindFramebuffer(0x8D40, int(self.defaultFramebufferObject()))
+                except Exception:
+                    pass
+                f.glViewport(0, 0, fw, fh)
+                f.glDisable(GL_DEPTH_TEST)
+                f.glDisable(GL_BLEND)
+                f.glDisable(0x0B44)
+                f.glClearColor(0.018, 0.030, 0.052, 1.0)
+                f.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+                bl = self._blitter
+                bl.bind()
+                tm = bl.targetTransform(QRectF(0.0, 0.0, float(fw), float(fh)), QRect(0, 0, fw, fh))
+                bl.blit(int(self._ss_fbo.texture()), tm,
+                        QOpenGLTextureBlitter.Origin.OriginBottomLeft)
+                bl.release()
+            self._frames_drawn = int(getattr(self, "_frames_drawn", 0) or 0) + 1
+            try:
+                mem = self.gpu_memory_bytes()
+                if mem > int(getattr(self, "_gpu_peak_bytes", 0) or 0):
+                    self._gpu_peak_bytes = mem
+            except Exception:
+                pass
+            try:
+                self._adapt_quality((time.perf_counter() - _frame_t0) * 1000.0)
+            except Exception:
+                pass
         except Exception as exc:
             try:
                 print("[pitch3d] paint:", exc, file=sys.stderr)
@@ -1564,24 +2659,9 @@ class Pitch3DOverlay(QWidget):
             self._paint_arena_branding(p, w, h)
             self._paint_atmosphere_hud(p, w, h)
             self._paint_mini_scoreboard(p, w, h)
-            # phare de phase, action, but et phase de match
-            self._paint_action_chip(p, w, h, now)
-            self._paint_phase_badge(p, w, h)
+            # but et phase de match : les actions et le chrono restent dans l'interface de la page
             self._paint_goal_overlay(p, w, h, now)
             self._paint_match_phase(p, w, h)
-            # repère caméra discret
-            try:
-                cam = self.view.camera_label()
-                f = QFont(self.font()); f.setPixelSize(max(7, int(h * 0.018))); f.setBold(True); p.setFont(f)
-                txt = f"CAMÉRA 3D  •  {cam}"
-                pad_x, pad_y = 10, 4
-                fm = QFontMetrics(f)
-                box = QRectF(w - fm.horizontalAdvance(txt) - pad_x * 2 - 10, h - fm.height() - pad_y * 2 - 10,
-                             fm.horizontalAdvance(txt) + pad_x * 2, fm.height() + pad_y * 2)
-                p.setPen(Qt.NoPen); p.setBrush(QColor(6, 12, 22, 165)); p.drawRoundedRect(box, 7, 7)
-                p.setPen(QColor(190, 210, 234, 220)); p.drawText(box, Qt.AlignCenter, txt)
-            except Exception:
-                pass
             p.end()
         except Exception:
             pass
@@ -1825,14 +2905,6 @@ class Pitch3DOverlay(QWidget):
                         p.setPen(Qt.NoPen); p.setBrush(QColor(12, 20, 34, 210)); p.drawRoundedRect(bar, 1.5, 1.5)
                         frac = max(0.03, min(1.0, att / float(max(1, cap))))
                         p.setBrush(v1.lighter(120)); p.drawRoundedRect(QRectF(bar.left(), bar.top(), bar.width() * frac, bar.height()), 1.5, 1.5)
-            if sponsors:
-                st = "PARTENAIRES  •  " + "  •  ".join(str(s).upper() for s in sponsors[:3])
-                f2 = QFont(self.font()); f2.setPixelSize(max(7, int(h * 0.020))); f2.setBold(True)
-                fm2 = QFontMetrics(f2); tw2 = fm2.horizontalAdvance(st)
-                box2 = QRectF(10, h - fm2.height() - 22, tw2 + 20, fm2.height() + 10)
-                p.setFont(f2); p.setPen(Qt.NoPen); p.setBrush(QColor(6, 12, 22, 175))
-                p.drawRoundedRect(box2, 7, 7)
-                p.setPen(QColor("#cfe0f4")); p.drawText(box2, Qt.AlignCenter, st)
         except Exception:
             pass
 
@@ -1906,6 +2978,8 @@ class Pitch3DOverlay(QWidget):
                 focus_ent = model._carrier_entity(model._possession)
         except Exception:
             focus_ent = None
+        team_pulse = getattr(model, "_team_pulse", None)
+        pulse_side = team_pulse[0] if team_pulse and now < team_pulse[2] else None
         for side in ("h", "a"):
             col = QColor(model._colors.get(side, "#ffffff"))
             if not col.isValid(): col = QColor("#ffffff")
@@ -1915,14 +2989,26 @@ class Pitch3DOverlay(QWidget):
                 off_slot = getattr(model, "_sent_off_slot", {}).get(side)
                 if off_slot is not None and i == off_slot:
                     continue
-                x = (ent["pos"][0] - 0.5) * 40.0
-                y = (ent["pos"][1] - 0.5) * 20.0
-                proj = view.project(x, y, 1.96)
+                wp = view.entity_world_pos(ent)
+                if wp is None:
+                    continue
+                proj = view.project(wp[0], wp[1], 1.96)
                 if not proj:
                     continue
                 sx, sy = proj
                 txt = str(ent.get("number") or "•")
                 r = radius * (1.12 if ent.get("gk") else 1.0)
+                if pulse_side == side:
+                    try:
+                        rem = max(0.0, team_pulse[2] - now)
+                        age = 1.25 - min(1.25, rem)
+                        halo = QColor("#cdb8ff") if side == "h" else QColor("#ffd08a")
+                        halo.setAlpha(int(125 * max(0.0, rem / 1.25)))
+                        p.setPen(Qt.NoPen); p.setBrush(halo)
+                        hr = r * (1.55 + 0.22 * math.sin(age * 8.0) ** 2)
+                        p.drawEllipse(QPointF(sx, sy), hr, hr)
+                    except Exception:
+                        pass
                 p.setPen(QPen(QColor("#ffd36e") if ent.get("gk") else col.lighter(145), 1.6))
                 p.setBrush(QColor(8, 13, 22, 205))
                 if side == "h":
@@ -2028,6 +3114,9 @@ class Pitch3DOverlay(QWidget):
             except Exception:
                 pass
             return
+        _reveal_at = float(getattr(model, "_goal_reveal_at", 0.0) or 0.0)
+        if _reveal_at and now < _reveal_at:
+            return
         prog = 1.0 - max(0.0, min(1.0, (until - now) * 1000.0 / FLASH_MS))
         col = QColor(model._colors.get(side, "#ffffff"))
         # liseré lumineux du côté du but
@@ -2055,6 +3144,25 @@ class Pitch3DOverlay(QWidget):
         box_w = max(head_w, who_w)
         box_h = fm.height() + (fsm.height() + 6 if scorer else 0) + 28
         box = QRectF(w / 2.0 - box_w / 2.0, h * 0.36, box_w, box_h)
+        # halo et rayons derrière le popup de but
+        burst = QRadialGradient(QPointF(w * 0.5, box.center().y()), max(w, h) * 0.42)
+        burst.setColorAt(0.0, QColor(col.red(), col.green(), col.blue(), 110 if blink else 72))
+        burst.setColorAt(0.45, QColor(col.red(), col.green(), col.blue(), 42))
+        burst.setColorAt(1.0, QColor(col.red(), col.green(), col.blue(), 0))
+        p.setPen(Qt.NoPen); p.setBrush(burst)
+        p.drawEllipse(QPointF(w * 0.5, box.center().y()), max(w, h) * 0.42, max(w, h) * 0.42)
+        try:
+            p.save()
+            p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 80 if blink else 48), 2.0))
+            for k in range(14):
+                ang = -math.pi + k * math.pi / 14.0
+                r0 = min(w, h) * 0.14; r1 = min(w, h) * (0.42 + 0.04 * (k % 2))
+                cx0, cy0 = w * 0.5, box.center().y()
+                p.drawLine(QPointF(cx0 + math.cos(ang) * r0, cy0 + math.sin(ang) * r0),
+                           QPointF(cx0 + math.cos(ang) * r1, cy0 + math.sin(ang) * r1))
+            p.restore()
+        except Exception:
+            pass
         p.setPen(Qt.NoPen); p.setBrush(QColor(8, 13, 22, 218))
         p.drawRoundedRect(box, 13, 13)
         border = QColor(col).lighter(140); border.setAlpha(190 if blink else 95)
@@ -2127,6 +3235,65 @@ class MatchPitchView(QWidget):
         self._layout.setCurrentIndex(0)
         self.pitch3d.fallback_requested.connect(self._on_3d_fallback)
         self.pitch3d.camera_changed.connect(lambda _label: None)
+        # Voile de transition 2D <-> 3D : la dernière image de l'ancienne vue
+        # s'estompe en douceur sur la nouvelle (pas de bascule brute au but).
+        self._view_fade_label = QLabel(self)
+        self._view_fade_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._view_fade_label.setStyleSheet("background:transparent;border:0;")
+        self._view_fade_label.hide()
+        self._view_fade_anim = None
+        self._view_fade_effect = None
+
+    def _end_view_fade(self):
+        try:
+            if self._view_fade_anim is not None:
+                self._view_fade_anim.stop()
+        except Exception:
+            pass
+        self._view_fade_anim = None
+        try:
+            self._view_fade_label.hide()
+            self._view_fade_label.clear()
+            self._view_fade_label.setGraphicsEffect(None)
+        except Exception:
+            pass
+        self._view_fade_effect = None
+
+    def _start_view_fade(self):
+        try:
+            self._end_view_fade()
+            if not self.isVisible() or self.width() < 20 or self.height() < 20:
+                return
+            pix = self.grab()
+            if pix.isNull():
+                return
+            from PySide6.QtWidgets import QGraphicsOpacityEffect
+            from PySide6.QtCore import QPropertyAnimation, QEasingCurve
+            self._view_fade_label.setPixmap(pix)
+            self._view_fade_label.setGeometry(self.rect())
+            self._view_fade_label.show()
+            self._view_fade_label.raise_()
+            effect = QGraphicsOpacityEffect(self._view_fade_label)
+            self._view_fade_label.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b"opacity", self)
+            anim.setDuration(300)
+            anim.setStartValue(1.0)
+            anim.setEndValue(0.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.finished.connect(self._end_view_fade)
+            self._view_fade_effect = effect
+            self._view_fade_anim = anim
+            anim.start()
+        except Exception:
+            self._end_view_fade()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        try:
+            if self._view_fade_label.isVisible():
+                self._view_fade_label.setGeometry(self.rect())
+        except Exception:
+            pass
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -2139,7 +3306,9 @@ class MatchPitchView(QWidget):
 
     def hideEvent(self, event):
         try:
+            self._end_view_fade()
             self.pitch3d.stop()
+            self.pitch3d._release_ss_fbo()
             if getattr(self, "effective_mode", "2d") == "3d":
                 self.model.set_force_animate(False)
         except Exception:
@@ -2212,8 +3381,17 @@ class MatchPitchView(QWidget):
     def camera_label(self):
         return self.pitch3d.camera_label()
 
+    def set_camera_mode(self, mode):
+        return self.pitch3d.set_camera_mode(mode)
+
     def cycle_camera(self):
         return self.pitch3d.cycle_camera()
+
+    def camera_is_transitioning(self, now=None):
+        return self.pitch3d.camera_is_transitioning(now)
+
+    def quality_report(self):
+        return self.pitch3d.quality_report()
 
     def fallback_reason(self):
         return self._fallback_reason
@@ -2262,6 +3440,8 @@ class MatchPitchView(QWidget):
                 self.pitch3d.stop()
                 self.model.set_force_animate(False)
                 return self.effective_mode
+            if self.effective_mode != "3d":
+                self._start_view_fade()
             self._layout.setCurrentIndex(1)
             self.view3d_container.setVisible(True)
             self.overlay3d.raise_()
@@ -2271,6 +3451,8 @@ class MatchPitchView(QWidget):
             self.effective_mode = "3d"
             return self.effective_mode
         if mode == "2d":
+            if self.effective_mode == "3d":
+                self._start_view_fade()
             self.pitch3d.stop()
             self._layout.setCurrentIndex(0)
             self.view3d_container.setVisible(False)

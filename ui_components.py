@@ -39,7 +39,10 @@ class GameComboBox(QComboBox):
             view=self.view()
             if view is None: return
             container=view.window()
-            if container is not None:
+            # Ne JAMAIS modifier les flags/attributs d'une popup déjà visible :
+            # setWindowFlags() sur une fenêtre visible la recrée/perd son grab
+            # souris, et les clics sur les choix ne valident plus rien.
+            if container is not None and not container.isVisible():
                 container.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
                 container.setAttribute(Qt.WA_TranslucentBackground, True)
                 container.setStyleSheet("background:transparent;border:0;")
@@ -100,8 +103,9 @@ class WindowControlButton(QPushButton):
         p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
         try:
             w,h=self.width(),self.height(); cx,cy=w/2.0,h/2.0
-            if self.kind=="close" and self.underMouse():
-                p.setPen(Qt.NoPen); p.setBrush(QColor(190,52,52,235))
+            if self.underMouse():
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(198,70,70,205) if self.kind=="close" else QColor(255,255,255,24))
                 p.drawRoundedRect(QRectF(4,3,w-8,h-6),7,7)
                 col=QColor("#ffffff")
             else:
@@ -130,8 +134,7 @@ class WindowControlBar(QWidget):
         super().__init__(parent)
         self.setObjectName("WindowControlBar")
         self.setAttribute(Qt.WA_StyledBackground,True)
-        self.setStyleSheet("QWidget#WindowControlBar{background:rgba(7,13,23,196);"
-                           "border:1px solid rgba(120,150,190,62);border-radius:11px;}")
+        self.setStyleSheet("QWidget#WindowControlBar{background:transparent;border:0;}")
         lay=QHBoxLayout(self); lay.setContentsMargins(4,1,4,1); lay.setSpacing(1)
         self.min_btn=WindowControlButton("min",self)
         self.max_btn=WindowControlButton("max",self)
@@ -207,11 +210,30 @@ class GameDialog(_BaseQDialog):
         if self._dialog_drag_installed: return
         self._dialog_drag_installed=True
         try:
-            skip=(QAbstractButton,QLineEdit,QAbstractItemView,QSlider,QSpinBox,
-                  QTextEdit,QPlainTextEdit,QComboBox,QTabBar,QToolButton)
+            # Widgets interactifs ET TOUS LEURS DESCENDANTS (viewport d'une
+            # QAbstractItemView, viewport/liste d'un QComboBox, ascenseurs et
+            # contenu d'une QScrollArea, etc.) ne doivent jamais devenir des
+            # zones de déplacement du dialogue : sinon cliquer sur l'ascenseur
+            # ou dans un menu déroulant déplace toute la fenêtre et le clic
+            # n'atteint jamais le contrôle.
+            skip=(QAbstractButton,QLineEdit,QAbstractItemView,QAbstractSlider,
+                  QScrollBar,QScrollArea,QAbstractScrollArea,QSlider,QSpinBox,
+                  QDoubleSpinBox,QDateEdit,QTextEdit,QPlainTextEdit,QComboBox,
+                  QTabBar,QToolButton,QMenu)
+            def _interactive_ancestor(widget):
+                parent=widget
+                while parent is not None and parent is not self:
+                    if isinstance(parent,skip): return True
+                    parent=parent.parentWidget()
+                return False
             targets=[self]+list(self.findChildren(QWidget))
             for widget in targets:
-                if isinstance(widget,skip): continue
+                if widget is not self:
+                    if isinstance(widget,skip) or _interactive_ancestor(widget): continue
+                    try:
+                        if int(widget.property("player_id") or 0)>0: continue
+                    except Exception:
+                        pass
                 try:
                     widget.setProperty("dialogDragArea",True)
                     widget.installEventFilter(self)
@@ -220,12 +242,104 @@ class GameDialog(_BaseQDialog):
         except Exception:
             pass
 
+    def _fit_to_screen(self):
+        """Garde le dialogue entièrement visible (petits écrans, mise à l'échelle)."""
+        try:
+            app=QApplication.instance()
+            scr=app.primaryScreen() if app is not None else None
+            if scr is None: return
+            av=scr.availableGeometry()
+            if av.width()<=0 or av.height()<=0: return
+            margin=16
+            # Certains écrans virtuels de test font 800 px de large : on ne
+            # réduit la largeur minimale que sur un vrai écran utilisable
+            # (>= 900 px), pour ne pas casser les dialogues à largeur plancher.
+            allow_w = int(av.width()) >= 900
+            max_w = max(360, int(av.width())-2*margin) if allow_w else max(360, self.minimumWidth())
+            max_h = max(260, int(av.height())-2*margin)
+            if allow_w and self.minimumWidth() > max_w:
+                self.setMinimumWidth(max_w)
+            if self.minimumHeight() > max_h:
+                self.setMinimumHeight(max_h)
+            w = min(max(self.minimumWidth(), self.width()), max_w) if allow_w else self.width()
+            h = min(max(self.minimumHeight(), self.height()), max_h)
+            if self.width() != w or self.height() != h:
+                self.resize(int(w), int(h))
+            x=av.x()+max(0,(av.width()-self.width())//2)
+            y=av.y()+max(0,(av.height()-self.height())//2)
+            x=max(av.x(),min(x,av.x()+av.width()-self.width()))
+            y=max(av.y(),min(y,av.y()+av.height()-self.height()))
+            self.move(int(x),int(y))
+        except Exception:
+            pass
+
+    def _install_dialog_keys(self):
+        if getattr(self,"_dialog_keys_installed",False): return
+        self._dialog_keys_installed=True
+        try:
+            for widget in [self]+list(self.findChildren(QWidget)):
+                try: widget.installEventFilter(self)
+                except Exception: pass
+        except Exception:
+            pass
+
+    def keyPressEvent(self,event):
+        # Échap ferme toujours un dialogue sans cadre (sauf si une popup/liste
+        # a déjà consommé la touche), sans dépendre du bouton par défaut.
+        try:
+            if event.key()==Qt.Key_Escape and self.isVisible():
+                self.reject(); event.accept(); return
+            if event.key() in (Qt.Key_Return,Qt.Key_Enter) and self.isVisible():
+                if self._activate_default_button(): event.accept(); return
+        except Exception:
+            pass
+        super().keyPressEvent(event)
+
+    def _activate_default_button(self):
+        try:
+            for btn in self.findChildren(QPushButton):
+                if btn.isDefault() and btn.isEnabled() and btn.isVisible():
+                    btn.click(); return True
+        except Exception:
+            pass
+        return False
+
+    def _handle_dialog_default_key(self,obj,event):
+        try:
+            if event.type()!=QEvent.KeyPress or event.key() not in (Qt.Key_Return,Qt.Key_Enter):
+                return False
+            if event.modifiers() & (Qt.ControlModifier|Qt.AltModifier|Qt.MetaModifier):
+                return False
+            # Les zones de texte multiligne et listes/tableaux gardent Entrée
+            # (saut de ligne, validation d'item de popup, etc.).
+            cur=obj; is_text=False; is_view=False; is_input=False
+            while cur is not None:
+                if isinstance(cur,(QTextEdit,QPlainTextEdit)): is_text=True; break
+                if isinstance(cur,QAbstractItemView): is_view=True; break
+                if isinstance(cur,(QLineEdit,QAbstractSpinBox,QComboBox)): is_input=True
+                if cur is self: break
+                cur=cur.parentWidget()
+            if is_text or is_view: return False
+            if not is_input and obj is not self: return False
+            return self._activate_default_button()
+        except Exception:
+            return False
+
     def showEvent(self,event):
         super().showEvent(event)
+        try: self._fit_to_screen()
+        except Exception: pass
         try: self._install_dialog_drag()
+        except Exception: pass
+        try: self._install_dialog_keys()
         except Exception: pass
 
     def eventFilter(self,obj,event):
+        try:
+            if self.isVisible() and self._handle_dialog_default_key(obj,event):
+                return True
+        except Exception:
+            pass
         try:
             if (obj is not None and obj.property("dialogDragArea")
                     and (self.windowFlags() & Qt.FramelessWindowHint)
@@ -1006,51 +1120,55 @@ def paint_kit(painter, rect, primary="#1f8a4d", secondary="#0f3d27", pattern="ve
     x,y,w,h=rect.x(),rect.y(),rect.width(),rect.height()
     painter.save()
     painter.setRenderHint(painter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(painter.RenderHint.SmoothPixmapTransform, True)
     # Base : dégradé vertical doux (tissu éclairé en haut)
     base=QLinearGradient(QPointF(x,y),QPointF(x,y+h))
     base.setColorAt(0.0,prim.lighter(112)); base.setColorAt(0.55,prim); base.setColorAt(1.0,prim.darker(112))
     painter.setPen(Qt.NoPen); painter.setBrush(QBrush(base)); painter.drawPath(path)
-    # Motifs, découpés dans le vêtement
-    painter.save(); painter.setClipPath(path)
+    # Motifs : chemins intersectés avec la silhouette (bords nets et lisses,
+    # aucun clip bitmap brut qui découpe les rayures en escalier).
+    from PySide6.QtGui import QPainterPath as _PP, QPainterPathStroker as _PPS
+    motif=None
     if pattern=="vertical":
+        motif=_PP()
         bands=5
         for k in range(bands):
-            if k%2==0: continue
-            painter.setBrush(sec); painter.setPen(Qt.NoPen)
-            painter.drawRect(QRectF(x+w*(k/bands),y,w/bands+0.5,h))
+            if k%2==1:
+                motif.addRect(QRectF(x+w*(k/bands),y-h*0.2,w/bands+0.4,h*1.4))
     elif pattern in ("horizontal","hoops"):
+        motif=_PP()
         bands=4
         for k in range(bands):
-            if k%2==1: continue
-            painter.setBrush(sec); painter.setPen(Qt.NoPen)
-            painter.drawRect(QRectF(x,y+h*(k/bands),w,h/bands+0.5))
+            if k%2==0:
+                motif.addRect(QRectF(x-w*0.2,y+h*(k/bands),w*1.4,h/bands+0.4))
     elif pattern in ("diagonal","sash"):
-        painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(sec,max(2.0,w*0.16),Qt.SolidLine,Qt.FlatCap))
-        painter.drawLine(QPointF(x-w*0.10,y+h*0.92),QPointF(x+w*1.10,y+h*0.12))
+        line=_PP(); line.moveTo(QPointF(x-w*0.10,y+h*0.92)); line.lineTo(QPointF(x+w*1.10,y+h*0.12))
+        stroker=_PPS(); stroker.setWidth(max(2.0,w*0.16)); stroker.setCapStyle(Qt.FlatCap)
+        motif=stroker.createStroke(line)
     elif pattern=="checker":
-        painter.setPen(Qt.NoPen); painter.setBrush(sec)
-        cell=w/6.0
-        for ix in range(-1,8):
-            for iy in range(-1,8):
+        motif=_PP(); cell=w/6.0
+        for ix in range(-2,9):
+            for iy in range(-2,9):
                 if (ix+iy)%2==0:
-                    painter.drawRect(QRectF(x+ix*cell,y+iy*cell,cell,cell))
+                    motif.addRect(QRectF(x+ix*cell,y+iy*cell,cell+0.3,cell+0.3))
     elif pattern=="gradient":
         g=QLinearGradient(QPointF(x,y),QPointF(x,y+h))
         g.setColorAt(0.0,prim.lighter(130)); g.setColorAt(1.0,sec)
-        painter.setPen(Qt.NoPen); painter.setBrush(QBrush(g)); painter.drawPath(path)
+        painter.fillPath(path, QBrush(g))
+    if motif is not None:
+        clipped=path.intersected(motif)
+        painter.fillPath(clipped, QBrush(sec))
     # OMBRAGE : reflet d'épaule à gauche, ombre sur les flancs et le bas
     sheen=QLinearGradient(QPointF(x+w*0.10,y),QPointF(x+w*0.62,y+h*0.85))
     sheen.setColorAt(0.0,QColor(255,255,255,58)); sheen.setColorAt(0.55,QColor(255,255,255,0))
-    painter.setPen(Qt.NoPen); painter.setBrush(QBrush(sheen)); painter.drawPath(path)
+    painter.fillPath(path, QBrush(sheen))
     side=QLinearGradient(QPointF(x,y),QPointF(x+w,y))
     side.setColorAt(0.0,QColor(0,0,0,66)); side.setColorAt(0.18,QColor(0,0,0,0))
     side.setColorAt(0.82,QColor(0,0,0,0)); side.setColorAt(1.0,QColor(0,0,0,66))
-    painter.setBrush(QBrush(side)); painter.drawPath(path)
+    painter.fillPath(path, QBrush(side))
     bottom=QLinearGradient(QPointF(x,y+h*0.55),QPointF(x,y+h))
     bottom.setColorAt(0.0,QColor(0,0,0,0)); bottom.setColorAt(1.0,QColor(0,0,0,70))
-    painter.setBrush(QBrush(bottom)); painter.drawPath(path)
-    painter.restore()
+    painter.fillPath(path, QBrush(bottom))
     # COL et POIGNETS
     trim=sec.darker(112)
     painter.setBrush(Qt.NoBrush)
@@ -1067,10 +1185,16 @@ def paint_kit(painter, rect, primary="#1f8a4d", secondary="#0f3d27", pattern="ve
     painter.setPen(QPen(trim,max(1.2,w*0.035),Qt.SolidLine,Qt.RoundCap))
     painter.drawLine(QPointF(x+w*0.06,cuff_y+h*0.03),QPointF(x+w*0.17,cuff_y-h*0.01))
     painter.drawLine(QPointF(x+w*0.94,cuff_y+h*0.03),QPointF(x+w*0.83,cuff_y-h*0.01))
-    # CONTOUR
+    # CONTOUR : liseré lumineux doux (pas de trait blanc dur)
     if border:
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor(255,255,255,170),max(1.0,w*0.014)))
+        rim=QLinearGradient(QPointF(x,y),QPointF(x+w,y+h))
+        rim.setColorAt(0.0,QColor(255,255,255,150)); rim.setColorAt(0.5,QColor(255,255,255,84))
+        rim.setColorAt(1.0,QColor(255,255,255,120))
+        try:
+            painter.setPen(QPen(QBrush(rim),max(0.9,w*0.010),Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
+        except Exception:
+            painter.setPen(QPen(QColor(255,255,255,120),max(0.9,w*0.010),Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin))
         painter.drawPath(path)
     # NUMERO
     if number:
@@ -1322,6 +1446,8 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
     from PySide6.QtCore import Qt, QPointF
     c1=QColor(bg1 if QColor(bg1).isValid() else "#2f6b4c")
     c2=QColor(bg2 if QColor(bg2).isValid() else c1.darker(165).name())
+    painter.setRenderHint(painter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(painter.RenderHint.SmoothPixmapTransform, True)
     seed=_crest_seed(initials,bg1,bg2,pattern)
     emblem=seed%16
     star_count=1+(seed//16)%4
@@ -1332,29 +1458,35 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
     accent=QColor(("#ffe08a","#e8eef8","#f0b27a","#9fe8d8")[(seed//16384)%4])
     shape_pattern=_crest_shape_variant(pattern,seed)
     path=_crest_shape(rect,shape_pattern)
-    # Ombre portée
+    # Ombre portée douce (3 passes de plus en plus denses, halo diffus)
     if shadow:
-        painter.save(); painter.translate(rect.width()*0.02,rect.height()*0.042)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(0,0,0,105))
-        painter.drawPath(path); painter.restore()
+        for _grow, _dx, _dy, _alpha in ((0.022, 0.014, 0.038, 22),
+                                         (0.010, 0.019, 0.044, 34),
+                                         (0.000, 0.023, 0.048, 56)):
+            _sh_rect=rect.adjusted(-rect.width()*_grow, -rect.height()*_grow,
+                                   rect.width()*_grow, rect.height()*_grow)
+            _sh_path=_crest_shape(_sh_rect,shape_pattern)
+            painter.save(); painter.translate(rect.width()*_dx,rect.height()*_dy)
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor(0,0,0,_alpha))
+            painter.drawPath(_sh_path); painter.restore()
     # Émail : dégradé vertical + bande basse plus dense
     grad=QLinearGradient(rect.topLeft(),rect.bottomLeft())
     grad.setColorAt(0.0,c1.lighter(128)); grad.setColorAt(0.50,c1); grad.setColorAt(1.0,c2)
     painter.setPen(Qt.NoPen); painter.setBrush(grad); painter.drawPath(path)
-    painter.save(); painter.setClipPath(path)
     lower=QLinearGradient(0,rect.top()+rect.height()*0.50,0,rect.bottom())
     band=QColor(c2); band.setAlpha(190)
     lower.setColorAt(0.0,QColor(band.red(),band.green(),band.blue(),0)); lower.setColorAt(1.0,band)
-    painter.setBrush(lower); painter.drawRect(rect)
+    painter.fillPath(path, QBrush(lower))
     # reflet diagonal
     shine=QLinearGradient(rect.topLeft(),QPointF(rect.left()+rect.width()*0.88,rect.top()+rect.height()))
     shine.setColorAt(0.0,QColor(255,255,255,86)); shine.setColorAt(0.42,QColor(255,255,255,14))
     shine.setColorAt(1.0,QColor(255,255,255,0))
-    painter.setBrush(shine); painter.drawRect(rect)
+    painter.fillPath(path, QBrush(shine))
     # halo du haut (relief bombé)
     halo=QRadialGradient(QPointF(rect.center().x(),rect.top()+rect.height()*0.08),rect.width()*0.62)
     halo.setColorAt(0.0,QColor(255,255,255,64)); halo.setColorAt(1.0,QColor(255,255,255,0))
-    painter.setBrush(halo); painter.drawRect(rect)
+    painter.fillPath(path, QBrush(halo))
+    painter.save(); painter.setClipPath(path)
     # Motifs de fond : 8 variantes bien distinctes.
     if ornament==0:  # diagonales
         for off in (0.2,0.38,0.56,0.74):
@@ -1520,26 +1652,51 @@ def paint_crest(painter, rect, bg1="#2f6b4c", bg2="#18492f", initials="", patter
 
 def kit_pixmap(primary="#1f8a4d", secondary="#0f3d27", pattern="vertical", size=64,
                bg=None, border=True):
-    """Vignette de maillot aux couleurs du club, mise en cache."""
-    key=("v2",str(primary),str(secondary),str(pattern),int(size),str(bg),bool(border))
+    """Vignette de maillot adoucie : rendu supersamplé 2-3x, halo club,
+    ombre diffuse en trois passes, bord liseré doux et réduction lisse."""
+    from PySide6.QtGui import QPixmap, QPainter, QColor, QImage, QPainterPath
+    from PySide6.QtCore import Qt, QRectF, QPointF
+    key=("v3",str(primary),str(secondary),str(pattern),int(size),str(bg),bool(border))
     hit=_KIT_CACHE.get(key)
     if hit is not None: return hit
-    from PySide6.QtGui import QPixmap, QPainter, QColor
-    from PySide6.QtCore import Qt, QRectF
-    w=h=int(size); pm=QPixmap(w,h); pm.fill(Qt.transparent)
-    p=QPainter(pm)
+    w=h=int(size)
+    scale=3 if w<=56 else 2
+    big=max(2, w*scale)
+    img=QImage(big,big,QImage.Format_ARGB32_Premultiplied); img.fill(Qt.transparent)
+    p=QPainter(img)
     try:
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        p.scale(float(scale), float(scale))
         if bg:
-            bgc=QColor(bg); bgc.setAlpha(160)
-            p.setPen(Qt.NoPen); p.setBrush(bgc)
-            p.drawRoundedRect(QRectF(0,0,w,h),w*0.18,w*0.18)
-        m=w*0.075
-        paint_kit(p,QRectF(m,m*0.9,w-2*m,h-2*m*0.9),primary,secondary,pattern,border=border,bust=False)
+            bgc=QColor(bg); bgc.setAlpha(178)
+            card=QRectF(1,1,w-2,h-2)
+            p.setPen(QPen(QColor(255,255,255,34), max(0.8, w*0.012)))
+            p.setBrush(bgc); p.drawRoundedRect(card, w*0.20, w*0.20)
+        # halo doux aux couleurs du club derrière le maillot
+        prim_c=QColor(primary if QColor(primary).isValid() else "#1f8a4d")
+        halo=QRadialGradient(QPointF(w*0.50, h*0.52), w*0.56)
+        halo.setColorAt(0.0, QColor(prim_c.red(), prim_c.green(), prim_c.blue(), 46))
+        halo.setColorAt(0.58, QColor(prim_c.red(), prim_c.green(), prim_c.blue(), 16))
+        halo.setColorAt(1.0, QColor(prim_c.red(), prim_c.green(), prim_c.blue(), 0))
+        p.setPen(Qt.NoPen); p.setBrush(halo)
+        p.drawEllipse(QRectF(0,0,w,h))
+        # place pour l'ombre et le halo
+        m=w*0.105
+        krect=QRectF(m, m*0.92, w-2*m, h-2*m*0.92)
+        path=_kit_path(krect, False)
+        # ombre douce (trois contours translucides = flou simulé)
+        for wm, alpha, dym in ((0.080, 14, 0.040), (0.052, 22, 0.032), (0.030, 32, 0.024)):
+            p.setPen(QPen(QColor(0,0,0,alpha), max(0.8, w*wm), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(Qt.NoBrush)
+            p.drawPath(path.translated(0, h*dym))
+        paint_kit(p,krect,primary,secondary,pattern,border=border,bust=False)
     finally:
         p.end()
+    pix=QPixmap.fromImage(img.scaled(w,h,Qt.KeepAspectRatio,Qt.SmoothTransformation))
     if len(_KIT_CACHE)>400: _KIT_CACHE.clear()
-    _KIT_CACHE[key]=pm
-    return pm
+    _KIT_CACHE[key]=pix
+    return pix
 
 
 def menu_bars_pixmap(size=40,color="#aebbd0"):
@@ -1577,13 +1734,15 @@ class MessageListDelegate(QStyledItemDelegate):
     ROLE_SENDER = Qt.UserRole + 9
     ROLE_INITIALS = Qt.UserRole + 10
 
+    ROW_HEIGHT = 64
+
     def sizeHint(self, option, index):
-        return QSize(360, 76)
+        return QSize(360, self.ROW_HEIGHT)
 
     def paint(self, painter, option, index):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing, True)
-        rect = option.rect.adjusted(2, 1, -2, -1)
+        rect = option.rect.adjusted(3, 2, -3, -2)
         selected = bool(option.state & QStyle.State_Selected)
         hover = bool(option.state & QStyle.State_MouseOver)
         unread = bool(index.data(self.ROLE_UNREAD))
@@ -1591,29 +1750,26 @@ class MessageListDelegate(QStyledItemDelegate):
         if not color.isValid():
             color = QColor("#7f93ad")
 
+        # Une seule carte arrondie par courrier : pas de séparateur lourd ni de barre latérale.
         if selected:
-            painter.setPen(Qt.NoPen); painter.setBrush(QColor("#1b2c43"))
-            painter.drawRoundedRect(rect, 8, 8)
+            painter.setPen(QPen(QColor("#2a4769"), 1)); painter.setBrush(QColor("#17293f"))
+            painter.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 9, 9)
         elif hover:
-            painter.setPen(Qt.NoPen); painter.setBrush(QColor("#121f2f"))
-            painter.drawRoundedRect(rect, 8, 8)
-        else:
-            painter.setPen(QPen(QColor("#172635"), 1))
-            painter.drawLine(rect.left() + 10, rect.bottom(), rect.right() - 10, rect.bottom())
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor("#101d2e"))
+            painter.drawRoundedRect(rect, 9, 9)
+        elif unread:
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor("#132238"))
+            painter.drawRoundedRect(rect, 9, 9)
 
-        if unread:
-            painter.setPen(Qt.NoPen); painter.setBrush(QColor("#7fc7e8"))
-            painter.drawRoundedRect(QRectF(rect.left(), rect.top() + 12, 3, rect.height() - 24), 2, 2)
-
-        # Avatar rond avec initiales de l'expéditeur.
-        avatar = QRectF(rect.left() + 11, rect.center().y() - 16, 32, 32)
-        fill = QColor(color); fill.setAlpha(48)
-        edge = QColor(color); edge.setAlpha(150)
+        # Avatar discret aux initiales de l'expéditeur.
+        avatar = QRectF(rect.left() + 12, rect.center().y() - 15, 30, 30)
+        fill = QColor(color); fill.setAlpha(46 if unread else 30)
+        edge = QColor(color); edge.setAlpha(135 if unread else 90)
         painter.setPen(QPen(edge, 1)); painter.setBrush(fill)
         painter.drawEllipse(avatar)
         initials = str(index.data(self.ROLE_INITIALS) or index.data(self.ROLE_BADGE) or "•")
-        f = QFont("Segoe UI", 7); f.setBold(True); f.setWeight(QFont.Black)
-        painter.setFont(f); painter.setPen(QColor("#eaf2fb"))
+        f = QFont("Segoe UI"); f.setPointSizeF(6.8); f.setBold(True); f.setWeight(QFont.Black)
+        painter.setFont(f); painter.setPen(QColor("#e3edf8") if unread else QColor("#bccde0"))
         painter.drawText(avatar, int(Qt.AlignCenter), initials[:2])
 
         text_left = avatar.right() + 11
@@ -1624,40 +1780,46 @@ class MessageListDelegate(QStyledItemDelegate):
                 "report": QColor("#a99bd0"), "rival": QColor("#ff9daa"),
                 "accepted": QColor("#7de0aa"), "closed": QColor("#8ea3bd")}.get(status)
 
-        f = QFont("Segoe UI", 6.5); f.setBold(True)
-        painter.setFont(f); painter.setPen(QColor("#7288a1"))
-        date_w = 68
-        painter.drawText(QRectF(rect.right() - 12 - date_w, rect.top() + 8, date_w, 14),
+        f = QFont("Segoe UI"); f.setPointSizeF(6.5)
+        painter.setFont(f); painter.setPen(QColor("#6c8199"))
+        date_w = 64
+        date_x = text_right - date_w
+        painter.drawText(QRectF(date_x, rect.top() + 9, date_w, 14),
                          int(Qt.AlignRight | Qt.AlignVCenter), date_text)
         if tone is not None:
             painter.setPen(Qt.NoPen); painter.setBrush(tone)
-            painter.drawEllipse(QRectF(rect.right() - 17, rect.top() + 26, 6, 6))
-        sender_right = text_right - (date_w + 12)
+            painter.drawEllipse(QRectF(date_x - 9, rect.top() + 13.5, 5, 5))
+            sender_right = date_x - 15
+        else:
+            sender_right = date_x - 8
 
         sender = str(index.data(self.ROLE_SENDER) or "")
-        f = QFont("Segoe UI", 8); f.setBold(True)
+        f = QFont("Segoe UI"); f.setPointSizeF(8.2); f.setBold(unread)
         painter.setFont(f)
-        painter.setPen(QColor("#f3f8fd") if unread else QColor("#cbd8e7"))
+        painter.setPen(QColor("#f5faff") if unread else QColor("#b7c8db"))
         fm = QFontMetrics(f)
-        painter.drawText(QRectF(text_left, rect.top() + 7, max(10, sender_right - text_left), 15),
+        width = max(10, sender_right - text_left)
+        painter.drawText(QRectF(text_left, rect.top() + 7, width, 16),
                          int(Qt.AlignLeft | Qt.AlignVCenter),
-                         fm.elidedText(sender, Qt.ElideRight, int(max(10, sender_right - text_left))))
+                         fm.elidedText(sender, Qt.ElideRight, int(width)))
 
         title = str(index.data(self.ROLE_TITLE) or "")
-        f = QFont("Segoe UI", 7.5); f.setBold(unread)
-        painter.setFont(f); painter.setPen(QColor("#e6eef8") if unread else QColor("#b6c6d9"))
+        f = QFont("Segoe UI"); f.setPointSizeF(8.3); f.setBold(unread)
+        painter.setFont(f)
+        painter.setPen(QColor("#e8f1fb") if unread else QColor("#9fb2c9"))
         fm = QFontMetrics(f)
-        painter.drawText(QRectF(text_left, rect.top() + 26, max(10, text_right - text_left), 15),
+        width = max(10, text_right - text_left)
+        painter.drawText(QRectF(text_left, rect.top() + 26, width, 16),
                          int(Qt.AlignLeft | Qt.AlignVCenter),
-                         fm.elidedText(title, Qt.ElideRight, int(max(10, text_right - text_left))))
+                         fm.elidedText(title, Qt.ElideRight, int(width)))
 
         preview = str(index.data(self.ROLE_PREVIEW) or "")
-        f = QFont("Segoe UI", 7); f.setBold(False)
-        painter.setFont(f); painter.setPen(QColor("#7f93ad"))
+        f = QFont("Segoe UI"); f.setPointSizeF(7.1)
+        painter.setFont(f); painter.setPen(QColor("#788da5"))
         fm = QFontMetrics(f)
-        painter.drawText(QRectF(text_left, rect.top() + 44, max(10, text_right - text_left), 14),
+        painter.drawText(QRectF(text_left, rect.top() + 44, width, 14),
                          int(Qt.AlignLeft | Qt.AlignVCenter),
-                         fm.elidedText(preview, Qt.ElideRight, int(max(10, text_right - text_left))))
+                         fm.elidedText(preview, Qt.ElideRight, int(width)))
         painter.restore()
 
 
@@ -2053,6 +2215,9 @@ class GameOptionsDialog(QDialog):
             QPushButton#Ghost { border-color:#1f2d40; }
             QComboBox, QSpinBox { background:#0b1521; border:1px solid #223247; }
             QComboBox:hover, QSpinBox:hover { border-color:#3a5573; }
+            QPushButton:focus { border-color:#7d9cc0; }
+            QComboBox:focus, QSpinBox:focus { border:1px solid #6d8cae; }
+            QCheckBox:focus { color:#ffffff; }
         """)
 
         root = QVBoxLayout(self)
@@ -2074,6 +2239,7 @@ class GameOptionsDialog(QDialog):
         head.addWidget(title); head.addWidget(sub)
         hl.addLayout(head, 1)
         close = QPushButton("FERMER"); close.setObjectName("Ghost"); close.setCursor(Qt.PointingHandCursor)
+        close.setAutoDefault(False)
         close.clicked.connect(self.reject)
         hl.addWidget(close)
         root.addWidget(hero)
@@ -2349,9 +2515,9 @@ class GameOptionsDialog(QDialog):
             bug.clicked.connect(lambda: bug_cb(self))
             footer.addWidget(bug)
         cancel = QPushButton("ANNULER"); cancel.setMinimumHeight(40); cancel.setMinimumWidth(120)
-        cancel.clicked.connect(self.reject)
+        cancel.setAutoDefault(False); cancel.clicked.connect(self.reject)
         save = QPushButton("ENREGISTRER"); save.setObjectName("Primary")
-        save.setMinimumHeight(40); save.setMinimumWidth(190)
+        save.setMinimumHeight(40); save.setMinimumWidth(190); save.setDefault(True)
         save.clicked.connect(self.accept)
         footer.addWidget(cancel); footer.addWidget(save)
         root.addLayout(footer)
@@ -2552,6 +2718,7 @@ class PitchZone(QLabel):
 
     def paintEvent(self,event):
         p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         edge=self._edge()
         hover=self.underMouse()
         if self.player_id is None:
@@ -2768,11 +2935,22 @@ class ElidedLabel(QLabel):
 
 
 class FutsalCourt(QFrame):
-    """A futsal court painted in Qt with tactical player zones layered above it.
+    """Terrain de futsal 5v5 (40 x 20 m) peint en Qt avec les zones joueurs.
 
-    Le trace conserve un ratio 2:1 : dans un widget large ou haut, le terrain
-    est centre et jamais ecrase."""
+    Le tracé conserve un ratio 2:1 : dans un widget large ou haut, le terrain
+    est centré et jamais ecrase. Les lignes respectent les dimensions du
+    futsal : but de 3 m, surface de 6 m en arcs, point de 10 m, cercle central
+    de 3 m et zones de remplacement sur les lignes de touche."""
+
     COURT_RATIO = 2.0
+    COURT_LENGTH_M = 40.0
+    COURT_WIDTH_M = 20.0
+    GOAL_WIDTH_M = 3.0
+    GOAL_HEIGHT_M = 2.0
+    CENTER_CIRCLE_RADIUS_M = 3.0
+    PENALTY_AREA_RADIUS_M = 6.0
+    TEN_METRE_DISTANCE_M = 10.0
+    CORNER_ARC_RADIUS_M = 0.25
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -2793,73 +2971,39 @@ class FutsalCourt(QFrame):
             rect=QRectF(rect.left(),rect.center().y()-height/2,rect.width(),height)
         return rect
 
-    def paintEvent(self,event):
-        super().paintEvent(event)
-        painter=QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
+    @staticmethod
+    def _arc_path(path, rect, start_angle, sweep):
+        try:
+            path.arcTo(rect, start_angle, sweep)
+        except Exception:
+            pass
+
+    def _paint_court_surface(self, painter, rect):
+        """Fond synthétique, lumière de salle et bandes de tonte."""
         field=QRectF(self.rect()).adjusted(8,8,-8,-8)
         turf=QLinearGradient(field.topLeft(),field.bottomRight())
         turf.setColorAt(0.0,QColor("#1c7268")); turf.setColorAt(0.48,QColor("#12594f")); turf.setColorAt(1.0,QColor("#0a3c37"))
         painter.setPen(Qt.NoPen); painter.setBrush(turf); painter.drawRoundedRect(field,14,14)
-        # nappe de lumière du plafond + vignettage doux
         glow=QRadialGradient(field.center(),max(field.width(),field.height())*0.64)
         glow.setColorAt(0.0,QColor(255,252,230,34)); glow.setColorAt(0.5,QColor(255,252,230,10)); glow.setColorAt(1.0,QColor(0,0,0,72))
         painter.setBrush(glow); painter.drawRoundedRect(field,14,14)
         painter.setPen(QPen(QColor(128,224,194,58),2.0)); painter.setBrush(Qt.NoBrush)
         painter.drawRoundedRect(field.adjusted(2,2,-2,-2),12,12)
-        rect=self.court_rect()
         if self.vertical:
-            self._paint_vertical_court(painter,rect)
-            painter.end(); return
-        band=rect.width()/12
-        for index in range(0,12,2):
-            painter.setBrush(QColor(255,255,255,12)); painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(QRectF(rect.left()+index*band,rect.top()+2,band,rect.height()-4),2,2)
-        # ligne de touche lumineuse + tracés
-        painter.setPen(QPen(QColor(255,255,255,34),5.0)); painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(rect,14,14)
-        line=QPen(QColor(232,248,241,195),2.2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
-        painter.setPen(line); painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(rect,14,14)
-        cx,cy=rect.center().x(),rect.center().y(); circle=rect.height()*.23
-        # Long axis runs left-to-right: goals and penalty areas sit on the short ends.
-        painter.drawLine(QPointF(cx,rect.top()),QPointF(cx,rect.bottom())); painter.drawEllipse(QPointF(cx,cy),circle,circle)
-        painter.setPen(QPen(QColor(232,248,241,70),1.2)); painter.setBrush(Qt.NoBrush)
-        painter.drawEllipse(QPointF(cx,cy),circle*0.58,circle*0.58)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,248,240,205)); painter.drawEllipse(QPointF(cx,cy),3.4,3.4)
-        painter.setPen(QPen(QColor(255,213,120,120),1.2)); painter.setBrush(Qt.NoBrush); painter.drawEllipse(QPointF(cx,cy),6.4,6.4)
-        painter.setPen(line); painter.setBrush(Qt.NoBrush)
-        box_w,box_h=rect.width()*.19,rect.height()*.48
-        painter.drawRoundedRect(QRectF(rect.left(),cy-box_h/2,box_w,box_h),8,8)
-        painter.drawRoundedRect(QRectF(rect.right()-box_w,cy-box_h/2,box_w,box_h),8,8)
-        # arcs de surface (6 m) devant chaque but
-        for side in (-1,1):
-            gx=rect.left() if side<0 else rect.right()
-            r=rect.width()*.115
-            arc=QPainterPath()
-            if side<0:
-                arc.moveTo(gx,cy-box_h*0.30)
-                arc.quadTo(gx+r*1.35,cy-box_h*0.18,gx+r,cy)
-                arc.quadTo(gx+r*1.35,cy+box_h*0.18,gx,cy+box_h*0.30)
-            else:
-                arc.moveTo(gx,cy-box_h*0.30)
-                arc.quadTo(gx-r*1.35,cy-box_h*0.18,gx-r,cy)
-                arc.quadTo(gx-r*1.35,cy+box_h*0.18,gx,cy+box_h*0.30)
-            painter.setPen(QPen(QColor(232,248,241,130),1.5)); painter.drawPath(arc)
-        goal_h=rect.height()*.18
-        for gx in (rect.left()-9,rect.right()-1):
-            gx0=gx
-            # filet du but
-            painter.setPen(QPen(QColor(230,242,250,90),0.8))
-            for k in range(1,5):
-                yy=cy-goal_h/2+goal_h*k/5.0
-                painter.drawLine(QPointF(gx0+1,yy),QPointF(gx0+9,yy))
-            for k in range(1,4):
-                xx=gx0+2+k*2.0
-                painter.drawLine(QPointF(xx,cy-goal_h/2+1),QPointF(xx,cy+goal_h/2-1))
-            painter.setPen(QPen(QColor(236,247,255,220),2.0)); painter.setBrush(QColor(12,24,28,90))
-            painter.drawRoundedRect(QRectF(gx0,cy-goal_h/2,10,goal_h),3,3)
-        # arcs de corner
-        corner=rect.height()*.06
+            band=rect.height()/12
+            for index in range(0,12,2):
+                painter.setBrush(QColor(255,255,255,12)); painter.setPen(Qt.NoPen)
+                painter.drawRoundedRect(QRectF(rect.left()+2,rect.top()+index*band,
+                                               rect.width()-4,band),2,2)
+        else:
+            band=rect.width()/12
+            for index in range(0,12,2):
+                painter.setBrush(QColor(255,255,255,12)); painter.setPen(Qt.NoPen)
+                painter.drawRoundedRect(QRectF(rect.left()+index*band,rect.top()+2,band,rect.height()-4),2,2)
+
+    def _paint_corner_arcs(self, painter, rect):
+        corner=max(5.0,rect.height()*(self.CORNER_ARC_RADIUS_M/self.COURT_WIDTH_M)*2.4)
+        corner=min(corner,rect.height()*0.06)
         painter.setPen(QPen(QColor(232,248,241,150),1.4))
         for (px,py,a0) in ((rect.left(),rect.bottom(),0.0),(rect.right(),rect.bottom(),90.0),
                            (rect.right(),rect.top(),180.0),(rect.left(),rect.top(),270.0)):
@@ -2867,47 +3011,153 @@ class FutsalCourt(QFrame):
             cp=QPainterPath(); cp.moveTo(px+corner*math.cos(rad),py-corner*math.sin(rad))
             cp.arcTo(QRectF(px-corner,py-corner,corner*2,corner*2),a0,90.0)
             painter.drawPath(cp)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,248,240,195))
-        painter.drawEllipse(QPointF(rect.left()+box_w*.68,cy),3,3)
-        painter.drawEllipse(QPointF(rect.right()-box_w*.68,cy),3,3)
+
+    def _paint_goal_horizontal(self, painter, rect, side, goal_w):
+        """But de 3 m + filet, dessiné à l'extérieur de la ligne de but."""
+        cy=rect.center().y()
+        gx=rect.left() if side<0 else rect.right()
+        depth=max(8.0,rect.width()*0.014)
+        gx0=gx-depth if side<0 else gx
+        y0=cy-goal_w/2.0
+        painter.setPen(QPen(QColor(230,242,250,100),0.8))
+        for k in range(1,5):
+            yy=y0+goal_w*k/5.0
+            painter.drawLine(QPointF(gx0+1.0,yy),QPointF(gx0+depth-1.0,yy))
+        for k in range(1,4):
+            xx=gx0+depth*k/4.0
+            painter.drawLine(QPointF(xx,y0+1.0),QPointF(xx,y0+goal_w-1.0))
+        painter.setPen(QPen(QColor(236,247,255,225),2.2)); painter.setBrush(QColor(12,24,28,95))
+        painter.drawRoundedRect(QRectF(gx0,y0,depth,goal_w),3,3)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(255,255,255,235))
+        painter.drawEllipse(QPointF(gx,y0),2.0,2.0)
+        painter.drawEllipse(QPointF(gx,y0+goal_w),2.0,2.0)
+
+    def _paint_goal_vertical(self, painter, rect, side, goal_w):
+        cx=rect.center().x()
+        gy=rect.top() if side<0 else rect.bottom()
+        depth=max(8.0,rect.height()*0.014)
+        gy0=gy-depth if side<0 else gy
+        x0=cx-goal_w/2.0
+        painter.setPen(QPen(QColor(230,242,250,100),0.8))
+        for k in range(1,5):
+            xx=x0+goal_w*k/5.0
+            painter.drawLine(QPointF(xx,gy0+1.0),QPointF(xx,gy0+depth-1.0))
+        for k in range(1,4):
+            yy=gy0+depth*k/4.0
+            painter.drawLine(QPointF(x0+1.0,yy),QPointF(x0+goal_w-1.0,yy))
+        painter.setPen(QPen(QColor(236,247,255,225),2.2)); painter.setBrush(QColor(12,24,28,95))
+        painter.drawRoundedRect(QRectF(x0,gy0,goal_w,depth),3,3)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(255,255,255,235))
+        painter.drawEllipse(QPointF(x0,gy),2.0,2.0)
+        painter.drawEllipse(QPointF(x0+goal_w,gy),2.0,2.0)
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        painter=QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
+        rect=self.court_rect()
+        self._paint_court_surface(painter,rect)
+        if self.vertical:
+            self._paint_vertical_court(painter,rect)
+            painter.end(); return
+        line=QPen(QColor(232,248,241,195),2.2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
+        faint=QPen(QColor(232,248,241,135),1.6,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
+        painter.setPen(QPen(QColor(255,255,255,34),5.0)); painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(rect,14,14)
+        painter.setPen(line); painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(rect,14,14)
+        cx,cy=rect.center().x(),rect.center().y()
+        # Cercle central : 3 m de rayon (le terrain fait 20 m de large)
+        circle=rect.height()*(self.CENTER_CIRCLE_RADIUS_M/self.COURT_WIDTH_M)
+        painter.drawLine(QPointF(cx,rect.top()),QPointF(cx,rect.bottom()))
+        painter.drawEllipse(QPointF(cx,cy),circle,circle)
+        painter.setPen(QPen(QColor(232,248,241,70),1.2)); painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QPointF(cx,cy),circle*0.58,circle*0.58)
+        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,248,240,205)); painter.drawEllipse(QPointF(cx,cy),3.4,3.4)
+        painter.setPen(QPen(QColor(255,213,120,130),1.2)); painter.setBrush(Qt.NoBrush); painter.drawEllipse(QPointF(cx,cy),6.4,6.4)
+        # Cage de 3 m et surface de 6 m en arcs (spécificité futsal)
+        goal_w=rect.height()*(self.GOAL_WIDTH_M/self.COURT_WIDTH_M)
+        r6=rect.height()*(self.PENALTY_AREA_RADIUS_M/self.COURT_WIDTH_M)
+        for side in (-1,1):
+            gx=rect.left() if side<0 else rect.right()
+            dirx=1.0 if side<0 else -1.0
+            post_top=cy-goal_w/2.0; post_bot=cy+goal_w/2.0
+            path=QPainterPath()
+            path.moveTo(gx,post_top-r6)
+            arc_top=QRectF(gx-r6,post_top-r6,r6*2,r6*2)
+            arc_bot=QRectF(gx-r6,post_bot-r6,r6*2,r6*2)
+            if side<0:
+                self._arc_path(path,arc_top,90,-90)
+                path.lineTo(gx+r6,post_bot)
+                self._arc_path(path,arc_bot,0,-90)
+            else:
+                self._arc_path(path,arc_top,90,90)
+                path.lineTo(gx-r6,post_bot)
+                self._arc_path(path,arc_bot,180,90)
+            painter.setPen(faint); painter.setBrush(Qt.NoBrush); painter.drawPath(path)
+            # Point de 10 m (25 % de la longueur depuis la ligne de but)
+            pen_x=gx+dirx*rect.width()*(self.TEN_METRE_DISTANCE_M/self.COURT_LENGTH_M)
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,248,240,205))
+            painter.drawEllipse(QPointF(pen_x,cy),3.2,3.2)
+            painter.setPen(QPen(QColor(255,213,120,130),1.2)); painter.setBrush(Qt.NoBrush)
+            painter.drawEllipse(QPointF(pen_x,cy),6.2,6.2)
+            self._paint_goal_horizontal(painter,rect,side,goal_w)
+        self._paint_corner_arcs(painter,rect)
+        # Zones de remplacement discrètes de part et d'autre de la médiane
+        sub_half=rect.width()*0.09
+        tick=max(5.0,rect.height()*0.035)
+        painter.setPen(QPen(QColor(255,213,120,150),1.8))
+        for x0 in (cx-sub_half,cx+sub_half):
+            painter.drawLine(QPointF(x0,rect.top()),QPointF(x0,rect.top()+tick))
+            painter.drawLine(QPointF(x0,rect.bottom()),QPointF(x0,rect.bottom()-tick))
         painter.end()
 
     def _paint_vertical_court(self,painter,rect):
         """Terrain portrait : buts en haut/bas, ligne médiane horizontale."""
-        backdrop=QPainterPath(); backdrop.addRoundedRect(rect,14,14)
-        painter.save(); painter.setClipPath(backdrop)
-        light=QRadialGradient(rect.center(),max(rect.width(),rect.height())*0.62)
-        light.setColorAt(0.0,QColor(255,252,230,26)); light.setColorAt(1.0,QColor(0,0,0,54))
-        painter.setPen(Qt.NoPen); painter.setBrush(light); painter.drawRect(rect)
-        painter.restore()
-        band=rect.height()/12
-        for index in range(0,12,2):
-            painter.setBrush(QColor(255,255,255,12)); painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(QRectF(rect.left()+2,rect.top()+index*band,
-                                           rect.width()-4,band),2,2)
+        line=QPen(QColor(232,248,241,195),2.2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
+        faint=QPen(QColor(232,248,241,135),1.6,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
         painter.setPen(QPen(QColor(255,255,255,30),5.0)); painter.setBrush(Qt.NoBrush)
         painter.drawRoundedRect(rect,14,14)
-        line=QPen(QColor(232,248,241,195),2.2,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
         painter.setPen(line); painter.setBrush(Qt.NoBrush)
         painter.drawRoundedRect(rect,14,14)
         cx,cy=rect.center().x(),rect.center().y()
         painter.drawLine(QPointF(rect.left(),cy),QPointF(rect.right(),cy))
-        circle=rect.width()*.23
+        circle=rect.width()*(self.CENTER_CIRCLE_RADIUS_M/self.COURT_WIDTH_M)
         painter.drawEllipse(QPointF(cx,cy),circle,circle)
         painter.setPen(QPen(QColor(232,248,241,70),1.2)); painter.drawEllipse(QPointF(cx,cy),circle*0.58,circle*0.58)
         painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,205))
         painter.drawEllipse(QPointF(cx,cy),3.4,3.4)
-        painter.setPen(line); painter.setBrush(Qt.NoBrush)
-        box_w,box_h=rect.width()*.48,rect.height()*.19
-        painter.drawRoundedRect(QRectF(cx-box_w/2,rect.top(),box_w,box_h),8,8)
-        painter.drawRoundedRect(QRectF(cx-box_w/2,rect.bottom()-box_h,box_w,box_h),8,8)
-        goal_w=rect.width()*.18
-        for gy in (rect.top()-9,rect.bottom()-1):
-            painter.setPen(QPen(QColor(236,247,255,220),2.0)); painter.setBrush(QColor(12,24,28,90))
-            painter.drawRoundedRect(QRectF(cx-goal_w/2,gy,goal_w,10),3,3)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,195))
-        painter.drawEllipse(QPointF(cx,rect.top()+box_h*.68),3,3)
-        painter.drawEllipse(QPointF(cx,rect.bottom()-box_h*.68),3,3)
+        goal_w=rect.width()*(self.GOAL_WIDTH_M/self.COURT_WIDTH_M)
+        r6=rect.width()*(self.PENALTY_AREA_RADIUS_M/self.COURT_WIDTH_M)
+        for side in (-1,1):
+            gy=rect.top() if side<0 else rect.bottom()
+            diry=1.0 if side<0 else -1.0
+            post_l=cx-goal_w/2.0; post_r=cx+goal_w/2.0
+            path=QPainterPath()
+            path.moveTo(post_l-r6,gy)
+            arc_l=QRectF(post_l-r6,gy-r6,r6*2,r6*2)
+            arc_r=QRectF(post_r-r6,gy-r6,r6*2,r6*2)
+            if side<0:
+                self._arc_path(path,arc_l,180,90)
+                path.lineTo(post_r,gy+r6)
+                self._arc_path(path,arc_r,270,90)
+            else:
+                self._arc_path(path,arc_l,180,-90)
+                path.lineTo(post_r,gy-r6)
+                self._arc_path(path,arc_r,90,-90)
+            painter.setPen(faint); painter.setBrush(Qt.NoBrush); painter.drawPath(path)
+            pen_y=gy+diry*rect.height()*(self.TEN_METRE_DISTANCE_M/self.COURT_LENGTH_M)
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor(235,245,240,205))
+            painter.drawEllipse(QPointF(cx,pen_y),3.2,3.2)
+            painter.setPen(QPen(QColor(255,213,120,130),1.2)); painter.setBrush(Qt.NoBrush)
+            painter.drawEllipse(QPointF(cx,pen_y),6.2,6.2)
+            self._paint_goal_vertical(painter,rect,side,goal_w)
+        self._paint_corner_arcs(painter,rect)
+        sub_half=rect.height()*0.09
+        tick=max(5.0,rect.width()*0.035)
+        painter.setPen(QPen(QColor(255,213,120,150),1.8))
+        for y0 in (cy-sub_half,cy+sub_half):
+            painter.drawLine(QPointF(rect.left(),y0),QPointF(rect.left()+tick,y0))
+            painter.drawLine(QPointF(rect.right(),y0),QPointF(rect.right()-tick,y0))
 
 
 class TacticalBoard(FutsalCourt):
@@ -2923,7 +3173,7 @@ class TacticalBoard(FutsalCourt):
         self.zones={}
         self.positions={}
         self.vertical=False
-        self.setMinimumSize(480,280)
+        self.setMinimumSize(480,400)
         policy=QSizePolicy(QSizePolicy.Expanding,QSizePolicy.Preferred)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
@@ -2934,7 +3184,7 @@ class TacticalBoard(FutsalCourt):
     def heightForWidth(self,width):
         if self.vertical:
             return int(min(500,max(400,width*2.0+26)))
-        return int(min(560,max(300,width/self.COURT_RATIO+26)))
+        return int(min(560,max(400,width/self.COURT_RATIO+26)))
 
     def set_vertical(self,value=True):
         self.vertical=bool(value)
@@ -2943,7 +3193,7 @@ class TacticalBoard(FutsalCourt):
             self.setMinimumSize(260,400)
             self.setMaximumHeight(500)
         else:
-            self.setMinimumSize(480,280)
+            self.setMinimumSize(480,400)
             self.setMaximumHeight(560)
         policy=QSizePolicy(QSizePolicy.Expanding,QSizePolicy.Preferred)
         policy.setHeightForWidth(True)
@@ -2996,25 +3246,23 @@ class TacticalBoard(FutsalCourt):
 
 MATCH_ACTION_LABELS = {
     "kickoff": "ENGAGEMENT", "build": "CONSTRUCTION", "pass": "PASSE",
-    "turnover": "INTERCEPTION", "shot": "TIR", "goal": "BUT", "save": "ARRÊT",
+    "turnover": "INTERCEPTION", "shot": "TIR", "shot_miss": "TIR À CÔTÉ",
+    "goal": "BUT", "save": "ARRÊT",
     "foul": "FAUTE", "corner": "CORNER", "free_kick": "COUP FRANC",
     "substitution": "REMPLACEMENT", "timeout": "TEMPS MORT", "ten_metre": "COUP FRANC 10 M",
+    "instruction": "CONSIGNE", "shout": "CRI DU COACH", "yellow_card": "CARTON JAUNE",
+    "red": "CARTON ROUGE",
 }
 # Le simple temps de possession n'est pas un temps fort : il ne remplit pas le bandeau.
 MATCH_BANNER_QUIET = ("build",)
 
 # Durée du clignotement "but" (ticks de 400 ms) et du ralentissement associé.
 GOAL_FLASH_TICKS = 10
-GOAL_SLOW_MS = 4500
+GOAL_SLOW_MS = 6800
 
 
 class MatchActionBanner(QFrame):
-    """Bandeau du direct : résumé des derniers temps forts, coloré par équipe.
-
-    Chaque pastille montre l'heure, l'action (PASSE, TIR, BUT, FAUTE, CORNER…), son
-    équipe par la couleur et une ligne de détail (buteur, passeur → récepteur, gardien…).
-    Sur but, le bandeau clignote aux couleurs de l'équipe qui marque.
-    """
+    # Bandeau du direct : un temps fort lisible, coloré par l'équipe concernée.
     SLOTS = 5
 
     def __init__(self, parent=None):
@@ -3025,34 +3273,36 @@ class MatchActionBanner(QFrame):
         self.home_color = "#72dfbd"; self.away_color = "#ffbd73"
         self.elapsed_seconds = 0; self.score = (0, 0)
         self.action_text = "COUP D'ENVOI"
+        self._last_detail = ""
         self._entries = []
         self._flash_on = False; self._flash_color = QColor("#ffffff"); self._flash_ticks = 0
         self._flash_timer = None
-        root = QVBoxLayout(self); root.setContentsMargins(10, 4, 10, 5); root.setSpacing(3)
-        head = QHBoxLayout(); head.setSpacing(8)
+        row = QHBoxLayout(self); row.setContentsMargins(12, 4, 12, 4); row.setSpacing(8)
+        self.accent = QFrame(); self.accent.setFixedSize(3, 15)
+        self.accent.setStyleSheet("background:#4d6280;border:0;border-radius:1px;")
+        row.addWidget(self.accent, 0, Qt.AlignVCenter)
         self.action_label = QLabel(self.action_text)
-        self.action_label.setStyleSheet("font-size:9.5pt;font-weight:900;letter-spacing:1px;color:#e9edf7;")
+        self.action_label.setStyleSheet("font-size:8.5pt;font-weight:900;letter-spacing:.8px;color:#e9edf7;")
         self.action_label.setMinimumWidth(0)
-        self.hint_label = QLabel("Les actions s'ajoutent au fil du match, en bas de page.")
-        self.hint_label.setObjectName("Muted"); self.hint_label.setStyleSheet("font-size:7pt;")
-        self.hint_label.setMinimumWidth(0)
+        row.addWidget(self.action_label)
+        self.detail_label = QLabel("")
+        self.detail_label.setObjectName("Muted")
+        self.detail_label.setStyleSheet("font-size:8pt;color:#a9b8cc;")
+        self.detail_label.setMinimumWidth(0)
+        self.detail_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        row.addWidget(self.detail_label, 1)
+        self.hint_label = QLabel("")
+        self.hint_label.setVisible(False)
         self.clock_label = QLabel("00:00  •  0 — 0")
-        self.clock_label.setStyleSheet("font-size:8pt;font-weight:900;color:#cdb8ff;")
-        head.addWidget(self.action_label); head.addStretch(1); head.addWidget(self.hint_label); head.addWidget(self.clock_label)
-        root.addLayout(head)
-        self.chips_row = QHBoxLayout(); self.chips_row.setSpacing(6)
-        root.addLayout(self.chips_row)
-        self._slots = []
-        for _ in range(self.SLOTS):
-            chip = QFrame(); chip.setObjectName("MatchBannerSlot")
-            inner = QVBoxLayout(chip); inner.setContentsMargins(7, 2, 7, 3); inner.setSpacing(0)
-            header = QLabel(); header.setMinimumWidth(0)
-            label = QLabel(); label.setMinimumWidth(0)
-            detail = QLabel(); detail.setMinimumWidth(0)
-            inner.addWidget(header); inner.addWidget(label); inner.addWidget(detail)
-            self.chips_row.addWidget(chip, 1)
-            self._slots.append({"frame": chip, "header": header, "label": label, "detail": detail})
-        self._refresh_chips()
+        self.clock_label.setStyleSheet("font-size:8pt;font-weight:800;color:#9fb0c8;")
+        row.addWidget(self.clock_label)
+        # Compatibilité : les temps forts restent consultables dans le journal du match.
+        self.chips_row = QHBoxLayout(); self._slots = []
+        self.setMinimumHeight(0)
+
+    def sizeHint(self):
+        base = super().sizeHint()
+        return QSize(base.width(), max(30, base.height()))
 
     # ------------------------------------------------------------------ réglages
     def set_teams(self, home_name, away_name, home_players=None, away_players=None):
@@ -3073,8 +3323,11 @@ class MatchActionBanner(QFrame):
     def clear(self):
         self.stop_flash()
         self._entries = []; self.elapsed_seconds = 0; self.score = (0, 0)
+        self._last_detail = ""
         self.action_text = "COUP D'ENVOI"; self.action_label.setText(self.action_text)
-        self.action_label.setStyleSheet("font-size:9.5pt;font-weight:900;letter-spacing:1px;color:#e9edf7;")
+        self.action_label.setStyleSheet("font-size:8.5pt;font-weight:900;letter-spacing:.8px;color:#e9edf7;")
+        self.detail_label.setText("")
+        self.accent.setStyleSheet("background:#4d6280;border:0;border-radius:1px;")
         self.clock_label.setText("00:00  •  0 — 0")
         self._refresh_chips()
 
@@ -3084,6 +3337,10 @@ class MatchActionBanner(QFrame):
         self._paint_header(side, label)
         if kind not in MATCH_BANNER_QUIET:
             self.push_action(side, label, detail=detail)
+        else:
+            if detail:
+                self._last_detail = str(detail)
+            self.detail_label.setText(self._last_detail)
 
     def animate_pass(self, side, receiver_index=0, detail=""):
         self.animate_action(side, "pass", detail=detail)
@@ -3092,17 +3349,21 @@ class MatchActionBanner(QFrame):
         self.stop_flash()
         self.action_text = "COUP DE SIFFLET FINAL"
         self.action_label.setText(self.action_text)
-        self.action_label.setStyleSheet("font-size:11pt;font-weight:900;letter-spacing:1px;color:#c5cce0;")
+        self.action_label.setStyleSheet("font-size:8.5pt;font-weight:900;letter-spacing:.8px;color:#b8c4d8;")
+        self.detail_label.setText("")
+        self.accent.setStyleSheet("background:#4d6280;border:0;border-radius:1px;")
 
     def push_action(self, side, label, stamp=None, detail=""):
         if not label:
             return
         color = self.home_color if side == "h" else self.away_color
         name = self.home_name if side == "h" else self.away_name
-        self._entries.append({"side": side, "label": str(label), "color": color,
-                              "stamp": stamp or self.clock_text(), "team": self._initials(name),
-                              "detail": str(detail)})
+        entry = {"side": side, "label": str(label), "color": color,
+                 "stamp": stamp or self.clock_text(), "team": self._initials(name),
+                 "detail": str(detail)}
+        self._entries.append(entry)
         del self._entries[:-self.SLOTS]
+        self._last_detail = entry["detail"]
         self._refresh_chips()
 
     def rename_last_action(self, label):
@@ -3114,7 +3375,6 @@ class MatchActionBanner(QFrame):
 
     # ------------------------------------------------------------------ effet but (clignotement)
     def goal_flash(self, color):
-        """Clignote le bandeau aux couleurs de l'équipe qui marque pendant quelques secondes."""
         self.stop_flash()
         self._flash_color = QColor(color)
         if not self._flash_color.isValid():
@@ -3129,17 +3389,20 @@ class MatchActionBanner(QFrame):
     def stop_flash(self):
         if self._flash_timer is not None:
             self._flash_timer.stop()
+        was_on = self._flash_on
         self._flash_on = False; self._flash_ticks = 0
         self._flash_color = QColor("#ffffff")
+        if was_on:
+            self._apply_flash_style()
 
     def _tick_goal_flash(self):
         self._flash_ticks += 1
         self._flash_on = not self._flash_on
-        self._refresh_chips()
+        self._apply_flash_style()
         if self._flash_ticks >= GOAL_FLASH_TICKS:
             self._flash_timer.stop()
             self._flash_on = False
-            self._refresh_chips()
+            self._apply_flash_style()
 
     # ------------------------------------------------------------------ interne
     def _initials(self, name):
@@ -3148,60 +3411,27 @@ class MatchActionBanner(QFrame):
 
     def _paint_header(self, side, label):
         color = self.home_color if side == "h" else self.away_color
+        qc = QColor(color)
+        if not qc.isValid():
+            qc = QColor("#7fb7e8")
         self.action_text = label
         self.action_label.setText(label)
-        self.action_label.setStyleSheet(f"font-size:9.5pt;font-weight:900;letter-spacing:1px;color:{color};")
+        self.action_label.setStyleSheet(f"font-size:8.5pt;font-weight:900;letter-spacing:.8px;color:{qc.lighter(130).name()};")
+        self.accent.setStyleSheet(f"background:{qc.name()};border:0;border-radius:1px;")
+
+    def _apply_flash_style(self):
+        if self._flash_on and self._entries:
+            c = self._flash_color
+            self.setStyleSheet(
+                f"QFrame#MatchBanner{{background:rgba({c.red()},{c.green()},{c.blue()},48);"
+                f"border:1px solid {c.lighter(135).name()};border-radius:12px;}}")
+        else:
+            self.setStyleSheet("")
 
     def _refresh_chips(self):
-        visible = self._entries[-self.SLOTS:]
-        for index, slot in enumerate(self._slots):
-            position = index - (self.SLOTS - len(visible))
-            self._paint_slot(slot, visible[position] if position >= 0 else None)
-
-    def _chip_style(self, color_name, base_alpha=34, border_alpha=120, extra_border=""):
-        c = QColor(color_name)
-        if not c.isValid():
-            c = QColor("#72dfbd")
-        rules = [
-            f"QFrame#MatchBannerChip{{background:rgba({c.red()},{c.green()},{c.blue()},{base_alpha});",
-            f"border:1px solid rgba({c.red()},{c.green()},{c.blue()},{border_alpha});",
-            f"border-left:4px solid {c.name()};border-radius:8px;}}",
-        ]
-        if extra_border:
-            rules.insert(1, f"border:3px solid {extra_border};")
-        return "".join(rules)
-
-    def _paint_slot(self, slot, entry):
-        frame = slot["frame"]; header = slot["header"]; label = slot["label"]; detail = slot["detail"]
-        flashing = self._flash_on and entry is not None
-        if entry is None:
-            frame.setObjectName("MatchBannerSlot"); frame.setToolTip("")
-            frame.setStyleSheet("QFrame#MatchBannerSlot{background:#111a2b;border:1px dashed #253247;border-radius:8px;}")
-            header.setText("")
-            label.setText("·"); label.setAlignment(Qt.AlignCenter)
-            label.setStyleSheet("color:#4d5b70;font-weight:900;")
-            detail.setText("")
-            return
-        color = QColor(entry["color"])
-        if not color.isValid():
-            color = QColor("#72dfbd")
-        frame.setObjectName("MatchBannerChip")
-        frame.setToolTip(f"{entry['team']} • {entry['label']}" + (f" — {entry['detail']}" if entry['detail'] else ""))
-        accent = color.name()
-        flash_border = ""
-        if flashing:
-            fc = self._flash_color.lighter(150)
-            flash_border = fc.name()
-        frame.setStyleSheet(self._chip_style(accent, extra_border=flash_border))
-        header.setText(f"{entry['stamp']}  •  {entry['team']}")
-        header.setStyleSheet("font-size:6.4pt;font-weight:700;color:#9fb0c8;")
-        label.setText(entry["label"]); label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        label.setStyleSheet(f"font-size:8.3pt;font-weight:900;color:{color.lighter(135).name()};")
-        if entry.get("detail"):
-            detail.setText(entry["detail"]); detail.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            detail.setStyleSheet("font-size:7pt;color:#b9c6d6;")
-        else:
-            detail.setText("")
+        entry = self._entries[-1] if self._entries else None
+        self.detail_label.setText(str(entry.get("detail") or "") if entry is not None else self._last_detail)
+        self._apply_flash_style()
 """Widgets de présentation inspirés des écrans de gestion football.
 Aucune logique métier : les données sont injectées par l'application.
 """

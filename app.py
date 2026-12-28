@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (
 
     QTextBrowser, QDialog, QSpinBox, QDialogButtonBox, QScrollArea, QSlider, QGraphicsOpacityEffect, QMenu, QDateEdit,
 
-    QGraphicsDropShadowEffect, QButtonGroup, QToolButton, QCheckBox, QLayout
+    QGraphicsDropShadowEffect, QButtonGroup, QToolButton, QCheckBox, QLayout,
+    QScrollBar, QAbstractSlider, QAbstractScrollArea, QDoubleSpinBox, QTabBar
 
 )
 
@@ -36,6 +37,10 @@ from PySide6.QtWidgets import QSizePolicy
 from legacy_import import import_legacy_dump
 
 import ai_clubs
+import agents as agent_engine
+import academy_plus
+import staff_plus
+import economy_plus
 
 from ui_components import (ClubIdentityPreview, ClubSetupDialog, GameOptionsDialog, TacticalList, FutsalCourt, TacticalBoard, ElidedLabel, BenchItemDelegate, PitchZone, DraggableBench, kit_pixmap, kit_pattern_for, paint_kit, paint_crest,
 
@@ -53,6 +58,187 @@ QDialog = GameDialog
 APP_NAME = "FUTSAL MANAGER"
 
 APP_VERSION = "2027.2"
+
+
+
+# Mode "moments clés" : le chrono accélère entre les temps forts et ralentit
+# automatiquement sur les actions chaudes (tir, but, carton, 10 m, blessure).
+KEY_MOMENT_CATEGORIES = ("goal", "shot", "yellow_card", "red", "ten_metre", "injury")
+KEY_MOMENT_SKIP_MS = 100
+KEY_MOMENT_WATCH_MS = 900
+KEY_MOMENT_WINDOW_S = 3.2
+# But en mode moments clés : on laisse vraiment le temps de voir la
+# célébration, le ralenti et la remise en jeu avant de repartir en 8×.
+KEY_MOMENT_GOAL_WATCH_MS = 1200
+KEY_MOMENT_GOAL_WINDOW_S = 5.8
+
+# Replays / temps forts du direct : catégories déclencheuses, délai après
+# l'action (pour laisser le ballon entrer au fond) et priorité du ticker.
+MATCH_REPLAY_CATEGORIES = ("goal", "shot", "yellow_card", "red", "ten_metre")
+MATCH_REPLAY_DELAYS = {"goal": 950, "shot": 320, "yellow_card": 240, "red": 240, "ten_metre": 240}
+MATCH_COMMENTARY_PRIORITY = (
+    "goal", "red", "yellow_card", "fulltime", "halftime", "kickoff",
+    "substitution", "coach", "instruction", "shout", "ten_metre", "injury", "shot",
+)
+MATCH_COMMENTARY_ACCENTS = {
+    "goal": "#8fe0a3", "shot": "#ffd98a", "save": "#9cc9ff",
+    "yellow_card": "#ffd166", "red": "#ff9daa", "fulltime": "#c9a8ff",
+    "halftime": "#c9a8ff", "kickoff": "#7fb7e8", "ten_metre": "#ffb37a",
+    "injury": "#f3ad4d", "substitution": "#9be8c4", "coach": "#c9a8ff",
+    "instruction": "#c9a8ff", "shout": "#c9a8ff",
+    "plan": "#d6b45d",
+}
+
+# ------------------------------------------------------------------ plan de match
+TACTICAL_PRESETS = {
+    "equilibre": {
+        "title": "Équilibré · contrôle", "label": "Équilibré",
+        "values": {"formation": "3-1 · Pivot", "mentality": "Équilibrée", "tempo": "Normal",
+                   "press_intensity": "Médian", "block_height": "Médian",
+                   "attack_width": "Équilibré", "attack_focus": "Équilibré",
+                   "rotation_style": "Équilibrées", "goalkeeper_distribution": "Équilibrée"},
+    },
+    "possession": {
+        "title": "Possession · mouvement et largeur", "label": "Possession",
+        "values": {"formation": "4-0 · Mouvement", "mentality": "Équilibrée", "tempo": "Patient",
+                   "press_intensity": "Médian", "block_height": "Médian",
+                   "attack_width": "Large", "attack_focus": "Ailes",
+                   "rotation_style": "Équilibrées", "goalkeeper_distribution": "Courte"},
+    },
+    "contre": {
+        "title": "Contre · bloc compact et sortie rapide", "label": "Contre",
+        "values": {"formation": "2-2 · Largeur", "mentality": "Prudente", "tempo": "Rapide",
+                   "press_intensity": "Bas", "block_height": "Bas",
+                   "attack_width": "Étroit", "attack_focus": "Pivot",
+                   "rotation_style": "Équilibrées", "goalkeeper_distribution": "Directe"},
+    },
+    "pressing": {
+        "title": "Pressing haut · récupération agressive", "label": "Pressing haut",
+        "values": {"formation": "3-1 · Pivot", "mentality": "Équilibrée", "tempo": "Rapide",
+                   "press_intensity": "Haut", "block_height": "Haut",
+                   "attack_width": "Large", "attack_focus": "Ailes",
+                   "rotation_style": "Agressives", "goalkeeper_distribution": "Rapide"},
+    },
+    "powerplay": {
+        "title": "Powerplay · gardien volant, risque maximal", "label": "Powerplay",
+        "values": {"formation": "Gardien volant · Risqué", "mentality": "Offensive", "tempo": "Rapide",
+                   "press_intensity": "Haut", "block_height": "Haut",
+                   "attack_width": "Large", "attack_focus": "Axe central",
+                   "rotation_style": "Agressives", "goalkeeper_distribution": "Directe"},
+    },
+}
+
+COACH_INSTRUCTIONS = {
+    "pressing": {
+        "name": "Pressing haut", "short": "PRESSING HAUT",
+        "values": {"mentality": "Équilibrée", "tempo": "Rapide",
+                   "press_intensity": "Haut", "block_height": "Haut"},
+    },
+    "counter": {
+        "name": "Bloc bas & contre", "short": "BLOC BAS",
+        "values": {"formation": "2-2 · Largeur", "mentality": "Prudente", "tempo": "Rapide",
+                   "press_intensity": "Bas", "block_height": "Bas", "attack_focus": "Pivot"},
+    },
+    "possession": {
+        "name": "Conserver le ballon", "short": "POSSESSION",
+        "values": {"mentality": "Équilibrée", "tempo": "Patient",
+                   "press_intensity": "Médian", "block_height": "Médian",
+                   "attack_width": "Large", "goalkeeper_distribution": "Courte"},
+    },
+    "wings": {
+        "name": "Attaquer les ailes", "short": "JEU SUR LES AILES",
+        "values": {"formation": "4-0 · Mouvement", "mentality": "Offensive", "tempo": "Rapide",
+                   "attack_width": "Large", "attack_focus": "Ailes"},
+    },
+    "powerplay": {
+        "name": "Gardien volant", "short": "GARDIEN VOLANT",
+        "values": {"formation": "Gardien volant · Risqué", "mentality": "Offensive",
+                   "tempo": "Rapide", "press_intensity": "Haut", "block_height": "Haut"},
+    },
+}
+
+MATCH_PLAN_DEFAULT = {"auto": False, "reaction": "pressing", "protect": "counter",
+                      "final_push": "powerplay"}
+MATCH_PLAN_SCENARIO_LABELS = {
+    "reaction": "Menés au score",
+    "protect": "En tête au score",
+    "final_push": "Fin de match serrée",
+}
+MATCH_PLAN_OPTIONS = (
+    ("none", "Aucun"),
+    ("pressing", "Pressing haut"),
+    ("counter", "Bloc bas & contre"),
+    ("possession", "Conserver le ballon"),
+    ("wings", "Attaquer les ailes"),
+    ("powerplay", "Gardien volant"),
+)
+MATCH_PLAN_STYLE_INFO = {
+    "possession": {
+        "label": "Possession patiente",
+        "recommended": "pressing",
+        "summary": "Ils gardent le ballon et font tourner : monte le pressing pour gêner leur relance et joue vite vers l'avant.",
+        "advice": ["Pressing haut et tempo rapide pour casser leur circulation.",
+                   "Attention aux contours et aux passes en retrait."],
+    },
+    "pressing": {
+        "label": "Pressing haut",
+        "recommended": "possession",
+        "summary": "Ils pressent haut et vite : sors proprement du pressing, garde le ballon et fais-les courir.",
+        "advice": ["Relance courte et largeur pour sortir du pressing.",
+                   "Évite les pertes de balle axiales dans ton camp."],
+    },
+    "contre": {
+        "label": "Contre-attaque",
+        "recommended": "possession",
+        "summary": "Ils attendent en bloc compact pour contrer : patience, largeur et sécurité dans les transitions.",
+        "advice": ["Conserve le ballon et écarte pour ouvrir le bloc.",
+                   "Reste équilibré : leurs contres sont leur arme principale."],
+    },
+    "equilibre": {
+        "label": "Jeu équilibré",
+        "recommended": "equilibre",
+        "summary": "Profil équilibré : impose ton style, sécurise les premières relances et fais la différence sur les temps forts.",
+        "advice": ["Plan de référence solide, ajuste le pressing selon le score.",
+                   "Surveille leurs meilleurs finisseurs dans la surface."],
+    },
+}
+
+
+def normalize_match_plan_config(config):
+    """Ramène une configuration de plan de match (dict ou JSON) au format sûr."""
+    raw = config
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    out = {"auto": bool(raw.get("auto", MATCH_PLAN_DEFAULT["auto"]))}
+    for key in ("reaction", "protect", "final_push"):
+        val = raw.get(key, MATCH_PLAN_DEFAULT[key])
+        val = str(val if val is not None else "none").strip()
+        if val != "none" and val not in COACH_INSTRUCTIONS:
+            val = MATCH_PLAN_DEFAULT[key]
+        out[key] = val
+    return out
+
+
+def recommended_plan_for_style(style):
+    """Plan conseillé et argumentaire selon le style tactique adverse."""
+    key = str(style or "equilibre").strip().lower()
+    info = MATCH_PLAN_STYLE_INFO.get(key, MATCH_PLAN_STYLE_INFO["equilibre"])
+    preset_key = info["recommended"]
+    preset = TACTICAL_PRESETS.get(preset_key, TACTICAL_PRESETS["equilibre"])
+    return {
+        "style": key if key in MATCH_PLAN_STYLE_INFO else "equilibre",
+        "style_label": info["label"],
+        "recommended_preset": preset_key,
+        "recommended_title": preset["title"],
+        "recommended_label": preset["label"],
+        "summary": info["summary"],
+        "advice": list(info["advice"]),
+    }
 
 
 
@@ -717,17 +903,17 @@ QDialog { background: #0b111b; }
 
 QLabel { background-color: transparent; }
 
-QFrame#HeroPanel, QFrame#Panel, QFrame#KPI, QFrame#PlayerSection, QFrame#DayPanel, QFrame#FixtureCard, QFrame#MatchBanner, QFrame#NegotiationPanel, QFrame#LaunchPanel { border-radius: 12px; }
+QFrame#HeroPanel, QFrame#Panel, QFrame#KPI, QFrame#PlayerSection, QFrame#DayPanel, QFrame#FixtureCard, QFrame#MatchBanner, QFrame#NegotiationPanel, QFrame#LaunchPanel { border-radius: 8px; }
 
-QFrame#HeroPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #1b2d46,stop:0.55 #16263c,stop:1 #0f1a29); border: 1px solid #3d5a7b; }
+QFrame#HeroPanel { background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #1b2d46,stop:0.55 #16263c,stop:1 #0f1a29); border: 1px solid #2b3e55; }
 
-QFrame#Panel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #151f2d,stop:0.55 #121b26,stop:1 #0f1721); border:1px solid #2b3d51; }
+QFrame#Panel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #141e2a,stop:0.55 #111924,stop:1 #0e1620); border:1px solid #212b36; }
 
-QFrame#KPI { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #172331,stop:1 #111a25); border:1px solid #2d3f53; }
+QFrame#KPI { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #172331,stop:1 #111a25); border:1px solid #222b37; }
 
-QFrame#PlayerSection { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #112131,stop:1 #0c1824); border: 1px solid #2f4e69; }
+QFrame#PlayerSection { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #10202f,stop:1 #0b1622); border: 1px solid #2b445c; }
 
-QLabel#SectionTitle { color: #a9c4b6; font-size: 9pt; font-weight: 900; letter-spacing: 1.4px; padding-bottom: 4px; }
+QLabel#SectionTitle { color: #9db8a9; font-size: 9pt; font-weight: 900; letter-spacing: 1.2px; padding-bottom: 4px; }
 
 QLabel#ProfileBadge { background: #182b3d; color: #e8f7f0; border: 1px solid #3c6c70; border-radius: 9px; padding: 7px 10px; font-weight: 800; }
 
@@ -737,35 +923,35 @@ QProgressBar#ProfileAttribute::chunk { background: qlineargradient(x1:0,y1:0,x2:
 
 QScrollArea { background:transparent; border:0; }
 
-QFrame#Sidebar { background:#0e141c; border-right:1px solid #26313d; }
+QFrame#Sidebar { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #0e1620,stop:1 #0a1017); border-right:1px solid #223140; }
 
-QFrame#DayPanel { background:#121b22; border:1px solid #2a4a40; }
+QFrame#DayPanel { background:#121b22; border:1px solid #26443c; }
 
-QFrame#FixtureCard { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #192638,stop:1 #111b28); border:1px solid #3b4e65; }
+QFrame#FixtureCard { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #182434,stop:1 #101a27); border:1px solid #33455c; }
 
-QFrame#MatchBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #121e2e,stop:1 #0d1623); border:1px solid #30435d; }
+QFrame#MatchBanner { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #121e2e,stop:1 #0d1623); border:1px solid #2b3c52; }
 
 QFrame#MatchBannerSlot { background:#111a2b; border:1px dashed #253247; }
 
-QFrame#NegotiationPanel, QScrollArea#NegotiationPanel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #182534,stop:1 #111a24); border:1px solid #2f4256; }
+QFrame#NegotiationPanel, QScrollArea#NegotiationPanel { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #16222f,stop:1 #101924); border:1px solid #2b3c4e; }
 
-QFrame#LaunchPanel { background:#121923; border:1px solid #35404c; }
+QFrame#LaunchPanel { background:#121923; border:1px solid #2f3a47; }
 
 QLabel#BadgeBig { font-size:30pt; color:#b4cbbd; }
 
-QPushButton#TileButton { background:#18232d; border:1px solid #30404e; border-radius:7px; padding:8px 10px; font-weight:700; }
+QPushButton#TileButton { background:#17212c; border:1px solid #252f3a; border-radius:6px; padding:8px 10px; font-weight:700; }
 
-QPushButton#TileButton:hover { background:#202d39; border-color:#5a7194; }
+QPushButton#TileButton:hover { background:#1e2a37; border-color:#4a617c; }
 
-QPushButton#ContinueMain { background:#3d4f6b; border:1px solid #5a7194; border-radius:8px; padding:10px 10px; font-weight:800; text-align:center; color:#eef3fa; }
+QPushButton#ContinueMain { background:#35465e; border:1px solid #43586e; border-radius:6px; padding:10px 10px; font-weight:800; text-align:center; color:#eef3fa; }
 
-QPushButton#ContinueMain:hover { background:#4a5f7d; border-color:#6d88ad; }
+QPushButton#ContinueMain:hover { background:#42536c; border-color:#5d7699; }
 
-QFrame#TopRibbon { background:#121922; border:1px solid #26323f; border-radius:9px; }
+QFrame#TopRibbon { background:#121922; border:1px solid #242f3c; border-radius:9px; }
 
-QFrame#InboxCol { background:#121923; border:1px solid #2b3744; border-radius:9px; }
+QFrame#InboxCol { background:#121923; border:1px solid #283442; border-radius:9px; }
 
-QLabel#Brand { color:#d9d3f3; font-size:16pt; font-weight:900; }
+QLabel#Brand { color:#ccd6ea; font-size:16pt; font-weight:900; }
 
 QLabel#Muted { color:#99a8b7; }
 
@@ -773,65 +959,67 @@ QLabel#BigNumber { color:#f2f5f8; font-size:20pt; font-weight:800; }
 
 QLabel#PageTitle { color:#f0f3f6; font-size:18pt; font-weight:800; }
 
-QPushButton { background:#19232d; color:#e5ebf2; border:1px solid #30404d; border-radius:7px; padding:8px 10px; text-align:left; }
+QPushButton { background:#17212c; color:#e5ebf2; border:1px solid #252f3a; border-radius:6px; padding:8px 10px; text-align:left; }
 
-QPushButton:hover { background:#212e3a; border-color:#5a7194; }
+QPushButton:hover { background:#1f2c38; border-color:#4a617c; }
 
-QPushButton:pressed { background:#18232d; }
+QPushButton:pressed { background:#17212c; }
 
-QPushButton:focus { border-color:#6d88ad; }
+QPushButton:focus { border-color:#7d9cc0; }
+QCheckBox:focus, QRadioButton:focus { color:#ffffff; }
+QListWidget:focus, QListView:focus, QTableWidget:focus, QTreeView:focus { border:1px solid #6d8cae; }
 
-QPushButton#NavButton { background:transparent; border:0; border-left:3px solid transparent; padding:8px 6px 8px 10px; color:#aeb9c5; min-height:30px; }
+QPushButton#NavButton { background:transparent; border:0; border-left:3px solid transparent; padding:8px 6px 8px 10px; color:#a5b1c0; min-height:30px; }
 
-QPushButton#NavButton:hover { background:#121d2b; color:#e8eff8; }
+QPushButton#NavButton:hover { background:rgba(255,255,255,0.035); color:#eef3f9; }
 
-QPushButton#NavButton:pressed { background:#0f1824; }
+QPushButton#NavButton:pressed { background:rgba(255,255,255,0.06); }
 
-QPushButton#NavButton:checked { background:#1b2a3a; border-left:3px solid #7fb7e8; color:#f6f9ff; }
+QPushButton#NavButton:checked { background:#21344a; border-left:3px solid #7fb7e8; color:#f6f9ff; }
 
-QPushButton#NavButton:checked:hover { background:#1f3145; }
+QPushButton#NavButton:checked:hover { background:#263d55; }
 
 QPushButton#NavButton:disabled { color:#5a687a; background:transparent; border-left:3px solid transparent; }
 
 QPushButton#NavButton:checked, QPushButton#Primary { font-weight:800; }
 
-QPushButton#Primary { background:#3d4f6b; color:#eef3fa; border:1px solid #5a7194; }
+QPushButton#Primary { background:#35465e; color:#eef3fa; border:1px solid #43586e; border-radius:6px; }
 
-QPushButton#Primary:hover { background:#4a5f7d; border-color:#6d88ad; }
+QPushButton#Primary:hover { background:#42536c; border-color:#5d7699; }
 
-QPushButton#Primary:pressed { background:#33445d; }
+QPushButton#Primary:pressed { background:#2f3e55; }
 
 QPushButton#TileButton:pressed { background:#141d27; }
 
-QPushButton#ContinueMain:pressed { background:#35465f; }
+QPushButton#ContinueMain:pressed { background:#31435c; }
 
-QPushButton#TileButton:focus, QPushButton#Primary:focus, QPushButton#ContinueMain:focus { border-color:#6d88ad; }
+QPushButton#TileButton:focus, QPushButton#Primary:focus, QPushButton#ContinueMain:focus { border-color:#7d9cc0; }
 
-QPushButton:disabled { color:#74808c; background:#151c24; border-color:#252f39; }
+QPushButton:disabled { color:#74808c; background:#151c24; border-color:#232e3a; }
 
 QTableWidget { background:transparent; alternate-background-color:#141d26; gridline-color:transparent; border:0; selection-background-color:#293446; outline:0; }
 
 QTableWidget::item { padding:7px 6px; border-bottom:1px solid #202a34; }
 
-QTableWidget::item:hover { background:#1b2838; }
+QTableWidget::item:hover { background:#182634; }
 
-QTableWidget::item:selected { background:#293446; color:#ffffff; }
+QTableWidget::item:selected { background:#26344a; color:#ffffff; }
 
 QTableWidget#SquadTable { background:transparent; alternate-background-color:#111922; gridline-color:transparent; border:0; font-size:9pt; }
 
 QTableWidget#SquadTable::item { padding:5px 6px; border-bottom:1px solid #202a34; }
 
-QTableWidget#SquadTable::item:selected { background:#293446; color:#ffffff; }
+QTableWidget#SquadTable::item:selected { background:#26344a; color:#ffffff; }
 
-QListWidget { background:#111922; color:#e5ebf2; border:1px solid #293542; border-radius:8px; outline:0; }
+QListWidget { background:#111922; color:#e5ebf2; border:1px solid #263342; border-radius:8px; outline:0; }
 
 QListWidget::item { padding:8px 7px; border-bottom:1px solid #202a34; }
 
-QListWidget::item:hover { background:#1a2432; }
+QListWidget::item:hover { background:#182635; }
 
-QListWidget::item:selected { background:#202a35; border-left:3px solid #8497b4; }
+QListWidget::item:selected { background:#1e2a39; border-left:3px solid #7d94b5; }
 
-QHeaderView::section { background:#18222c; color:#c4ced8; padding:8px 6px; border:0; border-bottom:1px solid #384652; font-weight:800; }
+QHeaderView::section { background:#10151c; color:#c4ced8; padding:8px 6px; border:0; border-bottom:1px solid #212b36; font-weight:800; }
 
 QTableWidget#SquadTable QHeaderView::section { background:#141d27; color:#aeb9c5; padding:7px 4px; font-size:8pt; }
 
@@ -843,13 +1031,13 @@ QListWidget#ClubStandings::item, QListWidget#ClubRosterCards::item { padding:0; 
 
 QListWidget#ClubStandings::item:selected, QListWidget#ClubRosterCards::item:selected { background:#202a35; border:1px solid #56688a; border-radius:8px; }
 
-QComboBox, QLineEdit, QSpinBox { background:#151e28; color:#e5ebf2; padding:7px; border:1px solid #30404d; border-radius:7px; }
+QComboBox, QLineEdit, QSpinBox { background:#141e29; color:#e5ebf2; padding:7px; border:1px solid #2b3947; border-radius:8px; }
 
 QTabBar { background:transparent; border:0; qproperty-drawBase: 0; }
 
 QTabWidget::tab-bar { background:transparent; }
 
-QComboBox:on { background:#151e28; }
+QComboBox:on { background:#141e29; }
 
 QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled { color:#74808c; background:#121922; border-color:#252f39; }
 
@@ -857,17 +1045,17 @@ QComboBox QAbstractItemView::item { background:transparent; }
 
 QComboBox { padding:7px 34px 7px 11px; min-height:22px; }
 
-QComboBox:hover { border-color:#43596f; }
+QComboBox:hover { border-color:#3f5469; }
 
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width:30px; border:0; border-left:1px solid #26333f; background:transparent; }
 
 QComboBox::down-arrow { image:url({COMBO_ARROW_URL}); width:13px; height:9px; }
 
-QComboBox QAbstractItemView { background:#131c26; color:#e7edf5; border:1px solid #33435a; border-radius:8px; padding:5px; outline:0; selection-background-color:#2b4a63; selection-color:#ffffff; }
+QComboBox QAbstractItemView { background:#121b26; color:#e7edf5; border:1px solid #2f4157; border-radius:8px; padding:5px; outline:0; selection-background-color:#2c4b66; selection-color:#ffffff; }
 
 QComboBox QAbstractItemView::item { min-height:28px; padding:4px 8px; border-radius:6px; }
 
-QComboBox:focus, QLineEdit:focus, QSpinBox:focus { border:1px solid #5a7d9e; }
+QComboBox:focus, QLineEdit:focus, QSpinBox:focus { border:1px solid #6d8cae; }
 
 /* --- Steppers numeriques : boutons +/- GRANDS et LISIBLES (retour utilisateur) --- */
 
@@ -875,7 +1063,7 @@ QSpinBox { padding:7px 58px 7px 10px; min-height:34px; font-weight:800; selectio
 
 QSpinBox::up-button, QSpinBox::down-button {
 
-    subcontrol-origin: border; width:30px; background:#1f2b3a; border:0; border-left:1px solid #3a4a5e;
+    subcontrol-origin: border; width:30px; background:#1d2937; border:0; border-left:1px solid #344557;
 
 }
 
@@ -883,9 +1071,9 @@ QSpinBox::up-button { subcontrol-position: top right; border-bottom:1px solid #3
 
 QSpinBox::down-button { subcontrol-position: bottom right; }
 
-QSpinBox::up-button:hover, QSpinBox::down-button:hover { background:#2c3d52; }
+QSpinBox::up-button:hover, QSpinBox::down-button:hover { background:#29394c; }
 
-QSpinBox::up-button:pressed, QSpinBox::down-button:pressed { background:#3f5570; }
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed { background:#364a63; }
 
 QSpinBox::up-button:disabled, QSpinBox::down-button:disabled { background:#1a2330; border-left:1px solid #2c3a48; }
 
@@ -893,39 +1081,53 @@ QSpinBox::up-arrow { image:url({SPIN_UP_URL}); width:11px; height:7px; }
 
 QSpinBox::down-arrow { image:url({SPIN_DOWN_URL}); width:11px; height:7px; }
 
-QTextEdit { background:#101820; border:1px solid #293642; border-radius:7px; padding:7px; }
+QTextEdit { background:#101820; border:1px solid #273646; border-radius:7px; padding:7px; }
 
-QTextBrowser { background:#101820; border:1px solid #293642; border-radius:8px; padding:7px; }
+QTextBrowser { background:#101820; border:1px solid #273646; border-radius:8px; padding:7px; }
 
-QProgressBar { background:#222e39; border:0; border-radius:4px; text-align:center; color:white; height:10px; }
+QProgressBar { background:#1f2a36; border:0; border-radius:4px; text-align:center; color:white; height:10px; }
 
-QProgressBar::chunk { background:#42b98a; border-radius:4px; }
+QProgressBar::chunk { background:#4aa37f; border-radius:4px; }
 
 QTabWidget::pane { background:transparent; border:0; margin-top:6px; }
 
-QTabBar::tab { background:#101b2a; color:#9fb0c6; border:1px solid #26374d; border-radius:8px; padding:6px 16px; margin-right:6px; font-size:8pt; font-weight:900; letter-spacing:.5px; }
+QTabBar::tab { background:transparent; color:#8fa0b3; border:0; border-bottom:2px solid transparent; padding:7px 12px; margin-right:2px; font-size:8.5pt; font-weight:800; letter-spacing:.8px; }
 
-QTabBar::tab:selected { background:#1b3045; color:#edf5fc; border:1px solid #4f6c8b; }
-QTabBar::tab:hover { color:#eaf2fb; border-color:#3d5a7a; }
-QTabBar::tab:disabled { color:#5f7088; border-color:#22324a; }
+QTabBar::tab:selected { background:transparent; color:#ffffff; border-bottom:2px solid #7fb7e8; }
+QTabBar::tab:hover { color:#dbe7f5; border-bottom:2px solid #35506e; }
+QTabBar::tab:disabled { color:#5f7088; }
 
 QSplitter::handle { background:#26323e; }
 
-QScrollBar:vertical { background:transparent; width:9px; margin:2px; }
+QScrollBar:vertical { background:transparent; width:7px; margin:1px; }
 
-QScrollBar::handle:vertical { background:#354451; min-height:28px; border-radius:4px; }
+QScrollBar::handle:vertical { background:#2f3e4e; min-height:28px; border-radius:4px; }
 
-QScrollBar::handle:vertical:hover { background:#566675; }
+QScrollBar::handle:vertical:hover { background:#4d6072; }
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 
-QScrollBar:horizontal { background:transparent; height:9px; margin:2px; }
+QScrollBar:horizontal { background:transparent; height:7px; margin:1px; }
 
-QScrollBar::handle:horizontal { background:#354451; min-width:28px; border-radius:4px; }
+QScrollBar::handle:horizontal { background:#2f3e4e; min-width:28px; border-radius:4px; }
+
+QScrollBar::handle:horizontal:hover { background:#4d6072; }
 
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }
 
-QToolTip { background:#202a35; color:#f0f3f6; border:1px solid #465461; padding:5px; }
+QToolTip { background:#1b2531; color:#f0f3f6; border:1px solid #3d4f63; border-radius:6px; padding:6px 8px; }
+
+QMenu { background:#131e2a; color:#e8eef7; border:1px solid #33465c; border-radius:10px; padding:6px; outline:0; }
+
+QMenu::item { background:transparent; padding:7px 30px 7px 12px; border-radius:6px; }
+
+QMenu::item:selected { background:rgba(127,183,232,0.16); color:#ffffff; }
+
+QMenu::item:disabled { color:#66788c; }
+
+QMenu::separator { height:1px; background:#263646; margin:6px 10px; }
+
+QMenu::icon { padding-left:8px; }
 
 """
 
@@ -1207,6 +1409,29 @@ def style_for_theme(theme):
 
 
 
+def attach_clear_button_tooltip(line_edit, tip="Effacer le texte"):
+    """Ajoute une infobulle au bouton d'effacement interne d'un QLineEdit.
+
+    Qt crée ce QToolButton interne tardivement (au premier affichage/texte) :
+    on le complète à chaque changement de texte et après le prochain tour de
+    boucle, sans modifier le comportement du champ.
+    """
+    def _apply(*_):
+        try:
+            for btn in line_edit.findChildren(QToolButton):
+                if not (btn.toolTip() or "").strip():
+                    btn.setToolTip(tip)
+        except Exception:
+            pass
+    try:
+        line_edit.textChanged.connect(_apply)
+        QTimer.singleShot(0, _apply)
+    except Exception:
+        pass
+    _apply()
+    return line_edit
+
+
 def load_game_options():
 
     defaults={"theme":"Nuit violette","font_size":10,"window_mode":"Maximisé","difficulty":"Normale",
@@ -1214,6 +1439,8 @@ def load_game_options():
               "sound_enabled":True,"sound_volume":55,"sound_crowd":True,"sound_goal":True,"sound_effects":True,
 
               "match_view_mode":"3d",
+
+              "match_key_moments":False,
 
               "brief_cadence":"Hebdomadaire",
 
@@ -2380,6 +2607,30 @@ def ensure_management_tables(conn):
 
     );
 
+    CREATE TABLE IF NOT EXISTS transfer_installment(
+
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+        player_id INTEGER NOT NULL,
+
+        seller_club_id INTEGER NOT NULL,
+
+        buyer_club_id INTEGER NOT NULL,
+
+        amount INTEGER NOT NULL,
+
+        due_date TEXT NOT NULL,
+
+        label TEXT,
+
+        created_at TEXT,
+
+        paid INTEGER NOT NULL DEFAULT 0,
+
+        paid_date TEXT
+
+    );
+
     CREATE TABLE IF NOT EXISTS player_training_log(
 
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2503,6 +2754,10 @@ def ensure_management_tables(conn):
     if not column_exists(conn,"manager_message","is_read"):
 
         conn.execute("ALTER TABLE manager_message ADD COLUMN is_read INTEGER NOT NULL DEFAULT 0")
+
+    if not column_exists(conn,"player","loan_option_price"):
+
+        conn.execute("ALTER TABLE player ADD COLUMN loan_option_price INTEGER NOT NULL DEFAULT 0")
 
     if not column_exists(conn,"training_session","planned_date"):
 
@@ -4006,6 +4261,24 @@ CUP_WINNER_PRIZE=1000000
 # PRIME DE TITRE de championnat, versée dès la fin du dernier match.
 CHAMPION_PRIZE={1:1500000,2:500000,3:250000,4:150000,5:80000,6:40000}
 
+# ÉCONOMIE : dotations TV mensuelles (progressives, fortes en bas de pyramide
+# pour que les petits clubs respirent et grandissent) et primes de fin de saison.
+LEAGUE_TV_BASE=7000
+LEAGUE_TV_STEP=8000
+
+
+def league_tv_amount(division):
+    div=max(1,min(6,int(division or 3)))
+    return int(LEAGUE_TV_BASE+LEAGUE_TV_STEP*max(1,7-div))
+
+
+SEASON_RANK_BASE={6:5000,5:9000,4:18000,3:32000,2:58000,1:100000}
+PROMOTION_PRIZES={6:55000,5:95000,4:145000,3:230000,2:380000,1:650000}
+PARACHUTE_PRIZES={6:10000,5:18000,4:30000,3:52000,2:100000,1:220000}
+# Enveloppe de maintien versée au club promu pour préparer sa première saison
+# au niveau supérieur (évite l'ascenseur immédiat sans financer de montée éclair).
+PROMOTION_STABILITY_AIDE={6:110000,5:180000,4:260000,3:360000,2:520000}
+
 
 def cup_prize_for(teams_at_start,winner=False):
     if winner: return CUP_WINNER_PRIZE
@@ -4445,6 +4718,26 @@ def format_salary_monthly(player, suffix=" / mois"):
 
 
 
+# Constantes d'entraînement PARTAGÉES par le moteur, l'aperçu du jour et la
+# charge hebdomadaire : une seule source de vérité, plus de divergences.
+TRAINING_FATIGUE={"Faible":0,"Normale":1,"Élevée":3}
+TRAINING_RISK_BASE={"Faible":.002,"Normale":.006,"Élevée":.015}
+TRAINING_LOAD_POINTS={"Faible":1,"Normale":2,"Élevée":3}
+TRAINING_PLANS={"Technique":(("technique",.62),("passing",.38)),
+                "Finition":(("finishing",.64),("technique",.36)),
+                "Défense":(("defense",.62),("stamina",.38)),
+                "Physique":(("stamina",.72),("defense",.28)),
+                "Tactique":(("passing",.58),("defense",.42))}
+TRAINING_INTENSITY_NAMES=("Faible","Normale","Élevée")
+
+
+def training_effective_intensity(intensity,global_intensity):
+    """Intensité réellement appliquée : la séance décalée par le réglage global."""
+    levels={"Faible":0,"Normale":1,"Élevée":2}
+    eff=levels.get(intensity,1)+(levels.get(global_intensity,1)-1)
+    return TRAINING_INTENSITY_NAMES[max(0,min(2,eff))]
+
+
 def training_growth_probability(quality,intensity,weight,age,headroom,prep_factor):
 
     """Probabilite qu'un attribut progresse de +1 pendant une seance.
@@ -4457,7 +4750,7 @@ def training_growth_probability(quality,intensity,weight,age,headroom,prep_facto
 
     progresse encore lentement (~+0.3/saison), quasi-nul pres du potentiel."""
 
-    intensity_mult={"Faible":.80,"Normale":1.00,"Élevée":1.25}.get(intensity,1.0)
+    intensity_mult={"Faible":.85,"Normale":1.00,"Élevée":1.35}.get(intensity,1.0)
 
     age_mult=1.55 if age<=18 else 1.35 if age<=21 else 1.0 if age<=26 else .70 if age<=29 else .40
 
@@ -4599,11 +4892,11 @@ def training_center_profile(conn):
         if vals: prep_level=max(1,min(5,max(vals)))
     except Exception:
         pass
-    academy_factor=0.55+0.06*youth
-    u18_factor=min(2.4,1.0+0.10*max(0,youth-1)+dev_bonus) if acad_open else 0.0
+    academy_factor=0.58+0.045*youth
+    u18_factor=min(2.4,1.0+0.055*max(0,youth-1)+0.6*dev_bonus) if acad_open else 0.0
     prep_factor=(1.0+0.10*prep_level) if prep_hired else 0.85
     quality_expected=max(40.0,min(100.0,68.5+2.0*youth+medical))
-    base_speed_pct=int(round((academy_factor/0.61-1.0)*100))
+    base_speed_pct=int(round((academy_factor/0.625-1.0)*100))
     return {"youth_level":youth,"medical_level":medical,"academy_open":acad_open,
             "dev_bonus":dev_bonus,"prep_hired":prep_hired,"prep_level":prep_level,
             "academy_factor":academy_factor,"u18_factor":u18_factor,
@@ -4645,14 +4938,14 @@ def estimate_player_development(player,center,points=0.0,trained=True,mentor=Fal
     play_factor=0.72+0.28*min(1.0,matches/10.0)
     train_factor=1.15 if trained else 0.80
     morale_factor=0.82+0.30*(int(row_get(player,"morale",60) or 60)/100.0)
-    academy_factor=float(center.get("academy_factor",0.55+0.06*youth))
+    academy_factor=float(center.get("academy_factor",0.58+0.045*youth))
     if age<18:
-        academy_factor*=1.0+0.10*max(0,youth-1)
+        academy_factor*=1.0+0.055*max(0,youth-1)
     weekly=0.95*age_growth*room_factor*play_factor*train_factor*morale_factor*academy_factor
     if age<=21 and mentor:
         weekly*=1.06
     if age<=20 and room>=4:
-        weekly*=1.30
+        weekly*=1.20
     if age_growth<=0:
         weekly=0.0
     focus_key=str(focus or row_get(player,"training_focus","") or "").strip()
@@ -4790,6 +5083,24 @@ HALFTIME_TALKS=(
      "message":"Pas de causerie : le groupe gère son rythme (forme +3, momentum inchangé)."},
 )
 
+TOUCHLINE_SHOUTS=(
+    {"key":"calmez","label":"CALMEZ-VOUS","short":"CALMEZ","effect":"Tête froide : défense +3 % • passes +3 % • forme +2 • momentum −2 (3 min)",
+     "attack":0.99,"defense":1.03,"finishing":0.99,"passing":1.03,"tempo":"Patient","morale":1,"condition":1,"momentum":-2,"duration":3,"cooldown":6,
+     "message":"« Calmez-vous ! » Le coach demande la tête froide : on sécurise le ballon."},
+    {"key":"reveillez","label":"RÉVEILLEZ-VOUS","short":"ALLEZ !","effect":"Coup de fouet : attaque +4 % • finition +2 % • moral +3 • momentum +6 (3 min)",
+     "attack":1.04,"defense":0.99,"finishing":1.02,"passing":0.99,"tempo":"Rapide","morale":3,"condition":-1,"momentum":6,"duration":3,"cooldown":6,
+     "message":"« Réveillez-vous ! » Le banc secoue le groupe, la pression monte d'un cran."},
+    {"key":"moins_rythme","label":"MOINS DE RYTHME","short":"LENT","effect":"On respire : passes +2 % • défense +1 % • forme +2 • momentum −3 (4 min)",
+     "attack":0.98,"defense":1.01,"finishing":1.0,"passing":1.02,"tempo":"Patient","morale":1,"condition":2,"momentum":-3,"duration":4,"cooldown":8,
+     "message":"« Moins de rythme ! » Le coach casse la cadence et fait souffler le bloc."},
+    {"key":"plus_rythme","label":"PLUS DE RYTHME","short":"VITE","effect":"On accélère : attaque +3 % • finition +1 % • moral +2 • momentum +5 (3 min)",
+     "attack":1.03,"defense":0.99,"finishing":1.01,"passing":0.99,"tempo":"Rapide","morale":2,"condition":-2,"momentum":5,"duration":3,"cooldown":6,
+     "message":"« Plus de rythme ! » Le coach pousse le groupe à accélérer chaque transition."},
+    {"key":"gagnez_temps","label":"PERDEZ DU TEMPS","short":"TEMPS","effect":"On tue le match : défense +4 % • passes +3 % • momentum −4 (4 min)",
+     "attack":0.94,"defense":1.04,"finishing":0.97,"passing":1.03,"tempo":"Patient","morale":1,"condition":1,"momentum":-4,"duration":4,"cooldown":10,
+     "message":"« Perdez du temps ! » Le coach demande de ralentir et de garder le ballon."},
+)
+
 POSTMATCH_ANSWERS={
     "VICTOIRE":(
         {"key":"feliciter","label":"FÉLICITER LE GROUPE","effect":"Moral +2 • supporters +2","morale":2,"fans":2,
@@ -4831,6 +5142,51 @@ POSTMATCH_ANSWERS={
     ),
 }
 
+PRESS_JOURNALISTS=(
+    {"name":"Léa Marchand","outlet":"Futsal Hebdo","style":"bienveillant"},
+    {"name":"Karim Bensaïd","outlet":"La Gazette du Sport","style":"exigeant"},
+    {"name":"Hugo Perrin","outlet":"Presse FM","style":"caustique"},
+    {"name":"Sofia Lambert","outlet":"Le Onze du Sud","style":"analytique"},
+    {"name":"Marc Dubois","outlet":"Radio Terreno","style":"supporter"},
+)
+
+# Delta de relation presse par type de réponse de conférence (mi-temps non concernée).
+PRESS_MEDIA_DELTA={"feliciter":1,"humble":2,"supporters":2,"adversaire":3,"exigeant":-2,
+                   "travail":1,"proteger":1,"assumer":2,"arbitre":-3}
+
+PRESS_REACTIONS={
+    ("bienveillant",1):"« Belle réponse — merci coach, c'est noté. »",
+    ("bienveillant",-1):"« On sent une pointe d'agacement… on retranscrit tel quel. »",
+    ("exigeant",1):"« Réponse honnête, on prend. »",
+    ("exigeant",-1):"« On note la tension dans vos propos. »",
+    ("caustique",1):"« Une petite phrase pour les gros titres, merci. »",
+    ("caustique",-1):"« Ambiance… on retranscrit tel quel. »",
+    ("analytique",1):"« C'est clair et précis, on garde ça. »",
+    ("analytique",-1):"« On aurait aimé plus de précisions techniques. »",
+    ("supporter",1):"« Le public va adorer entendre ça. »",
+    ("supporter",-1):"« Les tribunes ne vont pas aimer ce ton. »",
+}
+
+PRESS_ARTICLE_LABELS={
+    "results":"TOURNÉE DES VESTIAIRES","rumour":"RUMEUR DE TRANSFERT","joueur_close":"RUMEUR DE TRANSFERT",
+    "prochec":"RUMEUR DE TRANSFERT","preview":"AVANT-MATCH","echo":"CONFÉRENCE DE PRESSE",
+}
+
+# Dossiers réellement en cours (réponse attendue / décision à prendre) :
+# eux seuls sont protégés de l'archivage et de la purge.
+DOSSIER_MESSAGE_KINDS=frozenset({
+    "market_offer","transfer_sale","transfer_sale_counter","contract_offer",
+    "free_agent_contract","loan_request","loan_out_request","job_offer",
+})
+
+# Messages d'information : jamais « à traiter », jamais bloquants pour la journée.
+INFORMATIONAL_MESSAGE_KINDS=frozenset({
+    "media","club_news","facility_complete","training_injury","system",
+    "season_summary","season_title","season_break","season_ready",
+    "transfer_arrival","transfer_departure","contract_departure","contract_expired",
+    "match_report","scout_report","scout_digest","shortlist_alert",
+})
+
 MARKET_COLUMN_SPECS=(
     ("state","ÉTAT",62),("number","N°",34),("name","JOUEUR",154),("club","CLUB",126),
     ("position","POSTE",92),("age","ÂGE",42),("nationality","NAT.",56),("level","NIV.",80),
@@ -4870,11 +5226,11 @@ def compute_market_value(level,age,potential,position,division,reputation,
 
     age=int(age)
 
-    if age<=20: age_mult=1.05+growth*0.045
+    if age<=20: age_mult=1.08+growth*0.060
 
-    elif age<=23: age_mult=1.08+growth*0.035
+    elif age<=23: age_mult=1.10+growth*0.045
 
-    elif age<=27: age_mult=1.0+growth*0.015
+    elif age<=27: age_mult=1.02+growth*0.020
 
     elif age<=30: age_mult=0.94
 
@@ -4884,13 +5240,27 @@ def compute_market_value(level,age,potential,position,division,reputation,
 
     # Prime "pepite" : un jeune a tres haut potentiel est un ACTIF marchand
 
-    # (theoriquement pas a revendre mais le marche le paie plus cher).
+    # (renforcee : la formation doit etre plus rentable que l'achat).
+
+    # Les pépites des divisions basses sont surcotées par le marché : les clubs
+
+    # moyens/gros paient le potentiel, pas la division.
 
     pot_prem=1.0
 
-    if age<=22 and int(potential or 0)>=15:
+    _pot=int(potential or 0)
 
-        pot_prem=1.0+(int(potential)-14)*0.05
+    if age<=21 and _pot>=16:
+
+        pot_prem=1.0+(_pot-14)*(0.10+0.012*max(0,6-division))+0.02*max(0,_pot-int(level or 0))
+
+    elif age<=22 and _pot>=15:
+
+        pot_prem=1.0+(_pot-14)*0.075
+
+    elif age<=24 and _pot>=15:
+
+        pot_prem=1.0+(_pot-14)*0.030
 
     pos_mult=MARKET_POSITION_FACTOR.get(str(position),1.0)
 
@@ -4910,7 +5280,7 @@ def compute_market_value(level,age,potential,position,division,reputation,
 
         years=max(0,int(contract_years or 0))
 
-        contract_mult=0.62 if years<=0 else 0.85 if years==1 else 1.0 if years==2 else 1.05 if years==3 else 1.08
+        contract_mult=0.62 if years<=0 else 0.85 if years==1 else 1.0 if years==2 else 1.05 if years==3 else 1.08 if years<=4 else 1.16 if years<=6 else 1.24
 
     injury_days=int(injury_days or 0)
 
@@ -4990,6 +5360,20 @@ def compute_key_player_ids(conn):
 
 
 
+def wonderkid_profile(player):
+    """(pépite, marge, potentiel) : ≤21 ans, potentiel ≥16 et marge ≥4 points
+    entre le potentiel et le niveau courant — le profil que les clubs moyens
+    et gros viennent débaucher à prix d'or."""
+    try:
+        age=int(row_get(player,"age",25) or 25)
+        pot=int(player_potential_from_row(player))
+        lvl=int(player_level_from_row(player))
+    except Exception:
+        return False,0,0
+    gap=max(0,pot-lvl)
+    return (age<=21 and pot>=16 and gap>=4),gap,pot
+
+
 def player_ask_price(player,season=1,key_player=False):
 
     """Prix DEMANDÉ par le club vendeur, distinct de la valeur estimée.
@@ -5025,6 +5409,30 @@ def player_ask_price(player,season=1,key_player=False):
     if int(row_get(player,"contract_years",2) or 0)>=4:
 
         mult*=1.08
+
+    # Pépite : le club formateur ne laisse pas partir un jeune à très fort
+
+    # potentiel sans une surcote (le marché paie déjà sa valeur, l'offre suit).
+
+    try:
+
+        _wk,_gap,_pot=wonderkid_profile(player)
+
+        if _wk:
+
+            mult*=1.12+0.015*_gap
+
+    except Exception:
+
+        pass
+
+    try:
+
+        mult*=agent_engine.fee_factor(player)
+
+    except Exception:
+
+        pass
 
     return round_money(int(value*mult))
 
@@ -5473,7 +5881,7 @@ def seed_new_career_universe(conn,identity,selected_division,is_template=False):
 
     add_news(conn,"Bienvenue au club",f"Bienvenue à {identity['name']} ! Votre carrière commence en pré-saison estivale : le rapport complet de l'effectif vous attend dans votre messagerie. Profitez de juillet et août pour préparer l'équipe (amicaux, tactiques, entraînement) avant les premiers matchs de septembre.")
 
-    conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) VALUES('club_news',?,?,?,?, 'ready','{}',0)",
+    conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) VALUES('club_news',?,?,?,?, 'handled','{}',0)",
 
                  ("Bienvenue au club — Rapport de pré-saison", build_welcome_report(conn,identity["name"],selected_division,own_budget), "2026-07-01", "2026-07-01"))
 
@@ -6028,9 +6436,49 @@ def academy_unlocked(conn):
 
 
 
-ACADEMY_UNLOCK_COST=250000
+ACADEMY_UNLOCK_COST=250000  # coût de référence (Ligue 1) ; voir academy_unlock_cost()
+ACADEMY_UNLOCK_COSTS_BY_DIVISION={1:250000,2:205000,3:170000,4:135000,5:105000,6:80000}
+ACADEMY_ANNUAL_INVEST_COSTS_BY_DIVISION={1:50000,2:45000,3:40000,4:35000,5:30000,6:25000}
+ACADEMY_SQUAD_SOFT_CAP=22
+ACADEMY_PROMO_RANGE_TEXT="2 à 5"
 
-ACADEMY_DETECTION_COST=12000
+
+def _club_division(conn):
+    """Division du club du manager (1 = Ligue 1 … 6 = Ligue 6)."""
+    try:
+        row=conn.execute("SELECT division FROM club WHERE id=1").fetchone()
+        return max(1,min(6,int((row["division"] if row else 6) or 6)))
+    except Exception:
+        return 6
+
+
+def academy_unlock_cost(conn=None):
+    """Coût d'ouverture du centre de formation, dégressif selon la division :
+    80 000 € en Ligue 6 (accessible au petit club) → 250 000 € en Ligue 1."""
+    own=conn is None
+    if own:
+        conn=db()
+    try:
+        div=_club_division(conn)
+    finally:
+        if own:
+            conn.close()
+    return int(ACADEMY_UNLOCK_COSTS_BY_DIVISION.get(div,170000))
+
+
+def academy_annual_invest_cost(conn=None):
+    """Moyens renforcés annuels (50 000 € en Ligue 1 → 25 000 € en Ligue 6)."""
+    own=conn is None
+    if own:
+        conn=db()
+    try:
+        div=_club_division(conn)
+    finally:
+        if own:
+            conn.close()
+    return int(ACADEMY_ANNUAL_INVEST_COSTS_BY_DIVISION.get(div,40000))
+
+ACADEMY_DETECTION_COST=6000
 ACADEMY_DETECTION_COOLDOWN=14
 ACADEMY_DETECTION_SEASON_LIMIT=2
 ACADEMY_DEV_PROJECTS={
@@ -6236,53 +6684,325 @@ def academy_profile(conn):
 
 
 
-def academy_potential_draw(grade):
+def academy_projection_table(conn=None):
+    """Projection de la note et des chances 17+ pour chaque niveau du centre (1..8)."""
+    own = conn is None
+    if own:
+        conn = db()
+    try:
+        profile = academy_profile(conn)
+        try:
+            dev_growth = float(academy_dev_bonus(conn).get("growth", 0.0) or 0.0)
+        except Exception:
+            dev_growth = 0.0
+        other = (float(profile.get("medical_score", 0) or 0)
+                 + float(profile.get("prep_score", 0) or 0)
+                 + float(profile.get("scout_score", 0) or 0)
+                 + float(profile.get("dev_score", 0) or 0))
+        rows = []
+        for level in range(1, 9):
+            centre = 20.0 + (level - 1) * 8.0
+            total = max(0.0, min(100.0, centre + other))
+            outlook = academy_potential_outlook(total)
+            academy_factor = 0.58 + 0.045 * level
+            u18_factor = min(2.4, 1.0 + 0.055 * max(0, level - 1) + 0.6 * dev_growth)
+            rows.append({
+                "level": level,
+                "note": int(round(total)),
+                "talent_pct": int(round(outlook["talent"] * 100)),
+                "solid_pct": int(round(outlook["solid"] * 100)),
+                "raw_pct": int(round(outlook["raw"] * 100)),
+                "mean_potential": round(float(outlook["mean"]), 1),
+                "academy_factor": round(academy_factor, 3),
+                "u18_factor": round(u18_factor, 3),
+            })
+        return rows
+    finally:
+        if own:
+            conn.close()
 
-    """Potentiel de la promotion : la note du centre décale la loi mais un
 
-    plafond de réussite subsiste — aucune pépite garantie, des déçus toujours
+def academy_youth_pathway_profile(conn, player_id):
+    """Profil de parcours d'un jeune : plan, tuteur valide, stade et bonus."""
+    try:
+        row = conn.execute("SELECT * FROM player WHERE id=?", (int(player_id),)).fetchone()
+    except Exception:
+        row = None
+    if row is None:
+        return None
+    player = dict(row)
+    try:
+        plan_row = conn.execute("SELECT value FROM meta WHERE key=?",
+                                (f"youth_plan_{int(player_id)}",)).fetchone()
+        plan_key = academy_plus.normalize_plan(plan_row["value"] if plan_row else "equilibre")
+    except Exception:
+        plan_key = "equilibre"
+    plan = academy_plus.plan_info(plan_key)
+    tutor_id = 0
+    tutor_name = ""
+    tutor_valid = False
+    try:
+        trow = conn.execute("SELECT value FROM meta WHERE key=?",
+                            (f"youth_tutor_{int(player_id)}",)).fetchone()
+        candidate = int((trow["value"] if trow else 0) or 0)
+    except Exception:
+        candidate = 0
+    if candidate and candidate != int(player_id):
+        try:
+            tutor = conn.execute("""SELECT id,first_name,last_name FROM player
+                                    WHERE id=? AND club_id=1 AND COALESCE(is_free_agent,0)=0
+                                      AND COALESCE(retired,0)=0 AND age>=?""",
+                                 (candidate, academy_plus.TUTOR_MIN_AGE)).fetchone()
+        except Exception:
+            tutor = None
+        if tutor is not None:
+            tutor_id = int(tutor["id"])
+            tutor_name = f"{tutor['first_name']} {tutor['last_name']}"
+            tutor_valid = True
+    age = int(player.get("age") or 18)
+    stage = ("DÉCOUVERTE" if age <= 16 else
+             "PROGRESSION" if age <= 18 else
+             "PRÉ-GROUPE" if age <= 21 else "SENIOR")
+    plan_bonus = academy_plus.plan_growth_bonus(plan_key)
+    tutor_bonus = academy_plus.tutor_growth_bonus(tutor_valid)
+    return {
+        "player": player,
+        "plan_key": plan_key,
+        "plan_label": plan["label"],
+        "plan_short": plan["short"],
+        "plan_description": plan["description"],
+        "plan_attrs": list(plan.get("focus_attrs") or ()),
+        "plan_bonus": plan_bonus,
+        "tutor_id": tutor_id,
+        "tutor_name": tutor_name,
+        "tutor_valid": tutor_valid,
+        "tutor_bonus": tutor_bonus,
+        "stage": stage,
+        "growth_bonus": plan_bonus + tutor_bonus,
+    }
 
-    possibles même dans un centre d'élite."""
 
-    r=random.random()+random.random()*0.04
+def academy_promotion_narratives(conn, limit=6):
+    """Bilans narratifs des promotions : attentes vs observations, réussite/échec."""
+    try:
+        rows = conn.execute("""SELECT key,value FROM meta
+                               WHERE key LIKE 'academy_promo_report_%' ORDER BY key DESC""").fetchall()
+    except Exception:
+        return []
+    out = []
+    for row in rows:
+        try:
+            report = json.loads(row["value"] or "{}")
+        except Exception:
+            continue
+        season = int(report.get("season") or 0)
+        expected_players = list(report.get("players") or [])
+        count = len(expected_players)
+        if count <= 0:
+            continue
+        ids = [int(p.get("id") or 0) for p in expected_players if int(p.get("id") or 0) > 0]
+        alive = []
+        if ids:
+            marks = ",".join("?" for _ in ids)
+            try:
+                alive = [dict(r) for r in conn.execute(
+                    f"SELECT * FROM player WHERE id IN ({marks})", tuple(ids)).fetchall()]
+            except Exception:
+                alive = []
+        at_club = sum(1 for p in alive
+                      if int(p.get("club_id") or 0) == 1 and not int(p.get("is_free_agent") or 0))
+        levels = [player_level_from_row(p) for p in alive] if alive else []
+        max_level = max(levels) if levels else 0.0
+        pots = [int(p.get("potential") or 0) for p in expected_players]
+        max_potential = max(pots) if pots else 0
+        actual_talents = sum(1 for p in pots if p >= 17)
+        expected_pct = int(round(float(report.get("expected_talent") or 0.0) * 100))
+        status, tone = academy_plus.promotion_status(alive, at_club, max_level, max_potential)
+        mood = str(report.get("mood") or academy_plus.promotion_mood(report.get("class_shift", 0)))
+        narrative = (f"Promotion {season} — {mood} : {actual_talents}/{count} talent(s) 17+ "
+                     f"(attendu ≈ {expected_pct} %), {status.lower()}, {at_club} encore au club.")
+        out.append({
+            "season": season, "mood": mood, "status": status, "tone": tone,
+            "note": int(report.get("grade") or 0),
+            "expected_talent_pct": expected_pct,
+            "actual_talents": actual_talents, "count": count,
+            "at_club": at_club, "max_level": round(float(max_level), 1),
+            "max_potential": max_potential, "narrative": narrative,
+        })
+        if len(out) >= int(limit):
+            break
+    return out
 
-    p19=0.02+grade*0.0018
 
-    p17=p19+(0.20+grade*0.0030)
+ACADEMY_POTENTIAL_MIN = 8
+ACADEMY_POTENTIAL_MAX = 20
+ACADEMY_POTENTIAL_BASE = 9.8      # moyenne d'un centre très faible
+ACADEMY_POTENTIAL_SPAN = 4.6      # gain maximal d'un centre d'élite (saturé) — ~14,4 de moyenne en élite
+ACADEMY_POTENTIAL_SIGMA = 2.35    # l'aléatoire reste large, même en élite
+ACADEMY_QUALITY_EXP = 0.72        # rendements décroissants du niveau du centre
+ACADEMY_YOUTH_AGES = (15, 16)
+ACADEMY_YOUTH_AGE_WEIGHTS = (0.62, 0.38)
+ACADEMY_YOUTH_CONTRACT_YEARS = 8
+ACADEMY_YOUTH_ATTR_CAP = 66
+ACADEMY_POSITION_MODIFIERS = {
+    "Gardien": {"technique": -5, "passing": -2, "finishing": -18, "defense": 4, "goalkeeper": 20, "stamina": 0, "dribble": -12, "speed": -2, "positioning": 14},
+    "Défenseur": {"technique": -2, "passing": 1, "finishing": -8, "defense": 14, "goalkeeper": -35, "stamina": 5, "dribble": 2, "speed": 4, "positioning": 10},
+    "Ailier": {"technique": 10, "passing": 5, "finishing": 4, "defense": -5, "goalkeeper": -40, "stamina": 8, "dribble": 14, "speed": 14, "positioning": 4},
+    "Pivot": {"technique": 3, "passing": -2, "finishing": 14, "defense": -4, "goalkeeper": -40, "stamina": 2, "dribble": 10, "speed": -2, "positioning": 8},
+    "Universel": {"technique": 3, "passing": 5, "finishing": 2, "defense": 2, "goalkeeper": -40, "stamina": 5, "dribble": 6, "speed": 6, "positioning": 6},
+}
+ACADEMY_FIELD_ARCHETYPES = tuple(k for k in ACADEMY_ARCHETYPES if k != "Gardien de race")
 
-    p16=min(p17+(0.15+grade*0.0022),0.94)
 
-    if r<p19: return random.randint(19,20)
+def academy_quality_curve(grade):
+    """Note du centre 0..100 -> efficacité 0..1 à rendements décroissants :
+    un superclub reste meilleur, mais sans progression linéaire ni garantie."""
+    try:
+        g = max(0.0, min(100.0, float(grade))) / 100.0
+    except Exception:
+        g = 0.5
+    return g ** ACADEMY_QUALITY_EXP
 
-    if r<p17: return random.randint(17,18)
 
-    if r<p16: return random.randint(15,16)
+def academy_potential_params(grade, class_shift=0.0):
+    q = academy_quality_curve(grade)
+    try:
+        shift = max(-2.5, min(2.5, float(class_shift or 0.0)))
+    except Exception:
+        shift = 0.0
+    mean = ACADEMY_POTENTIAL_BASE + ACADEMY_POTENTIAL_SPAN * q + shift
+    return mean, ACADEMY_POTENTIAL_SIGMA
 
-    return random.randint(12,15)
 
+def academy_potential_draw(grade, class_shift=0.0, rng=None):
+    """Potentiel tiré ALÉATOIREMENT (loi normale arrondie, bornée 8-20) :
+    la note du centre relève la moyenne de façon saturée, l'écart-type reste
+    large — même un centre d'élite sort des joueurs moyens et des pépites
+    restent rares ; l'aléatoire reste cohérent à tous les niveaux."""
+    rng = rng or random
+    mean, sigma = academy_potential_params(grade, class_shift)
+    try:
+        value = rng.gauss(mean, sigma)
+    except Exception:
+        value = mean
+    return max(ACADEMY_POTENTIAL_MIN, min(ACADEMY_POTENTIAL_MAX, int(round(value))))
+
+
+def academy_potential_outlook(grade, class_shift=0.0):
+    """Probabilités indicatives (sans consommer l'aléatoire) pour l'affichage :
+    talent 17+, profil solide 15-16, à polir <=14."""
+    mean, sigma = academy_potential_params(grade, class_shift)
+    s = max(0.5, float(sigma))
+
+    def _p_ge(threshold):
+        z = ((threshold - 0.5) - mean) / s
+        return 0.5 * (1.0 - math.erf(z / math.sqrt(2.0)))
+
+    p17 = _p_ge(17)
+    p15 = _p_ge(15)
+    return {"mean": round(mean, 1),
+            "talent": max(0.0, min(1.0, p17)),
+            "solid": max(0.0, min(1.0, p15 - p17)),
+            "raw": max(0.0, min(1.0, 1.0 - p15))}
+
+
+def academy_roll_prospect(grade, division, age=15, position="Universel", foreign=False,
+                          foreign_level=0, class_shift=0.0, reputation=40, rng=None,
+                          attr_cap=ACADEMY_YOUTH_ATTR_CAP):
+    """Tire un prospect complet et cohérent : attributs bruts de jeune (15-16
+    ans), archétype appliqué, maturité, plafond aléatoire et marge de
+    progression garantie (le potentiel reste toujours au-dessus du niveau)."""
+    rng = rng or random
+    try:
+        division = max(1, min(6, int(division or 3)))
+    except Exception:
+        division = 3
+    try:
+        age = int(age or 15)
+    except Exception:
+        age = 15
+    pos = position if position in ACADEMY_POSITION_MODIFIERS else "Universel"
+    averages = {1: 77, 2: 70, 3: 63, 4: 56, 5: 49, 6: 42}
+    q_eff = academy_quality_curve(grade)
+    try:
+        rep = max(0.0, min(100.0, float(reputation if reputation is not None else 40)))
+    except Exception:
+        rep = 40.0
+    # Jeune brut : ~50-62 % du niveau moyen de la division, la réputation et
+    # le centre n'ajoutent qu'un avantage mesuré (pas de titulaires précoces).
+    base = averages[division] * (0.46 + 0.16 * q_eff) * (0.94 + 0.0012 * rep)
+    maturity_roll = rng.random()
+    if maturity_roll < 0.30:
+        maturity_label, mult, pot_shift = "précoce", 1.10, -1
+    elif maturity_roll < 0.80:
+        maturity_label, mult, pot_shift = "affirmé", 1.0, 0
+    else:
+        maturity_label, mult, pot_shift = "tardif", 0.88, 1
+    if pos == "Gardien":
+        archetype = "Gardien de race"
+    else:
+        archetype = rng.choice(list(ACADEMY_FIELD_ARCHETYPES))
+    arch = ACADEMY_ARCHETYPES.get(archetype) or {}
+    attributes = {}
+    for key, off in ACADEMY_POSITION_MODIFIERS[pos].items():
+        mu = base * mult + float(off) + 0.60 * float(arch.get(key, 0))
+        val = int(round(rng.gauss(mu, 6.0)))
+        attributes[key] = max(12, min(int(attr_cap), val))
+    probe = dict(attributes); probe["position"] = pos
+    level = int(round(player_level_from_row(probe)))
+    pot_draw = academy_potential_draw(grade, class_shift=class_shift, rng=rng) + pot_shift
+    if foreign:
+        pot_draw += max(1, int(foreign_level // 2) + 1)
+    potential = max(ACADEMY_POTENTIAL_MIN, min(ACADEMY_POTENTIAL_MAX, max(level + 1, pot_draw)))
+    attributes = {k: min(int(v), potential * 5) for k, v in attributes.items()}
+    probe = dict(attributes); probe["position"] = pos
+    level = int(round(player_level_from_row(probe)))
+    return {"age": age, "position": pos, "archetype": archetype,
+            "maturity": maturity_label, "attributes": attributes,
+            "level": level, "potential": potential}
 
 
 def academy_group_size(youth_level):
-
-    """1 a 3 jeunes par saison ; les centres eleves livrent des groupes plus fournis."""
-
-    lvl=max(1,min(8,int(youth_level)))
-
-    if lvl<=2: weights=(0.60,0.30,0.10)
-
-    elif lvl<=4: weights=(0.38,0.40,0.22)
-
-    elif lvl<=6: weights=(0.26,0.42,0.32)
-
-    else: weights=(0.18,0.40,0.42)
-
-    return random.choices((1,2,3),weights=weights)[0]
+    """Promotion annuelle : 2 à 4 jeunes dans un petit centre, 3 à 5 dans un
+    centre de haut niveau — la formation alimente le vivier du club et réduit
+    les recrutements d'appoint ; les potentiels restent tirés au sort."""
+    lvl = max(1, min(8, int(youth_level)))
+    if lvl <= 2:
+        return random.choices((2, 3, 4), weights=(0.45, 0.40, 0.15))[0]
+    if lvl <= 4:
+        return random.choices((2, 3, 4), weights=(0.25, 0.45, 0.30))[0]
+    if lvl <= 6:
+        return random.choices((3, 4, 5), weights=(0.35, 0.45, 0.20))[0]
+    return random.choices((3, 4, 5), weights=(0.20, 0.45, 0.35))[0]
 
 
+def is_academy_product(conn, player_id, club_id=None):
 
+    """Vrai si le joueur est issu d'un centre de formation (premier historique
 
+    'formation' portant un intitulé de promotion, détection ou pépite)."""
 
+    marks=("Formation — %","Formation - %","Centre de formation %","Pépite — %")
 
+    try:
+
+        sql="SELECT 1 FROM player_history WHERE player_id=? AND kind='formation' AND ("+" OR ".join("detail LIKE ?" for _ in marks)+")"
+
+        params=[int(player_id)]+list(marks)
+
+        if club_id is not None:
+
+            sql+=" AND club_id=?"
+
+            params.append(int(club_id))
+
+        sql+=" LIMIT 1"
+
+        return bool(conn.execute(sql,params).fetchone())
+
+    except Exception:
+
+        return False
 
 def _drop_shadow(painter,rect,radius,offset=4,alpha=64):
 
@@ -7682,7 +8402,7 @@ class FacilityArenaView(QWidget):
 
 
 
-        scale=min(.92,.70+(arena-1)*.028)
+        scale=min(.96,.82+(arena-1)*.022)
 
         # Proportions FIXES : l'arena garde un ratio de salle (8:5) quelle que
 
@@ -7696,7 +8416,7 @@ class FacilityArenaView(QWidget):
 
         hall_ar=8.0/5.0
 
-        availw=w*.96; availh=h*.82
+        availw=w*.96; availh=h*.87
 
         if availw/availh>hall_ar:
 
@@ -8021,6 +8741,51 @@ class FacilityArenaView(QWidget):
 
 
 
+
+
+def campus_sign_layout(arena_label, R, top_y, base_y, ry_bot, ry_top=30.0, acx=600.0):
+    """Mise en page de l'enseigne du nom de salle sur la façade extérieure.
+
+    Retourne une police ajustée en largeur ET en hauteur, un rectangle de texte
+    centré dans un bandeau sombre agrandi, et un écusson placé dans l'espace
+    libre entre le bandeau et le vitrage (aucun chevauchement)."""
+    def fy(v):
+        return (top_y + ry_top) + v * ((base_y + ry_bot) - (top_y + ry_top))
+    top_v, bot_v = 0.155, 0.375
+    y0, y1 = fy(top_v), fy(bot_v)
+    band_h = max(15.0, y1 - y0)
+    glass_top = fy(0.64)
+    sign_w = R * 1.10
+    avail_w = max(40.0, sign_w - 18.0)
+    label = str(arena_label or "").upper()
+    base_px = max(9, int(band_h * 0.56))
+    def _ff(px):
+        f = QFont("Segoe UI", 5, QFont.Black)
+        f.setPixelSize(max(9, int(px))); f.setBold(True)
+        try:
+            f.setLetterSpacing(QFont.AbsoluteSpacing, max(0.4, band_h * 0.018))
+        except Exception:
+            pass
+        return f
+    px = base_px
+    while px > 9:
+        fm = QFontMetrics(_ff(px))
+        if fm.horizontalAdvance(label) <= avail_w and fm.height() <= band_h - 4.0:
+            break
+        px -= 1
+    ft = _ff(px)
+    fm = QFontMetrics(ft)
+    txt = fm.elidedText(label, Qt.ElideRight, int(avail_w))
+    text_rect = QRectF(acx - sign_w / 2.0 + 9.0, y0 + 2.0, avail_w, max(8.0, band_h - 4.0))
+    crest_span = max(12.0, glass_top - y1)
+    crest_y = (y1 + glass_top) / 2.0
+    cr = max(11.0, min(20.0, crest_span * 0.42 - 1.0))
+    return {
+        "font": ft, "text": txt, "text_rect": text_rect, "band_top": y0, "band_bottom": y1,
+        "band_height": band_h, "center_x": acx, "center_y": (y0 + y1) / 2.0,
+        "sign_width": sign_w, "top_v": top_v, "bottom_v": bot_v,
+        "crest_center": QPointF(acx, crest_y), "crest_radius": cr, "glass_top": glass_top,
+    }
 
 
 class FacilityCampusView(QWidget):
@@ -8774,31 +9539,47 @@ class FacilityCampusView(QWidget):
         p.setPen(Qt.NoPen); p.setBrush(QColor("#0b141d")); p.drawPolygon(QPolygonF(
             [front_xy(-1.0,0.95),front_xy(1.0,0.95),front_xy(1.0,1.0),front_xy(-1.0,1.0)]))
 
-        # ---- enseigne du nom sur la coque
-        sign_band=QPolygonF([front_xy(-0.68,0.285),front_xy(0.68,0.285),front_xy(0.68,0.475),front_xy(-0.68,0.475)])
-        sbg=QLinearGradient(0,front_xy(0,0.285).y(),0,front_xy(0,0.475).y())
-        sbg.setColorAt(0.0,QColor(5,11,20,190)); sbg.setColorAt(0.5,QColor(8,16,28,165)); sbg.setColorAt(1.0,QColor(4,9,16,200))
+        # ---- enseigne du nom sur la coque : bandeau élargi, texte centré
+        # verticalement et écusson dégagé entre l'enseigne et le vitrage.
+        sign_geo = campus_sign_layout(arena_label, R, top_y, base_y, ry_bot, 30.0, acx)
+        sv0, sv1 = sign_geo["top_v"], sign_geo["bottom_v"]
+        sign_band = QPolygonF([front_xy(-0.64, sv0), front_xy(0.64, sv0),
+                               front_xy(0.64, sv1), front_xy(-0.64, sv1)])
+        p.save(); p.translate(0, 3.2)
+        p.setPen(Qt.NoPen); p.setBrush(QColor(0, 0, 0, 86)); p.drawPolygon(sign_band)
+        p.restore()
+        sbg = QLinearGradient(0, sign_geo["band_top"], 0, sign_geo["band_bottom"])
+        sbg.setColorAt(0.0, QColor(7, 14, 26, 228)); sbg.setColorAt(0.48, QColor(11, 22, 38, 208))
+        sbg.setColorAt(1.0, QColor(4, 9, 16, 234))
         p.setPen(Qt.NoPen); p.setBrush(sbg); p.drawPolygon(sign_band)
-        for vv in (0.285,0.475):
-            p.setPen(QPen(rgba(gold,185),1.3)); p.drawLine(front_xy(-0.68,vv),front_xy(0.68,vv))
-        sc=front_xy(0,0.385)
-        sign_w=R*1.05
-        ft=fit_font(arena_label,sign_w,30,16); p.setFont(ft)
-        p.setPen(QColor(0,0,0,150)); p.drawText(QRectF(sc.x()-sign_w/2+1,sc.y()-17,sign_w,30),Qt.AlignCenter,arena_label)
+        for vv in (sv0, sv1):
+            p.setPen(QPen(rgba(gold, 195), 1.3)); p.drawLine(front_xy(-0.64, vv), front_xy(0.64, vv))
+        p.setPen(QPen(QColor(255, 255, 255, 30), 1.0))
+        p.drawLine(front_xy(-0.60, sv0 + 0.015), front_xy(0.60, sv0 + 0.015))
         if night:
             p.save(); p.setCompositionMode(QPainter.CompositionMode_Plus)
-            radius_glow(sc.x(),sc.y()-2,140,mix(club1,gold,0.5),26); p.restore()
-        p.setPen(QColor("#f8fbff")); p.drawText(QRectF(sc.x()-sign_w/2,sc.y()-18,sign_w,30),Qt.AlignCenter,arena_label)
+            radius_glow(sign_geo["center_x"], sign_geo["center_y"], 158, mix(club1, gold, 0.45), 22)
+            p.restore()
+        ft = sign_geo["font"]; p.setFont(ft)
+        txt = sign_geo["text"]; tr = sign_geo["text_rect"]
+        # ombre douce en deux passes puis texte blanc lumineux
+        p.setPen(QColor(0, 0, 0, 145)); p.drawText(tr.translated(0, 1.5), Qt.AlignCenter, txt)
+        p.setPen(QColor(0, 0, 0, 60)); p.drawText(tr.translated(0, 3.0), Qt.AlignCenter, txt)
+        p.setPen(QColor("#f8fbff")); p.drawText(tr, Qt.AlignCenter, txt)
 
-        # ---- écusson au centre de la coque
-        crest_c=front_xy(0,0.565)
-        cr=27.0
-        radius_glow(crest_c.x(),crest_c.y(),54,mix(gold,club1,0.35),45 if night else 22)
-        p.setPen(QPen(rgba(gold,220),2.0)); p.setBrush(shade(club2,0.85)); p.drawEllipse(crest_c,cr,cr)
+        # ---- écusson au centre de la coque (entre enseigne et verrière)
+        crest_c = sign_geo["crest_center"]
+        cr = sign_geo["crest_radius"]
+        radius_glow(crest_c.x(), crest_c.y(), cr * 2.15, mix(gold, club1, 0.35), 42 if night else 22)
+        p.setPen(QPen(rgba(gold, 225), 1.8)); p.setBrush(shade(club2, 0.85))
+        p.drawEllipse(crest_c, cr, cr)
         try:
-            paint_crest(p,QRectF(crest_c.x()-cr*0.62,crest_c.y()-cr*0.66,cr*1.24,cr*1.32),club1.name(),club2.name(),initials,"shield",shadow=False)
+            paint_crest(p, QRectF(crest_c.x() - cr * 0.78, crest_c.y() - cr * 0.80,
+                                  cr * 1.56, cr * 1.60), club1.name(), club2.name(),
+                        initials, "shield", shadow=False)
         except Exception:
-            ft=fit_font(initials,30,16,8); p.setFont(ft); p.setPen(gold); p.drawText(QRectF(crest_c.x()-cr,crest_c.y()-cr,cr*2,cr*2),Qt.AlignCenter,initials)
+            ft = fit_font(initials, 30, 16, 8); p.setFont(ft); p.setPen(gold)
+            p.drawText(QRectF(crest_c.x() - cr, crest_c.y() - cr, cr * 2, cr * 2), Qt.AlignCenter, initials)
 
         # ---- parvis d'entrée, auvent et portes vitrées
         entry=front_xy(0,0.84)
@@ -9461,6 +10242,101 @@ class ComplexMiniView(QWidget):
         p.end()
 
 
+class PlayerRadarWidget(QWidget):
+    """Radar 6 axes du profil de jeu d'un joueur (100 % QPainter)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.labels = []
+        self.values = []
+        self.accent = "#6bd0f2"
+        self.placeholder = "PROFIL À OBSERVER"
+        self.setMinimumHeight(238)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def set_profile(self, labels, values, accent="#6bd0f2", placeholder="PROFIL À OBSERVER"):
+        self.labels = list(labels or [])
+        self.values = list(values or [])
+        self.accent = accent or "#6bd0f2"
+        self.placeholder = placeholder
+        self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w = self.width(); h = self.height()
+        cx = w / 2.0; cy = h / 2.0 + 2.0
+        radius = max(34.0, min(w * 0.30, h * 0.33))
+        halo = QRadialGradient(cx, cy, radius * 1.65)
+        halo.setColorAt(0.0, QColor(40, 66, 102, 125))
+        halo.setColorAt(0.65, QColor(20, 35, 58, 60))
+        halo.setColorAt(1.0, QColor(10, 18, 30, 0))
+        p.setPen(Qt.NoPen); p.setBrush(halo)
+        p.drawEllipse(QPointF(cx, cy), radius * 1.55, radius * 1.55)
+        n = max(3, len(self.labels)) if self.labels else 6
+        angles = [-math.pi / 2.0 + 2.0 * math.pi * i / n for i in range(n)]
+        for ring in range(1, 5):
+            rr = radius * ring / 4.0
+            pts = [QPointF(cx + rr * math.cos(a), cy + rr * math.sin(a)) for a in angles]
+            p.setPen(QPen(QColor(125, 165, 210, 58 if ring < 4 else 105), 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolygon(QPolygonF(pts))
+        for a in angles:
+            p.setPen(QPen(QColor(125, 165, 210, 55), 1.0))
+            p.drawLine(QPointF(cx, cy), QPointF(cx + radius * math.cos(a), cy + radius * math.sin(a)))
+        vals = []
+        if self.values:
+            vals = [max(0.0, min(20.0, float(v))) for v in self.values[:n]]
+            pts = []
+            for i, a in enumerate(angles):
+                v = vals[i] if i < len(vals) else 0.0
+                rr = radius * (v / 20.0)
+                pts.append(QPointF(cx + rr * math.cos(a), cy + rr * math.sin(a)))
+            ac = QColor(self.accent)
+            fill = QLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius)
+            fill.setColorAt(0.0, QColor(ac.red(), ac.green(), ac.blue(), 138))
+            fill.setColorAt(0.55, QColor(ac.red(), ac.green(), ac.blue(), 80))
+            fill.setColorAt(1.0, QColor(ac.red(), ac.green(), ac.blue(), 42))
+            p.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 64), 6.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawPolygon(QPolygonF(pts))
+            p.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 245), 2.1))
+            p.setBrush(fill)
+            p.drawPolygon(QPolygonF(pts))
+            for pt in pts:
+                p.setPen(QPen(QColor("#f4f8ff"), 1.6))
+                p.setBrush(QColor(self.accent))
+                p.drawEllipse(pt, 3.3, 3.3)
+        else:
+            p.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
+            p.setPen(QColor("#8fa6c0"))
+            p.drawText(QRectF(cx - radius * 0.85, cy - 10, radius * 1.7, 20), Qt.AlignCenter, self.placeholder)
+        # libellés + valeurs autour du radar (jamais superposés au polygone)
+        p.setFont(QFont("Segoe UI", 7.4, QFont.Bold))
+        for i, a in enumerate(angles):
+            base = self.labels[i] if i < len(self.labels) else ""
+            if vals and i < len(vals):
+                lab = f"{base} {int(round(vals[i]))}"
+            else:
+                lab = base
+            lr = radius + 12.0
+            lx = cx + lr * math.cos(a); ly = cy + lr * math.sin(a)
+            ca = math.cos(a); sa = math.sin(a)
+            if abs(ca) < 0.25:
+                rect = QRectF(lx - 58, ly - 20 if sa < 0 else ly + 2, 116, 18)
+                align = Qt.AlignHCenter
+            elif ca > 0:
+                rect = QRectF(lx, ly - 9, 98, 18)
+                align = Qt.AlignLeft
+            else:
+                rect = QRectF(lx - 98, ly - 9, 98, 18)
+                align = Qt.AlignRight
+            align |= Qt.AlignVCenter
+            p.setPen(QColor("#b3c7dd") if vals else QColor("#8fa6c0"))
+            p.drawText(rect, align, lab)
+        p.end()
+
+
 class ComplexCard(QFrame):
     """Grande tuile « complexe + note en étoiles » sur la moitié de la page Direction sportive."""
 
@@ -9476,7 +10352,7 @@ class ComplexCard(QFrame):
             "border:1px solid #3a6088;border-left:4px solid #3a6088;border-radius:12px;}"
             "QFrame#ComplexCard:hover{border:1px solid #7aa8d2;border-left:4px solid #ffd166;}")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        row = QHBoxLayout(self); row.setContentsMargins(12, 10, 12, 10); row.setSpacing(12)
+        row = QHBoxLayout(self); row.setContentsMargins(12, 8, 12, 8); row.setSpacing(12)
         self.thumb = ComplexMiniView(); row.addWidget(self.thumb, 0, Qt.AlignVCenter)
         col = QVBoxLayout(); col.setSpacing(2); col.setContentsMargins(0, 0, 0, 0)
         col.addStretch(1)
@@ -9509,7 +10385,7 @@ class ComplexCard(QFrame):
         col.addWidget(self.hint_label)
         col.addStretch(1)
         row.addLayout(col, 1)
-        self.setMinimumHeight(176); self.setMaximumHeight(214)
+        self.setMinimumHeight(158); self.setMaximumHeight(192)
 
     def mouseReleaseEvent(self, event):
         try:
@@ -10273,7 +11149,7 @@ class TrainingLoadStrip(QWidget):
                 if activity in ("Repos","Récupération"):
                     load=0.18 if activity=="Repos" else 0.32
                 elif activity:
-                    load={"Faible":0.48,"Normale":0.72,"Élevée":1.0}.get(intensity,0.72)
+                    load={"Faible":0.38,"Normale":0.68,"Élevée":1.0}.get(intensity,0.68)
                 else:
                     load=0.0
                 p.setBrush(QColor("#162233")); p.drawRoundedRect(QRectF(x,6,bar_w,base_y-6),3,3)
@@ -10316,9 +11192,9 @@ class TrainingFortnightCalendar(QWidget):
         legend.setTextFormat(Qt.RichText)
         legend.setStyleSheet("font-size:7pt;font-weight:800;color:#8b9cb5;letter-spacing:.4px;")
         head.addWidget(legend); head.addStretch()
-        self.prev_btn=QPushButton("‹"); self.prev_btn.setObjectName("TileButton"); self.prev_btn.setFixedSize(34,30)
-        self.today_btn=QPushButton("AUJOURD'HUI"); self.today_btn.setObjectName("TileButton"); self.today_btn.setMinimumHeight(30)
-        self.next_btn=QPushButton("›"); self.next_btn.setObjectName("TileButton"); self.next_btn.setFixedSize(34,30)
+        self.prev_btn=QPushButton("‹"); self.prev_btn.setObjectName("TileButton"); self.prev_btn.setFixedSize(34,30); self.prev_btn.setToolTip("Période précédente")
+        self.today_btn=QPushButton("AUJOURD'HUI"); self.today_btn.setObjectName("TileButton"); self.today_btn.setMinimumHeight(30); self.today_btn.setToolTip("Revenir à la période d'aujourd'hui")
+        self.next_btn=QPushButton("›"); self.next_btn.setObjectName("TileButton"); self.next_btn.setFixedSize(34,30); self.next_btn.setToolTip("Période suivante")
         head.addWidget(self.prev_btn); head.addWidget(self.today_btn); head.addWidget(self.next_btn)
         root.addLayout(head)
         days=QHBoxLayout(); days.setSpacing(5)
@@ -10581,11 +11457,16 @@ class SortableTableWidgetItem(QTableWidgetItem):
 
 def ensure_free_agents(conn):
 
-    """Garantit qu'il existe des joueurs libres sans club sur le marché (transfert sans indemnité)."""
+    """Garantit qu'il existe des joueurs libres sans club sur le marché (transfert sans indemnité).
+
+    Le vivier est complété par de VRAIS joueurs libres générés (generate_free_agents) :
+    on ne retire plus arbitrairement des joueurs sous contrat à leur club
+    (« Fin de contrat — redevient libre » à répétition), ce qui vidait et
+    déstabilisait les effectifs IA en pleine saison."""
 
     try:
 
-        count = conn.execute("SELECT COUNT(*) n FROM player WHERE is_free_agent=1").fetchone()["n"]
+        count = conn.execute("SELECT COUNT(*) n FROM player WHERE is_free_agent=1 AND COALESCE(retired,0)=0").fetchone()["n"]
 
         target_row=conn.execute("SELECT value FROM meta WHERE key='free_agent_target'").fetchone()
 
@@ -10593,37 +11474,21 @@ def ensure_free_agents(conn):
 
     except sqlite3.Error:
 
-        return
+        return 0
 
     if count >= target:
 
-        return
+        return 0
 
     needed = target - count
 
-    candidates = conn.execute("""SELECT p.id,p.club_id,
-                                        (SELECT COUNT(*) FROM player x
-                                         WHERE x.club_id=p.club_id AND COALESCE(x.is_free_agent,0)=0
-                                           AND COALESCE(x.retired,0)=0) size
-                                 FROM player p
-                                 WHERE p.club_id>0 AND p.club_id<>1 AND p.is_free_agent=0
-                                   AND COALESCE(p.retired,0)=0
-                                   AND (SELECT COUNT(*) FROM player x
-                                        WHERE x.club_id=p.club_id AND COALESCE(x.is_free_agent,0)=0
-                                          AND COALESCE(x.retired,0)=0)>13
-                                 ORDER BY p.market_value ASC, p.age DESC, p.id LIMIT ?""", (max(6,needed*4),)).fetchall()
+    try:
 
-    _today=str(conn.execute('SELECT "current_date" d FROM career WHERE id=1').fetchone()["d"])
-    released=0; per_club={}
-    for c in candidates:
-        if released>=needed: break
-        cid=int(c["club_id"]); size=int(c["size"] or 0)
-        already=per_club.get(cid,0)
-        # On ne descend JAMAIS sous 13 joueurs dans un club pour alimenter le marche.
-        if size-13-already<=0: continue
-        conn.execute("UPDATE player SET is_free_agent=1, contract_years=0, free_agent_since=? WHERE id=?", (_today,c["id"],))
-        record_player_history(conn,int(c["id"]),0,"free_agent","Fin de contrat — redevient libre")
-        per_club[cid]=already+1; released+=1
+        return generate_free_agents(conn, needed)
+
+    except Exception:
+
+        return 0
 
 
 
@@ -10805,13 +11670,14 @@ def archive_old_history(conn,current_date,keep_days=ARCHIVE_MSG_KEEP_DAYS,limit=
 
         cutoff=(parse_iso(current_date)-timedelta(days=keep_days)).isoformat()
 
+        _dossier=tuple(sorted(DOSSIER_MESSAGE_KINDS))
+        _ph_kinds=",".join("?"*len(_dossier))
         rows=conn.execute(
-
-            """SELECT id FROM manager_message
-
-               WHERE is_read=1 AND status NOT IN ('waiting','ready') AND created_date < ? LIMIT ?""",
-
-            (cutoff,limit)).fetchall()
+            f"""SELECT id FROM manager_message
+               WHERE is_read=1
+                 AND (kind NOT IN ({_ph_kinds}) OR status NOT IN ('waiting','ready'))
+                 AND created_date < ? LIMIT ?""",
+            (*_dossier,cutoff,limit)).fetchall()
 
         if not rows: return 0
 
@@ -11014,6 +11880,11 @@ def init_db(fresh_universe=False,selected_division=3,identity=None):
     ensure_schema(conn)
 
     ensure_management_tables(conn)
+    try:
+        import partnerships
+        partnerships.ensure_schema(conn)
+    except Exception:
+        pass
 
     count = conn.execute("SELECT COUNT(*) n FROM club").fetchone()["n"]
 
@@ -12222,6 +13093,54 @@ class SplashWindow(QWidget):
         super().closeEvent(event)
 
 
+class ClickableRoleChip(QLabel):
+    """Pastille de poste cliquable : filtre l'effectif sur ce rôle."""
+    clicked = Signal()
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        try:
+            if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+                self.clicked.emit()
+        except Exception:
+            pass
+        super().mouseReleaseEvent(event)
+
+
+class RosterPlayerCard(QFrame):
+    """Carte joueur de la vue CARTES (sélection au clic, fiche au double-clic)."""
+
+    def __init__(self, player_id, on_select, on_open, parent=None):
+        super().__init__(parent)
+        self.player_id = int(player_id)
+        self._on_select = on_select
+        self._on_open = on_open
+        self.setObjectName("RosterCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setProperty("role", "")
+        self.setProperty("selected", False)
+        self.setAttribute(Qt.WA_Hover, True)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            try:
+                self._on_select(self.player_id)
+            except Exception:
+                pass
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            try:
+                self._on_open(self.player_id)
+            except Exception:
+                pass
+        super().mouseDoubleClickEvent(event)
+
+
 class MainWindow(QMainWindow):
 
     def __init__(self):
@@ -12277,6 +13196,26 @@ class MainWindow(QMainWindow):
             effects_enabled=bool(self.game_options.get("sound_effects", True)))
 
         self.timer = QTimer(self); self.timer.timeout.connect(self.advance_minute)
+
+        self._key_moment_watch_timer = QTimer(self)
+        self._key_moment_watch_timer.setSingleShot(True)
+        self._key_moment_watch_timer.timeout.connect(self._end_key_moment_watch)
+        self._key_play_until = 0.0
+        self._key_watch_interval_override = None
+
+        # Replay : capture différée après l'action, incrustation en ralenti.
+        self._replay_schedule_timer = QTimer(self)
+        self._replay_schedule_timer.setSingleShot(True)
+        self._replay_schedule_timer.timeout.connect(self._start_scheduled_replay)
+        self._pending_replay_kind = ""
+        self._pending_replay_detail = ""
+        self._last_replay_clip = None
+        # Ticker de commentaire : file courte pour que chaque ligne reste lisible.
+        self._commentary_queue = []
+        self._commentary_show_until = 0.0
+        self._commentary_timer = QTimer(self)
+        self._commentary_timer.setInterval(220)
+        self._commentary_timer.timeout.connect(self._pump_commentary_queue)
 
         self._live_clock_timer = QTimer(self)
         self._live_clock_timer.setInterval(100)
@@ -12423,10 +13362,20 @@ class MainWindow(QMainWindow):
     def _install_drag_areas(self, root):
         if root is None: return
         try:
-            skip=(QAbstractButton,QLineEdit,QAbstractItemView,QSlider,QSpinBox,QTextEdit,QPlainTextEdit,QComboBox)
+            skip=(QAbstractButton,QLineEdit,QAbstractItemView,QAbstractSlider,
+                  QScrollBar,QScrollArea,QAbstractScrollArea,QSlider,QSpinBox,
+                  QDoubleSpinBox,QDateEdit,QTextEdit,QPlainTextEdit,QComboBox,
+                  QTabBar,QToolButton,QMenu)
+            def _interactive_ancestor(widget):
+                parent=widget
+                while parent is not None and parent is not root and parent is not self:
+                    if isinstance(parent,skip): return True
+                    parent=parent.parentWidget()
+                return False
             widgets=[root]+list(root.findChildren(QWidget))
             for widget in widgets:
-                if isinstance(widget,skip): continue
+                if widget is not root:
+                    if isinstance(widget,skip) or _interactive_ancestor(widget): continue
                 try:
                     widget.setProperty("windowDragArea",True)
                     widget.installEventFilter(self)
@@ -12524,6 +13473,7 @@ class MainWindow(QMainWindow):
         if hasattr(self,"stack"):
 
             if self.stack.currentIndex()==4: QTimer.singleShot(0,self.fit_training_layout)
+            if self.stack.currentIndex()==1: QTimer.singleShot(0,self._fit_roster_layout)
 
             if self.stack.currentIndex()==2: QTimer.singleShot(0,self.fit_tactics_layout)
 
@@ -12713,9 +13663,9 @@ class MainWindow(QMainWindow):
 
         root.addLayout(form)
 
-        buttons=QHBoxLayout(); buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.clicked.connect(dialog.reject)
+        buttons=QHBoxLayout(); buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.setAutoDefault(False); cancel.clicked.connect(dialog.reject)
 
-        send=QPushButton("CONFIRMER LA PROPOSITION"); send.setObjectName("Primary"); send.clicked.connect(dialog.accept)
+        send=QPushButton("CONFIRMER LA PROPOSITION"); send.setObjectName("Primary"); send.setDefault(True); send.clicked.connect(dialog.accept)
 
         buttons.addWidget(cancel); buttons.addWidget(send); root.addLayout(buttons)
 
@@ -12797,9 +13747,9 @@ class MainWindow(QMainWindow):
 
         update_recap()
 
-        buttons=QHBoxLayout(); buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.clicked.connect(dialog.reject)
+        buttons=QHBoxLayout(); buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.setAutoDefault(False); cancel.clicked.connect(dialog.reject)
 
-        send=QPushButton("CONFIRMER LE TRANSFERT"); send.setObjectName("Primary"); send.clicked.connect(dialog.accept)
+        send=QPushButton("CONFIRMER LE TRANSFERT"); send.setObjectName("Primary"); send.setDefault(True); send.clicked.connect(dialog.accept)
 
         buttons.addWidget(cancel); buttons.addWidget(send); root.addLayout(buttons)
 
@@ -13346,6 +14296,9 @@ class MainWindow(QMainWindow):
 
             current=self._current_date(conn); due=(parse_iso(current)+timedelta(days=2)).isoformat()
 
+            if player_id:
+                try: agent_engine.adjust_relation(conn,int(player_id),1)
+                except Exception: pass
             conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],))
 
             queue_manager_message(conn,kind_new,title,body,current,due,new_data,is_read=True); add_news(conn,title,body)
@@ -13367,6 +14320,9 @@ class MainWindow(QMainWindow):
             else:
                 conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],))
 
+            if player_id:
+                try: agent_engine.adjust_relation(conn,int(player_id),-2)
+                except Exception: pass
             add_news(conn,"Dossier refusé",message["title"])
 
             conn.commit(); conn.close(); self.refresh_all(); self.show_game_message("Décision enregistrée","Le dossier a été refusé et archivé.","info"); return
@@ -13520,6 +14476,14 @@ class MainWindow(QMainWindow):
             else:
                 fee=int(data.get("final_fee") or data.get("bid") or data.get("fee") or 0)
 
+            installments=max(1,min(3,int(data.get("installments") or 1)))
+            clause_pct=max(0,min(25,int(data.get("clause_pct") or 0)))
+            swap_pid=int(data.get("swap_player_id") or 0)
+            swap_player=None
+            if swap_pid:
+                swap_player=conn.execute("SELECT * FROM player WHERE id=? AND club_id=1 AND COALESCE(is_free_agent,0)=0 AND COALESCE(loan_from_club,0)=0 AND COALESCE(retired,0)=0",(swap_pid,)).fetchone()
+            first_inst=self.first_transfer_installment(fee,installments)
+
             player=conn.execute("SELECT * FROM player WHERE id=? AND club_id=?",(player_id,data.get("club_id"))).fetchone()
 
             _closed_out=("rival","unavailable","refused","rejected","closed","expired","joined","cancelled")
@@ -13531,6 +14495,13 @@ class MainWindow(QMainWindow):
                 conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
                              (json.dumps(data,ensure_ascii=False),message["id"])); conn.commit()
                 conn.close(); self.show_game_message("Transfert impossible","Le joueur n'est plus disponible dans son club.","warning"); self.refresh_all(); return
+
+            if swap_pid and swap_player is None:
+                data.update({"outcome":"cancelled","closed_reason":"Échange impossible : le joueur proposé n'est plus disponible."})
+                conn.execute("UPDATE manager_message SET status='handled',is_read=1,action_data=? WHERE id=?",
+                             (json.dumps(data,ensure_ascii=False),message["id"]))
+                conn.commit(); conn.close(); self.refresh_all()
+                self.show_game_message("Échange impossible","Le joueur proposé en échange n'est plus disponible : le transfert est annulé.","warning"); return
 
             if outcome=="seller_accepted":
 
@@ -13558,13 +14529,13 @@ class MainWindow(QMainWindow):
 
                 budget=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"]
 
-                total_cost=fee+salary*12
+                total_cost=first_inst+salary*12
 
                 if total_cost>budget:
 
                     conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],)); conn.commit()
 
-                    conn.close(); self.show_game_message("Budget insuffisant",f"Le club ne peut pas assumer ce transfert : {fee:,} € d'indemnité + une année de salaires ({salary*12:,} €) (budget : {budget:,} €).".replace(","," "),"warning"); self.refresh_all(); return
+                    conn.close(); self.show_game_message("Budget insuffisant",f"Le club ne peut pas assumer ce transfert : {first_inst:,} € de première échéance + une année de salaires ({salary*12:,} €) (budget : {budget:,} €).".replace(","," "),"warning"); self.refresh_all(); return
 
                 data.update({"outcome":"accepted","final_fee":fee,"final_salary":salary,"final_years":years})
 
@@ -13617,21 +14588,28 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
 
-            total_cost=fee+salary*12
+            total_cost=first_inst+salary*12
 
             if total_cost>budget:
 
                 conn.execute("UPDATE manager_message SET status='handled',is_read=1 WHERE id=?",(message["id"],)); conn.commit()
 
-                conn.close(); self.show_game_message("Transfert impossible",f"Le budget ne permet pas d'assumer ce transfert : {fee:,} € d'indemnité + une année de salaires ({salary*12:,} €) (budget : {budget:,} €).".replace(","," "),"warning"); self.refresh_all(); return
+                conn.close(); self.show_game_message("Transfert impossible",f"Le budget ne permet pas d'assumer ce transfert : {first_inst:,} € de première échéance + une année de salaires ({salary*12:,} €) (budget : {budget:,} €).".replace(","," "),"warning"); self.refresh_all(); return
 
-            conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(fee,))
+            conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(first_inst,))
 
             _seller_id=int(data.get("club_id") or 0)
             if _seller_id and _seller_id!=1:
-                conn.execute("UPDATE club SET budget=budget+? WHERE id=?",(fee,_seller_id))
+                conn.execute("UPDATE club SET budget=budget+? WHERE id=?",(first_inst,_seller_id))
 
-            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",(f"Transfert entrant {player['first_name']} {player['last_name']}",-fee,career_timestamp(conn),"Transfert"))
+            from sell_on import apply_sell_on as _sell_on
+
+            if _seller_id and _seller_id!=1:
+                _sell_on(self,conn,player_id,fee,_seller_id,1)
+
+            _entry_label=(f"Transfert entrant {player['first_name']} {player['last_name']}"
+                          + (f" (échéance 1/{installments})" if installments>1 else ""))
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",(_entry_label,-first_inst,career_timestamp(conn),"Transfert"))
 
             # ARRIVEE DIFFEREE (retour joueur « il n'arrive pas du jour au
 
@@ -13651,17 +14629,47 @@ class MainWindow(QMainWindow):
             else:
                 arr_due=_win["reopens"].isoformat()
 
+            _swap_name=""
+            if swap_pid and swap_player is not None and _seller_id and _seller_id!=1:
+                _swap_name=f"{swap_player['first_name']} {swap_player['last_name']}"
+                _swap_num=next_shirt_number(conn,_seller_id)
+                conn.execute("""UPDATE player SET club_id=?,is_free_agent=0,transfer_listed=0,shirt_number=?,
+                                     precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0,
+                                     loan_option_price=0 WHERE id=?""",(_seller_id,_swap_num,swap_pid))
+                record_player_history(conn,swap_pid,_seller_id,"transfer",
+                                      f"Échange — départ vers {data.get('club_name','son club')}")
+                self._prepaid_wage_discard(swap_pid,conn)
+                try: self.cancel_player_offers(conn,swap_pid,"Joueur inclus dans un échange.")
+                except Exception: pass
+                try: self.close_player_dossiers(conn,swap_pid,reason="Joueur inclus dans un échange.")
+                except Exception: pass
+                add_news(conn,"Mercato",f"Échange : {_swap_name} rejoint {data.get('club_name','le club vendeur')} dans l'opération {player['first_name']} {player['last_name']}.")
+            if installments>1:
+                self.schedule_transfer_installments(conn,player_id,_seller_id,fee,installments,current_arr)
+            if clause_pct>0 and _seller_id and _seller_id!=1:
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                             (f"transfer_clause_{int(player_id)}",
+                              json.dumps({"club_id":_seller_id,"pct":clause_pct,
+                                          "player_name":f"{player['first_name']} {player['last_name']}",
+                                          "created_at":current_arr},ensure_ascii=False)))
+                add_news(conn,"Mercato",f"Clause de revente de {clause_pct} % négociée avec {data.get('club_name','le club vendeur')} sur {player['first_name']} {player['last_name']}.")
+
             arrival_data={"player_id":player_id,"fee":fee,"salary":salary,"years":years,"club_name":data.get("club_name",""),
 
                           "player_name":f"{player['first_name']} {player['last_name']}","seller_club_id":int(data.get("club_id") or 0),
 
-                          "deferred":not _win["open"],"effective_date":arr_due}
+                          "deferred":not _win["open"],"effective_date":arr_due,
+                          "installments":installments,"clause_pct":clause_pct,
+                          "swap_player_name":_swap_name}
 
             data.update({"deferred":not _win["open"],"effective_date":arr_due})
 
             arrival_body=(f"Transfert réglé : {player['first_name']} {player['last_name']} quitte {data.get('club_name','son club')} pour {fee:,} €. "
 
-                          f"Arrivée officielle annoncée pour le {fmt_date_fr(arr_due)} — l'effectif l'enregistrera ce jour-là.".replace(","," "))
+                          f"Arrivée officielle annoncée pour le {fmt_date_fr(arr_due)} — l'effectif l'enregistrera ce jour-là.".replace(","," ")
+                          + (f" Paiement en {installments} échéances." if installments>1 else "")
+                          + (f" Clause de revente : {clause_pct} %." if clause_pct>0 else "")
+                          + (f" Échange avec {_swap_name}." if _swap_name else ""))
 
             queue_manager_message(conn,"transfer_arrival","Recrutement • arrivée annoncée",arrival_body,current_arr,arr_due,arrival_data,is_read=False)
 
@@ -13767,12 +14775,21 @@ class MainWindow(QMainWindow):
 
                 conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",(f"Vente {player['first_name']} {player['last_name']}",fee,career_timestamp(conn),"Transfert"))
 
+                from sell_on import apply_sell_on as _sell_on
+
+                _sell_on(self,conn,player_id,fee,1,buyer_id)
+
+                self._apply_negotiated_clause(conn,int(player_id),fee)
+
                 add_news(conn,"Départ mercato",f"{player['first_name']} {player['last_name']} rejoint {buyer['name']} pour {fee:,} €.".replace(","," "))
 
 
 
         # ISSUE DU DOSSIER : l'onglet OFFRES doit afficher « vendu » / « accord clos »,
         # jamais un dossier accepté qui semble encore en attente.
+        if player_id and kind in ("market_offer","contract_offer","free_agent_contract"):
+            try: agent_engine.adjust_relation(conn,int(player_id),5)
+            except Exception: pass
         try:
             if kind=="market_offer":
                 data.update({"outcome":"accepted","final_fee":fee,"final_salary":locals().get("salary",data.get("offer_salary"))})
@@ -13906,19 +14923,30 @@ class MainWindow(QMainWindow):
 
         if len(cache)>=600: cache.clear()
 
-        key=(str(initials),int(size),str(bg1),str(bg2),str(pattern))
+        key=("v2",str(initials),int(size),str(bg1),str(bg2),str(pattern))
 
         hit=self._badge_cache.get(key)
 
         if hit is not None: return hit
 
-        pix=QPixmap(size,size); pix.fill(Qt.transparent)
-        p=QPainter(pix)
+        scale=3 if int(size)<=48 else 2
+        big=max(2,int(size)*scale)
+        img=QImage(big,big,QImage.Format_ARGB32_Premultiplied); img.fill(Qt.transparent)
+        p=QPainter(img)
         try:
-            p.setRenderHint(QPainter.Antialiasing)
-            paint_crest(p,QRectF(size*0.05,size*0.04,size*0.90,size*0.92),bg1,bg2,initials,pattern)
+            p.setRenderHint(QPainter.Antialiasing, True)
+            p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            p.scale(float(scale),float(scale))
+            hc=QColor(bg1 if QColor(bg1).isValid() else "#2f6fed")
+            halo=QRadialGradient(QPointF(size*0.5,size*0.5),size*0.58)
+            halo.setColorAt(0.0,QColor(hc.red(),hc.green(),hc.blue(),44))
+            halo.setColorAt(0.62,QColor(hc.red(),hc.green(),hc.blue(),18))
+            halo.setColorAt(1.0,QColor(hc.red(),hc.green(),hc.blue(),0))
+            p.setPen(Qt.NoPen); p.setBrush(halo); p.drawEllipse(QRectF(0,0,size,size))
+            paint_crest(p,QRectF(size*0.075,size*0.065,size*0.85,size*0.87),bg1,bg2,initials,pattern)
         finally:
             p.end()
+        pix=QPixmap.fromImage(img.scaled(int(size),int(size),Qt.KeepAspectRatio,Qt.SmoothTransformation))
         self._badge_cache[key]=pix
 
         return pix
@@ -14011,32 +15039,43 @@ class MainWindow(QMainWindow):
         number=str(shirt) if shirt else initials
         pos_letter=str(player["position"])[:1].upper() if "position" in player.keys() else "J"
 
-        pix=QPixmap(size,size); pix.fill(Qt.transparent)
-        painter=QPainter(pix)
+        scale=3 if int(size)<=48 else 2
+        big=max(2,int(size)*scale)
+        img=QImage(big,big,QImage.Format_ARGB32_Premultiplied); img.fill(Qt.transparent)
+        painter=QPainter(img)
         try:
-            painter.setRenderHint(QPainter.Antialiasing)
-            # Fond sombre arrondi
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            painter.scale(float(scale),float(scale))
+            card=QRectF(1,1,size-2,size-2); radius=size*.22
+            card_path=QPainterPath(); card_path.addRoundedRect(card,radius,radius)
+            # Fond sombre arrondi en dégradé
             bg=QLinearGradient(0,0,size,size)
             bg.setColorAt(0.0,QColor("#1b2941")); bg.setColorAt(1.0,QColor("#0a111c"))
-            painter.setPen(Qt.NoPen); painter.setBrush(bg)
-            painter.drawRoundedRect(QRectF(1,1,size-2,size-2),size*.22,size*.22)
-            # Halo aux couleurs du club derrière le buste
-            glow=QColor(club1); glow.setAlpha(88)
-            halo=QRadialGradient(QPointF(size*0.5,size*0.72),size*0.72)
-            halo.setColorAt(0.0,glow); halo.setColorAt(1.0,QColor(0,0,0,0))
-            painter.setBrush(halo)
-            painter.drawRoundedRect(QRectF(1,1,size-2,size-2),size*.22,size*.22)
-            # Buste du maillot (le numéro est dessiné par paint_kit)
-            paint_kit(painter,QRectF(-size*0.03,size*0.31,size*1.06,size*0.73),
+            painter.setPen(Qt.NoPen); painter.setBrush(bg); painter.drawPath(card_path)
+            painter.save(); painter.setClipPath(card_path)
+            # Halo doux aux couleurs du club derrière le buste
+            glow=QColor(club1 if QColor(club1).isValid() else "#2f6fed"); glow.setAlpha(108)
+            halo=QRadialGradient(QPointF(size*0.5,size*0.74),size*0.80)
+            halo.setColorAt(0.0,glow)
+            halo.setColorAt(0.55,QColor(glow.red(),glow.green(),glow.blue(),44))
+            halo.setColorAt(1.0,QColor(glow.red(),glow.green(),glow.blue(),0))
+            painter.setBrush(halo); painter.drawRoundedRect(card,radius,radius)
+            # Buste du maillot rentré et fondu dans la vignette (plus de coupe nette)
+            paint_kit(painter,QRectF(size*0.035,size*0.32,size*0.93,size*0.70),
                       club1,club2,pattern,border=False,bust=True,number=number)
-            # Ombre douce du bas + contour de la vignette
-            shade=QLinearGradient(0,size*0.72,0,size)
-            shade.setColorAt(0.0,QColor(0,0,0,0)); shade.setColorAt(1.0,QColor(0,0,0,120))
-            painter.setPen(Qt.NoPen); painter.setBrush(shade)
-            painter.drawRoundedRect(QRectF(1,1,size-2,size-2),size*.22,size*.22)
+            shade=QLinearGradient(0,size*0.70,0,size)
+            shade.setColorAt(0.0,QColor(6,11,20,0)); shade.setColorAt(0.62,QColor(6,11,20,92))
+            shade.setColorAt(1.0,QColor(6,11,20,188))
+            painter.setPen(Qt.NoPen); painter.setBrush(shade); painter.drawRect(card)
+            sheen=QLinearGradient(0,size*0.04,0,size*0.42)
+            sheen.setColorAt(0.0,QColor(255,255,255,24)); sheen.setColorAt(1.0,QColor(255,255,255,0))
+            painter.setBrush(sheen); painter.drawRect(card)
+            painter.restore()
+            # Contour de la vignette, très doux
             painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor(255,255,255,38),max(1.0,size*.02)))
-            painter.drawRoundedRect(QRectF(1,1,size-2,size-2),size*.22,size*.22)
+            painter.setPen(QPen(QColor(255,255,255,36),max(0.9,size*.02)))
+            painter.drawPath(card_path)
             # Marqueur de poste (coin supérieur droit)
             painter.setPen(Qt.NoPen); painter.setBrush(QColor(accent1))
             painter.drawEllipse(QRectF(size*.79,size*.05,size*.16,size*.16))
@@ -14059,7 +15098,7 @@ class MainWindow(QMainWindow):
                     painter.drawRect(QRectF(bx+bs*.08,by+bs*.02,bs*.84,bs*.7))
         finally:
             painter.end()
-        return pix
+        return QPixmap.fromImage(img.scaled(int(size),int(size),Qt.KeepAspectRatio,Qt.SmoothTransformation))
 
     def set_fixture_visual(self, home_name, away_name, manager_home=True, club_colors=("#702ce5", "#28205a")):
 
@@ -14132,41 +15171,26 @@ class MainWindow(QMainWindow):
             pass
 
     def tactical_player_rating(self,player,zone_name):
-
-        role=zone_name.upper()
-
-        if "GARDIEN" in role: zone_name="Gardien"
-
-        elif "DÉF" in role or "FIXO" in role: zone_name="Défenseur G"
-
-        elif "PIVOT" in role: zone_name="Pivot"
-
-        elif "ALA" in role or "AIL" in role: zone_name="Ailier"
-
+        """Note du joueur pour un rôle FUTSAL : Gardien, Fixo, Ala, Pivot ou
+        Universel (les anciens libellés Défenseur/Ailier restent acceptés)."""
+        role=str(zone_name or "").upper()
+        if "GARDIEN" in role: key="Gardien"
+        elif "FIXO" in role or "DÉF" in role: key="Fixo"
+        elif "PIVOT" in role: key="Pivot"
+        elif "ALA" in role or "AIL" in role: key="Ala"
+        else: key="Universel"
         weights={
-
             "Gardien":{"goalkeeper":.60,"passing":.15,"defense":.10,"stamina":.15},
-
-            "Défenseur G":{"defense":.45,"stamina":.25,"passing":.20,"technique":.10},
-
-            "Défenseur D":{"defense":.45,"stamina":.25,"passing":.20,"technique":.10},
-
-            "Ailier":{"technique":.35,"passing":.30,"stamina":.20,"finishing":.15},
-
-            "Pivot":{"finishing":.40,"technique":.25,"stamina":.20,"passing":.15},
-
-        }.get(zone_name,{"technique":.25,"passing":.2,"finishing":.2,"defense":.2,"stamina":.15})
-
-        raw=sum(int(player[key])*weight for key,weight in weights.items())
-
+            "Fixo":{"defense":.40,"positioning":.22,"stamina":.18,"passing":.20},
+            "Ala":{"dribble":.22,"speed":.20,"technique":.22,"passing":.20,"finishing":.16},
+            "Pivot":{"finishing":.36,"positioning":.24,"technique":.20,"defense":.10,"stamina":.10},
+            "Universel":{"technique":.22,"passing":.22,"defense":.20,"stamina":.18,"speed":.18},
+        }[key]
+        raw=sum(int(player[attr])*weight for attr,weight in weights.items())
         condition=float(player["condition"])/100
-
         return round(max(1,min(20,(raw*(.78+.22*condition))/5)),1)
 
-
-
     def set_tactical_zone_player(self,zone,player):
-
         zone.player_id=player["id"]
 
         zone.player_label=f"{player['first_name']} {player['last_name']}"
@@ -14323,13 +15347,7 @@ class MainWindow(QMainWindow):
 
         dlg=QDialog(self); dlg.setWindowTitle("Consignes tactiques")
         dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dlg.resize(900,700)
-        dlg.setStyleSheet(
-            "QDialog{background:#080f18;}"
-            "QTabWidget::pane{border:0;background:transparent;margin-top:6px;}"
-            "QTabBar::tab{background:#101b2a;border:1px solid #26374d;border-radius:8px;"
-            "color:#9fb0c6;font-size:8pt;font-weight:900;letter-spacing:.6px;padding:6px 18px;margin-right:6px;}"
-            "QTabBar::tab:selected{background:#1b3045;border-color:#4f6c8b;color:#edf5fc;}"
-            "QTabBar::tab:hover{color:#eaf2fb;border-color:#3d5a7a;}")
+        dlg.setStyleSheet("QDialog{background:#080f18;}")
         root=QVBoxLayout(dlg); root.setContentsMargins(14,14,14,14); root.setSpacing(10)
 
         # ---------------- EN-TÊTE ----------------
@@ -14544,57 +15562,57 @@ class MainWindow(QMainWindow):
             self.log_error("set_tactical_meta",exc)
 
     def update_formation_layout(self,*_):
-
+        """Dispose les cinq selon le système FUTSAL choisi (rôles Fixo, Ala,
+        Pivot, Universel, Gardien volant) sans jamais téléporter les joueurs :
+        seules les cibles/étiquettes changent."""
         if not hasattr(self,"pitch_zones"): return
-
         formation=self.formation.currentText()
-
         layouts={
-
-            "4-0": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(1,1,"ALA G","Ailier"),"Ailier":(1,2,"UNIVERSEL G","Ailier"),"Pivot":(1,3,"UNIVERSEL D","Défenseur D"),"Défenseur D":(1,4,"ALA D","Ailier")},
-
-            "2-2": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(0,1,"DÉF. G","Défenseur G"),"Défenseur D":(2,1,"DÉF. D","Défenseur D"),"Ailier":(0,3,"PIVOT G","Pivot"),"Pivot":(2,3,"PIVOT D","Pivot")},
-
-            "1-2-1": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(1,1,"FIXO","Défenseur G"),"Ailier":(0,2,"ALA G","Ailier"),"Défenseur D":(2,2,"ALA D","Ailier"),"Pivot":(1,4,"PIVOT","Pivot")},
-
-            "1-1-2": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(1,1,"FIXO","Défenseur G"),"Défenseur D":(1,2,"UNIVERSEL","Ailier"),"Ailier":(0,4,"PIVOT G","Pivot"),"Pivot":(2,4,"PIVOT D","Pivot")},
-
-            "Gardien volant": {"Gardien":(1,3,"GK VOLANT","Gardien"),"Défenseur G":(0,1,"DÉF. G","Défenseur G"),"Défenseur D":(2,1,"DÉF. D","Défenseur D"),"Ailier":(0,3,"ALA G","Ailier"),"Pivot":(2,3,"ALA D","Ailier")},
-
+            "3-1": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(0,1,"FIXO G","Fixo"),
+                    "Défenseur D":(2,1,"FIXO D","Fixo"),"Ailier":(1,1,"FIXO","Fixo"),
+                    "Pivot":(1,3,"PIVOT","Pivot")},
+            "4-0": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(1,1,"ALA G","Ala"),
+                    "Ailier":(1,2,"UNIVERSEL G","Universel"),"Pivot":(1,3,"UNIVERSEL D","Universel"),
+                    "Défenseur D":(1,4,"ALA D","Ala")},
+            "2-2": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(0,1,"FIXO G","Fixo"),
+                    "Défenseur D":(2,1,"FIXO D","Fixo"),"Ailier":(0,3,"ALA G","Ala"),
+                    "Pivot":(2,3,"ALA D","Ala")},
+            "1-2-1": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(1,1,"FIXO","Fixo"),
+                      "Ailier":(0,2,"ALA G","Ala"),"Défenseur D":(2,2,"ALA D","Ala"),
+                      "Pivot":(1,4,"PIVOT","Pivot")},
+            "1-1-2": {"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(1,1,"FIXO","Fixo"),
+                      "Défenseur D":(1,2,"UNIVERSEL","Universel"),"Ailier":(0,4,"PIVOT G","Pivot"),
+                      "Pivot":(2,4,"PIVOT D","Pivot")},
+            "Gardien volant": {"Gardien":(1,3,"GK VOLANT","Gardien"),"Défenseur G":(0,1,"FIXO G","Fixo"),
+                               "Défenseur D":(2,1,"FIXO D","Fixo"),"Ailier":(0,3,"ALA G","Ala"),
+                               "Pivot":(2,3,"ALA D","Ala")},
         }
-
-        preset=next((key for key in layouts if formation.startswith(key)),"3-1")
-
-        positions=layouts.get(preset,{"Gardien":(1,0,"GARDIEN","Gardien"),"Défenseur G":(0,1,"DÉF. G","Défenseur G"),"Défenseur D":(2,1,"DÉF. D","Défenseur D"),"Ailier":(1,2,"ALA","Ailier"),"Pivot":(1,4,"PIVOT","Pivot")})
-
+        if formation.startswith("3-1"):
+            preset="3-1"
+        else:
+            preset=next((key for key in layouts if formation.startswith(key)),"3-1")
+        positions=layouts.get(preset,layouts["3-1"])
         player_ids=[zone.player_id for zone in self.pitch_zones.values() if zone.player_id is not None]
-
         by_id={}
-
         if player_ids:
-
             conn=db(); marks=",".join("?" for _ in player_ids)
-
             by_id={p["id"]:p for p in conn.execute(f"SELECT * FROM player WHERE id IN ({marks})",player_ids).fetchall()}; conn.close()
-
         pos_map={}
-
         for name,zone in self.pitch_zones.items():
-
-            row,col,label,rating_role=positions[name]
-
+            row,col,label,rating_role=positions.get(name,(1,2,"UNIVERSEL","Universel"))
             zone.set_position_label(label,rating_role)
-
             if zone.player_id in by_id: self.set_tactical_zone_player(zone,by_id[zone.player_id])
-
             else: zone.reset_zone()
-
             pos_map[name]=(row,col)
-
         if hasattr(self.pitch,"set_positions"): self.pitch.set_positions(pos_map)
+        try:
+            if hasattr(self,"pitch_help"):
+                roles=" · ".join(positions[name][2] for name in ("Gardien","Défenseur G","Défenseur D","Ailier","Pivot") if name in positions)
+                self.pitch_help.setText(f"Futsal 5v5 — {roles}  •  Dépose un joueur, change-le de zone ou renvoie-le au banc.")
+        except Exception:
+            pass
 
     def open_player_profile(self,player_id):
-
         conn=db(); player=conn.execute("SELECT * FROM player WHERE id=? AND club_id=1",(player_id,)).fetchone(); conn.close()
 
         if player:
@@ -14679,13 +15697,13 @@ class MainWindow(QMainWindow):
 
         search_icon = QLabel(); search_icon.setFixedSize(28,28); search_icon.setAlignment(Qt.AlignCenter); search_icon.setPixmap(self._make_icon(12,17,"#9aa6bd"))
 
-        search_icon.setStyleSheet("background:#152030;border:1px solid #354352;border-radius:14px;padding:0;")
+        search_icon.setStyleSheet("background:#152030;border:1px solid #2e3d50;border-radius:14px;padding:0;")
 
         self.search_input = QLineEdit(); self.search_input.setPlaceholderText("Rechercher un joueur, un club…")
 
         self.search_input.setMinimumHeight(38)
 
-        self.search_input.setStyleSheet("QLineEdit{background:#152030;border:1px solid #354352;border-radius:14px;color:#e9edf2;padding:8px 12px 8px 34px;font-size:10pt;} QLineEdit:focus{border-color:#5b4b8e;}")
+        self.search_input.setStyleSheet("QLineEdit{background:#152030;border:1px solid #2e3d50;border-radius:14px;color:#e9edf2;padding:8px 12px 8px 34px;font-size:10pt;} QLineEdit:focus{border-color:#6d8cae;}")
 
         self.search_input.textChanged.connect(self._on_global_search)
 
@@ -14753,8 +15771,10 @@ class MainWindow(QMainWindow):
             # Windows (plusieurs glyphes disparaissaient ou devenaient tofu).
             icon_kind={0:0, 6:6, 1:1, 2:2, 3:3, 4:4, 5:5, 13:5, 7:7, 8:8, 11:11, 9:9, 10:10}.get(page_index,0)
             icon_chip=QLabel(); icon_chip.setAlignment(Qt.AlignHCenter|Qt.AlignVCenter); icon_chip.setFixedSize(28,28)
-            icon_chip.setPixmap(self._make_icon(icon_kind,18,"#e8eef7"))
-            icon_chip.setStyleSheet("background:#20304d;border:0;border-radius:10px;padding:0;margin:0;")
+            icon_chip.setProperty("icon_kind",icon_kind)
+            _chip_tint=QColor(nav_colors.get(page_index,"#5b8fd6")).lighter(135).name()
+            icon_chip.setPixmap(self._make_icon(icon_kind,18,_chip_tint))
+            icon_chip.setStyleSheet("background:#1c2939;border:1px solid #2b3c52;border-radius:10px;padding:0;margin:0;")
             self.nav_icon_labels[page_index]=icon_chip
 
             # MENU : libellé à GAUCHE (retour), la pastille au-dessus garde
@@ -14808,140 +15828,91 @@ class MainWindow(QMainWindow):
         # juste texte, encore moins grand ») :
 
         day_panel = QFrame(); day_panel.setObjectName("DayPanel")
+        day_panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        day_panel.setMinimumHeight(176)
+        dlay = QVBoxLayout(day_panel); dlay.setContentsMargins(11,9,11,10); dlay.setSpacing(5)
 
-        day_panel.setMinimumHeight(160); day_panel.setMaximumHeight(188)
-
-        dlay = QVBoxLayout(day_panel); dlay.setContentsMargins(10,6,10,6); dlay.setSpacing(3)
-
-        dtitle = QLabel("CARRIÈRE — AUJOURD'HUI")
-
-        dtitle.setStyleSheet("font-weight:800;color:#9fd8b4;font-size:7.5pt;letter-spacing:2px;padding-bottom:3px;border-bottom:1px solid #24384a;")
-
-        dlay.addWidget(dtitle)
-
-
-
-        # Date row
-
-        dlay.addWidget(QLabel("Date :"))
-
+        day_head = QHBoxLayout(); day_head.setSpacing(8); day_head.setContentsMargins(0,0,0,0)
+        dtitle = QLabel("CARRIÈRE  •  AUJOURD'HUI")
+        dtitle.setStyleSheet("font-weight:900;color:#8fc7a8;font-size:7pt;letter-spacing:1.0px;border:none;background:transparent;")
+        dtitle.setWordWrap(True)
+        dtitle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        day_head.addWidget(dtitle, 1)
         self.side_date_label = QLabel("--/--/----")
+        self.side_date_label.setAlignment(Qt.AlignCenter)
+        self.side_date_label.setStyleSheet("font-size:8pt;font-weight:900;color:#eef6f2;background:#18313b;border:1px solid #2f5750;border-radius:7px;padding:2px 8px;")
+        self.side_date_label.setToolTip("Date de carrière")
+        day_head.addWidget(self.side_date_label)
+        dlay.addLayout(day_head)
 
-        self.side_date_label.setStyleSheet("font-size:10.5pt;font-weight:900;color:#ffffff;")
-
-        dlay.addWidget(self.side_date_label)
-
-
-
-        # Prochain adversaire : TEXTE SEUL (ecusson retire, sobriete de rigueur)
-
+        match_card = QFrame(); match_card.setObjectName("DayMatchCard")
+        match_card.setStyleSheet("QFrame#DayMatchCard{background:#0e1920;border:1px solid #24423a;border-radius:9px;}")
+        match_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        mcard = QVBoxLayout(match_card); mcard.setContentsMargins(9,6,9,7); mcard.setSpacing(1)
+        self.side_opponent_meta = QLabel("PROCHAIN MATCH")
+        self.side_opponent_meta.setStyleSheet("font-size:6.6pt;font-weight:900;color:#7fb7a2;letter-spacing:0.7px;background:transparent;border:none;")
+        self.side_opponent_meta.setWordWrap(True)
+        self.side_opponent_meta.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        mcard.addWidget(self.side_opponent_meta)
         self.side_opponent_name = QLabel("Aucun match planifié")
-
-        self.side_opponent_name.setStyleSheet("font-size:8.5pt;font-weight:700;color:#c9d6cf;")
-
+        self.side_opponent_name.setStyleSheet("font-size:9.2pt;font-weight:900;color:#f0f6f3;background:transparent;border:none;")
         self.side_opponent_name.setWordWrap(True)
-
         self.side_opponent_name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-
         self.side_opponent_name.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
-
-        self.side_opponent_badge = None  # ecusson retire (doctrine sobriete) ; la maj est jetee
-
-        dlay.addWidget(self.side_opponent_name)
-
-
-
-        countdown_row=QHBoxLayout(); countdown_row.setSpacing(8)
-
-        self.match_countdown_badge=None  # puce J- retiree : "J-N" integre au texte
-
-        self.match_countdown_text=QLabel("En attente du prochain match"); self.match_countdown_text.setObjectName("Muted"); self.match_countdown_text.setWordWrap(True)
-
-        countdown_row.addWidget(self.match_countdown_text,1); dlay.addLayout(countdown_row)
-
-
-
-        # Sélection explicite de la durée puis bouton d'exécution.
-
-        cta = QHBoxLayout(); cta.setSpacing(8)
+        self.side_opponent_badge = None
+        mcard.addWidget(self.side_opponent_name)
+        self.match_countdown_badge = None
+        self.match_countdown_text = QLabel("En attente du prochain match"); self.match_countdown_text.setObjectName("Muted")
+        self.match_countdown_text.setWordWrap(True)
+        self.match_countdown_text.setStyleSheet("font-size:7.2pt;font-weight:700;color:#93aba3;background:transparent;border:none;")
+        self.match_countdown_text.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        mcard.addWidget(self.match_countdown_text)
+        dlay.addWidget(match_card)
 
         self.advance_days_spin = QSpinBox(); self.advance_days_spin.setVisible(False)
-
         self.advance_button = QPushButton("CONTINUER")
-
         self.advance_button.setObjectName("DayContinue")
-
+        self.advance_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.advance_button.setStyleSheet(
-
-            "QPushButton{font-size:10.5pt;font-weight:900;color:#eaf4ee;border-radius:10px;"
-
-            "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2b7d58,stop:1 #1b5a40);"
-
-            "border:1px solid rgba(170,210,190,80);}"
-
-            "QPushButton:hover{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #36936a,stop:1 #206a4b);}"
-
-            "QPushButton:disabled{background:#1d2a38;color:#5d6b7e;border:1px solid #2c3a52;}")
-
-        self.advance_button.setMinimumHeight(33); self.advance_button.setToolTip("Avance automatiquement jusqu'au prochain match, message, entraînement ou événement important.")
-
+            "QPushButton{font-size:9.2pt;font-weight:900;letter-spacing:0.4px;color:#f0fff8;border-radius:10px;padding:6px 10px;"
+            "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #2c815c,stop:1 #1b5a40);"
+            "border:1px solid rgba(170,220,195,95);}"
+            "QPushButton:hover{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #318a64,stop:1 #1f6247);"
+            "border-color:#69bd94;}"
+            "QPushButton:pressed{background:#184a36;}"
+            "QPushButton:disabled{background:#18222f;color:#5d6b7e;border:1px solid #2a384c;}")
+        self.advance_button.setMinimumHeight(34); self.advance_button.setMaximumHeight(36)
+        self.advance_button.setCursor(Qt.PointingHandCursor)
+        self.advance_button.setToolTip("Avance automatiquement jusqu'au prochain match, message, entraînement ou événement important.")
         self.advance_button.clicked.connect(lambda: self.advance_calendar_days())
-
-        cta.addWidget(self.advance_button, 1)
-
-        dlay.addLayout(cta)
+        dlay.addSpacing(2)
+        dlay.addWidget(self.advance_button)
 
         self.advance_status_label = QLabel("Choisissez une durée puis cliquez sur AVANCER.")
-
         self.advance_status_label.setObjectName("Muted")
-
         self.advance_status_label.setWordWrap(True)
-
         self.advance_status_label.setVisible(False)
-
         dlay.addWidget(self.advance_status_label)
 
-
-
-        self.play_matchday_btn = QPushButton("⚽  JOUER LE MATCH DU JOUR")
-
+        self.play_matchday_btn = QPushButton("OUVRIR LE MATCH")
         self.play_matchday_btn.setEnabled(False)
-
         self.play_matchday_btn.setVisible(False)
-
         self.play_matchday_btn.clicked.connect(lambda: self.show_page(3))
-
-        self.play_matchday_btn.setMinimumHeight(42)
-
+        self.play_matchday_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.play_matchday_btn.setMinimumHeight(34); self.play_matchday_btn.setMaximumHeight(36)
         self.play_matchday_btn.setCursor(Qt.PointingHandCursor)
-
-        self.play_matchday_btn.setStyleSheet("background:#202722;color:#7ea894;border:1px solid #3a4d41;border-radius:12px;padding:7px;font-size:9.5pt;font-weight:800;")
-
         self.play_matchday_btn.setStyleSheet(
-
-            "QPushButton{font-size:9.5pt;font-weight:900;color:#eafff2;border-radius:11px;padding:7px;"
-
-            "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1d5c3a,stop:1 #12442a);border:1px solid #3fb678;}"
-
-            "QPushButton:disabled{background:#202722;color:#7ea894;border:1px solid #35443a;}"
-
-            "QPushButton:hover{border-color:#5fe89c;background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #247047,stop:1 #175332);}")
-
-        # pulse animation support (note MATCHDAY eclatante, voir _matchday_pulse_tick)
-
+            "QPushButton{font-size:9pt;font-weight:900;letter-spacing:0.3px;color:#eaf4ff;border-radius:10px;padding:6px 10px;"
+            "background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1e4569,stop:1 #132c46);border:1px solid #3f6f9c;}"
+            "QPushButton:hover{border-color:#6fa8d8;background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #224e78,stop:1 #173756);}"
+            "QPushButton:pressed{background:#0f2338;}"
+            "QPushButton:disabled{background:#141d29;color:#5f6f85;border:1px solid #263347;}")
         self.play_matchday_btn.setProperty("pulsePhase", 0)
-
-        self._matchday_phase=0.0
-
-        self._matchday_pulse_timer=QTimer(self); self._matchday_pulse_timer.setInterval(66)
-
+        self._matchday_phase = 0.0
+        self._matchday_pulse_timer = QTimer(self); self._matchday_pulse_timer.setInterval(66)
         self._matchday_pulse_timer.timeout.connect(self._matchday_pulse_tick)
-
         self._matchday_pulse_timer.start()
-
         dlay.addWidget(self.play_matchday_btn)
-
-
 
         side.addWidget(day_panel)
 
@@ -15116,43 +16087,27 @@ class MainWindow(QMainWindow):
 
         self._start_screen_tick()
 
-        """Fait respirer le bouton MATCHDAY (halo vert neon) quand un match est prets a jouer."""
-
+        """Fait respirer doucement le bouton d'ouverture du match quand il est prêt."""
         btn=getattr(self,"play_matchday_btn",None)
-
         if not btn or not btn.isVisible(): return
-
         if not btn.isEnabled():
-
             if getattr(self,"_matchday_neon_on",False):
-
                 self._matchday_neon_on=False
-
-                btn.setStyleSheet("background:#202722;color:#8ea197;border:1px solid #35443a;font-weight:800;border-radius:14px;padding:10px 8px;font-size:11pt;")
-
+                btn.setStyleSheet(
+                    "QPushButton{background:#141d29;color:#5f6f85;border:1px solid #263347;"
+                    "font-weight:800;border-radius:10px;padding:6px 10px;font-size:9pt;}")
             return
-
         self._matchday_neon_on=True
-
-        self._matchday_phase=(getattr(self,"_matchday_phase",0.0)+0.085)%2.0
-
+        self._matchday_phase=(getattr(self,"_matchday_phase",0.0)+0.075)%2.0
         t=self._matchday_phase if self._matchday_phase<=1.0 else 2.0-self._matchday_phase
-
-        glow=int(55+45*t)
-
+        glow=int(90+75*t)
         btn.setStyleSheet(
-
             "QPushButton{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-
-            f"stop:0 #{'3f8f6a' if t>.5 else '347a5b'},stop:1 #1f5a40);"
-
-            "color:#eaf4ee;font-weight:1000;font-size:9.5pt;border-radius:11px;padding:7px 8px;"
-
-            f"border:1px solid rgba(150,200,175,{glow});}}")
-
+            f"stop:0 #{'2b5f8d' if t>.5 else '224d74'},stop:1 #12283f);"
+            "color:#f0f8ff;font-weight:1000;font-size:9pt;letter-spacing:0.3px;border-radius:10px;padding:6px 10px;"
+            f"border:1px solid rgba(125,190,255,{glow});}}"
+            "QPushButton:hover{border-color:#a5d4ff;}")
         btn.setToolTip("Matchday ! Clique pour ouvrir le centre de match.")
-
-
 
     def _build_start_screen(self):
 
@@ -16195,7 +17150,7 @@ class MainWindow(QMainWindow):
                           "stop:0 #12202f,stop:1 #0d1824);border:1px solid #2a4058;"
                           "border-left:3px solid %s;border-radius:10px;}" % accent)
 
-        lay=QVBoxLayout(box); lay.setContentsMargins(10,6,10,7); lay.setSpacing(4)
+        lay=QVBoxLayout(box); lay.setContentsMargins(10,4,10,4); lay.setSpacing(3)
 
         label=QLabel(f"{title}  —"); label.setStyleSheet("font-size:7pt;font-weight:900;color:#c2d1e2;letter-spacing:.5px;")
 
@@ -16809,7 +17764,7 @@ class MainWindow(QMainWindow):
 
         self.search_query=QLineEdit(); self.search_query.setPlaceholderText("⌕  Nom, nationalité ou club…")
 
-        self.search_query.setMinimumHeight(38); self.search_query.setClearButtonEnabled(True)
+        self.search_query.setMinimumHeight(38); self.search_query.setClearButtonEnabled(True); attach_clear_button_tooltip(self.search_query, "Effacer la recherche")
 
         self.search_query.textChanged.connect(self._on_search_filter_changed)
 
@@ -17170,16 +18125,20 @@ class MainWindow(QMainWindow):
                 "Entraînement":4,"Infrastructure":5,"Centre de formation":44,"Transferts":7,
                 "Calendrier":8,"Compétitions":11,"Finances":9,"Staff":10,"Personnel du club":10,"Recherche":12}
         kind=_kinds.get(str(title),0)
+        _accent=QColor({0:"#7258e8",6:"#e44879",1:"#29a889",2:"#4d88e8",3:"#e6a341",4:"#28a6b3",5:"#5270a8",44:"#8a63d2",7:"#ad54d8",8:"#4a9e78",11:"#8066d9",9:"#a07a38",10:"#5b4b8e",12:"#3fb6e8"}.get(kind,"#5b8fd6"))
+        def _mixc(hex2,t):
+            _b=QColor(hex2)
+            return QColor(int(_accent.red()+(_b.red()-_accent.red())*t),int(_accent.green()+(_b.green()-_accent.green())*t),int(_accent.blue()+(_b.blue()-_accent.blue())*t)).name()
         hero=QFrame(); hero.setObjectName("PageHero")
         hero.setStyleSheet("QFrame#PageHero{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
-                           "stop:0 #1d3050,stop:0.40 #26426a,stop:0.72 #1c3252,stop:1 #142238);"
-                           "border:1px solid #4a6c98;border-bottom:2px solid #5c8dc7;border-radius:14px;}")
-        h=QHBoxLayout(hero); h.setContentsMargins(14,8,14,8); h.setSpacing(12)
-        mark=QLabel(); mark.setFixedSize(50,50); mark.setAlignment(Qt.AlignCenter)
-        try: mark.setPixmap(self._make_icon(kind,31,"#dbe9ff"))
+                           f"stop:0 {_mixc('#1d3050',0.78)},stop:0.40 {_mixc('#26426a',0.72)},stop:0.72 {_mixc('#1c3252',0.82)},stop:1 {_mixc('#142238',0.88)});"
+                           f"border:1px solid {_mixc('#4a6c98',0.55)};border-bottom:2px solid {_accent.lighter(118).name()};border-radius:10px;}}")
+        h=QHBoxLayout(hero); h.setContentsMargins(14,6,14,6); h.setSpacing(12)
+        mark=QLabel(); mark.setFixedSize(44,44); mark.setAlignment(Qt.AlignCenter)
+        try: mark.setPixmap(self._make_icon(kind,31,"#ffffff"))
         except Exception: pass
-        mark.setStyleSheet("background:qradialgradient(cx:0.45,cy:0.32,radius:0.92,stop:0 #4a7db8,stop:0.62 #2a4779,stop:1 #17263f);"
-                           "border:1px solid #7da4d5;border-radius:13px;")
+        mark.setStyleSheet(f"background:qradialgradient(cx:0.45,cy:0.32,radius:0.92,stop:0 {_accent.lighter(112).name()},stop:0.62 {_accent.name()},stop:1 {_accent.darker(165).name()});"
+                           f"border:1px solid {_accent.lighter(145).name()};border-radius:13px;")
         h.addWidget(mark)
         col=QVBoxLayout(); col.setSpacing(1)
         t=QLabel(str(title)); t.setMinimumWidth(0); t.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
@@ -17278,13 +18237,13 @@ class MainWindow(QMainWindow):
         # --- Bandeau d'accueil : indicateurs faits-maison + climat du club ---
 
         hero_dash=QFrame(); hero_dash.setObjectName("HeroPanel"); hero_dash.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed)
-        hv=QVBoxLayout(hero_dash); hv.setContentsMargins(12,4,12,4); hv.setSpacing(4)
+        hv=QVBoxLayout(hero_dash); hv.setContentsMargins(12,3,12,3); hv.setSpacing(3)
 
         climate=QFrame(); climate.setObjectName("ClimatePanel")
         climate.setStyleSheet("QFrame#ClimatePanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,"
                               "stop:0 #13283d,stop:0.55 #0f1e30,stop:1 #0b1623);"
                               "border:1px solid #34526f;border-radius:12px;}")
-        cl=QVBoxLayout(climate); cl.setContentsMargins(10,4,10,5); cl.setSpacing(0)
+        cl=QVBoxLayout(climate); cl.setContentsMargins(10,3,10,4); cl.setSpacing(0)
         climate_left=QVBoxLayout(); climate_left.setSpacing(4); climate_left.setContentsMargins(0,0,0,0)
         climate_head=QHBoxLayout(); climate_head.setSpacing(7)
         climate_cap=QLabel("CLIMAT DU CLUB"); climate_cap.setStyleSheet("font-size:7pt;font-weight:900;color:#9fb4ca;letter-spacing:1.4px;")
@@ -17300,7 +18259,7 @@ class MainWindow(QMainWindow):
         climate_left.addLayout(climate_head)
         climate_left.addWidget(self.dashboard_welcome_line)
 
-        gauges_grid=QGridLayout(); gauges_grid.setHorizontalSpacing(8); gauges_grid.setVerticalSpacing(5)
+        gauges_grid=QGridLayout(); gauges_grid.setHorizontalSpacing(8); gauges_grid.setVerticalSpacing(3)
         self.board_gauge_label,self.board_gauge=self._header_gauge("DIRIGEANTS","#7fb7a6")
         self.fans_gauge_label,self.fans_gauge=self._header_gauge("SUPPORTERS","#7aa7c7")
         self.team_gauge_label,self.team_gauge=self._header_gauge("MORAL ÉQUIPE","#d9b46a")
@@ -17315,7 +18274,7 @@ class MainWindow(QMainWindow):
         form_row.addWidget(form_cap)
         self.dashboard_form_chips=[]
         for _ in range(5):
-            chip=QLabel("—"); chip.setFixedSize(21,21); chip.setAlignment(Qt.AlignCenter)
+            chip=QLabel("—"); chip.setFixedSize(19,19); chip.setAlignment(Qt.AlignCenter)
             chip.setStyleSheet("font-size:7pt;font-weight:1000;color:#6f829c;background:#121d2a;border:1px solid #2b3b4e;border-radius:6px;")
             self.dashboard_form_chips.append(chip); form_row.addWidget(chip)
         self.dashboard_form_summary=QLabel("")
@@ -17328,7 +18287,7 @@ class MainWindow(QMainWindow):
 
         stats_row=QHBoxLayout(); stats_row.setSpacing(8)
         def dash_stat(title,value,subtitle,stretch=1):
-            f=QFrame(); f.setObjectName("KPI"); f.setMinimumHeight(48); f.setMaximumHeight(52)
+            f=QFrame(); f.setObjectName("KPI"); f.setMinimumHeight(42); f.setMaximumHeight(46)
             f.setMinimumWidth(0); f.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
             box=QVBoxLayout(f); box.setContentsMargins(10,2,10,2); box.setSpacing(0)
             cap=QLabel(title.upper()); cap.setObjectName("StatCap")
@@ -17360,7 +18319,7 @@ class MainWindow(QMainWindow):
 
 
         board_obj=QFrame(); board_obj.setObjectName("Panel")
-        bov=QVBoxLayout(board_obj); bov.setContentsMargins(12,4,12,4); bov.setSpacing(1)
+        bov=QVBoxLayout(board_obj); bov.setContentsMargins(12,3,12,3); bov.setSpacing(1)
         bol=QHBoxLayout(); bol.setSpacing(10)
         bt=QLabel("OBJECTIFS DU BOARD"); bt.setStyleSheet("font-weight:900;letter-spacing:.6px;color:#f2c46d;")
         self.board_obj_sub=QLabel("Saison • objectifs à définir")
@@ -17369,7 +18328,7 @@ class MainWindow(QMainWindow):
         bol.addWidget(bt)
         self.board_obj_rank=QLabel("CLASSEMENT • —"); self.board_obj_budget=QLabel("FINANCES • —"); self.board_obj_youth=QLabel("JEUNES • —")
         for _w in (self.board_obj_rank,self.board_obj_budget,self.board_obj_youth):
-            _w.setWordWrap(False); _w.setMinimumWidth(0)
+            _w.setWordWrap(False); _w.setMinimumWidth(0); _w.setAlignment(Qt.AlignCenter)
             _w.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); bol.addWidget(_w,1)
         self.board_obj_conf=QLabel("—"); self.board_obj_conf.setStyleSheet("font-size:12pt;font-weight:1000;color:#f2c46d;")
         self.board_obj_conf.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
@@ -17394,8 +18353,8 @@ class MainWindow(QMainWindow):
 
         row = QHBoxLayout(); row.setSpacing(10)
         nextf = QFrame(); nextf.setObjectName("FixtureCard"); nextf.setMinimumWidth(0); nextf.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        nl = QVBoxLayout(nextf); nl.setContentsMargins(11,6,11,6); nl.setSpacing(4)
-        nextf.setMaximumHeight(146)
+        nl = QVBoxLayout(nextf); nl.setContentsMargins(11,5,11,5); nl.setSpacing(3)
+        nextf.setMaximumHeight(122)
         fixture_head = QHBoxLayout(); fixture_head.setSpacing(6)
         fixture_title = QLabel("PROCHAIN MATCH"); fixture_title.setMinimumWidth(0)
         fixture_title.setStyleSheet("font-size:7.5pt;font-weight:900;letter-spacing:.5px;color:#9db0cc;")
@@ -17425,7 +18384,7 @@ class MainWindow(QMainWindow):
         btn.clicked.connect(lambda: self.show_page(3)); self.dashboard_open_match_btn = btn; btn.setVisible(False); nl.addWidget(btn)
 
         news = QFrame(); news.setObjectName("Panel"); news.setMinimumWidth(0); news.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-        news.setMaximumHeight(146); rl = QVBoxLayout(news); rl.setContentsMargins(10,6,10,6); rl.setSpacing(3)
+        news.setMaximumHeight(122); rl = QVBoxLayout(news); rl.setContentsMargins(10,5,10,5); rl.setSpacing(3)
         news_title=QLabel("ACTUALITÉS DU CLUB"); news_title.setMinimumWidth(0)
         news_title.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:.6px;color:#9db0cc;"); rl.addWidget(news_title)
         self.news_feed = QTextEdit(); self.news_feed.setReadOnly(True); self.news_feed.setMinimumWidth(0)
@@ -17445,11 +18404,11 @@ class MainWindow(QMainWindow):
 
         heritage=QHBoxLayout(); heritage.setSpacing(10)
 
-        honours_panel=QFrame(); honours_panel.setObjectName("Panel"); honours_panel.setMaximumHeight(176)
+        honours_panel=QFrame(); honours_panel.setObjectName("Panel"); honours_panel.setMaximumHeight(142)
 
         honours_panel.setMinimumWidth(0); honours_panel.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
-        hon_l=QVBoxLayout(honours_panel); hon_l.setContentsMargins(12,6,12,6); hon_l.setSpacing(4)
+        hon_l=QVBoxLayout(honours_panel); hon_l.setContentsMargins(12,5,12,5); hon_l.setSpacing(4)
 
         hon_head=QHBoxLayout(); hon_head.setSpacing(8)
 
@@ -17459,7 +18418,7 @@ class MainWindow(QMainWindow):
 
         hon_head.addWidget(hon_icon)
 
-        hon_title=QLabel("PALMARÈS DU CLUB"); hon_title.setStyleSheet("font-size:10pt;font-weight:1000;letter-spacing:1px;color:#f2c46d;")
+        hon_title=QLabel("PALMARÈS DU CLUB"); hon_title.setStyleSheet("font-size:9pt;font-weight:1000;letter-spacing:.5px;color:#f2c46d;")
 
         hon_title_sub=QLabel("Gravé à vie : chaque championnat remporté devient une ligne d'or.")
 
@@ -17505,7 +18464,7 @@ class MainWindow(QMainWindow):
 
         self.honours_list=QScrollArea(); self.honours_list.setWidgetResizable(True)
         self.honours_list.setFrameShape(QFrame.NoFrame); self.honours_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.honours_list.setMinimumHeight(56); self.honours_list.setMinimumWidth(0)
+        self.honours_list.setMinimumHeight(44); self.honours_list.setMinimumWidth(0)
         self.honours_list.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollArea>QWidget>QWidget{background:transparent;}"
                                         "QScrollBar:vertical{background:transparent;width:7px;margin:0;}"
                                         "QScrollBar::handle:vertical{background:#2b3c56;border-radius:3px;min-height:20px;}"
@@ -17517,13 +18476,13 @@ class MainWindow(QMainWindow):
 
         hon_row.addWidget(self.honours_list,1); hon_l.addLayout(hon_row,1)
 
-        heritage.addWidget(honours_panel,1)
+        heritage.addWidget(honours_panel,3)
 
-        records_panel=QFrame(); records_panel.setObjectName("Panel"); records_panel.setMaximumHeight(176)
+        records_panel=QFrame(); records_panel.setObjectName("Panel"); records_panel.setMaximumHeight(142)
 
         records_panel.setMinimumWidth(0); records_panel.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
-        rec_l=QVBoxLayout(records_panel); rec_l.setContentsMargins(12,6,12,6); rec_l.setSpacing(4)
+        rec_l=QVBoxLayout(records_panel); rec_l.setContentsMargins(12,5,12,5); rec_l.setSpacing(4)
 
         rec_title=QLabel("🏅  RECORDS DE LA CARRIÈRE"); rec_title.setStyleSheet("font-weight:1000;letter-spacing:.6px;color:#7de0aa;")
 
@@ -17537,7 +18496,7 @@ class MainWindow(QMainWindow):
 
             tile=QFrame(); tile.setObjectName("KPI"); rtl=QVBoxLayout(tile); rtl.setContentsMargins(9,3,9,3); rtl.setSpacing(1)
 
-            cap=QLabel(f"{icon}  {title}"); cap.setObjectName("Muted"); cap.setWordWrap(True); cap.setStyleSheet("font-size:7pt;font-weight:900;")
+            cap=ElidedLabel(f"{icon}  {title}"); cap.setObjectName("Muted"); cap.setStyleSheet("font-size:7pt;font-weight:900;")
 
             val=QLabel("--"); val.setMinimumWidth(0); val.setStyleSheet("font-size:10.5pt;font-weight:1000;color:#f2f4fb;")
 
@@ -17563,7 +18522,7 @@ class MainWindow(QMainWindow):
 
         rec_l.addLayout(rec_grid)
 
-        heritage.addWidget(records_panel,1)
+        heritage.addWidget(records_panel,3)
 
         l.addLayout(heritage)
 
@@ -17571,14 +18530,14 @@ class MainWindow(QMainWindow):
 
         # --- Statistiques joueurs de la ligue ---
 
-        leaders=QFrame(); leaders.setObjectName("Panel"); leaders.setMaximumHeight(96)
+        leaders=QFrame(); leaders.setObjectName("Panel"); leaders.setMaximumHeight(142); leaders.setMinimumWidth(0); leaders.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
         ll=QVBoxLayout(leaders); ll.setContentsMargins(11,5,11,5); ll.setSpacing(3)
         lt=QHBoxLayout(); _lt_title=QLabel("JOUEURS EN VUE  •  SAISON")
         _lt_title.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:.6px;color:#9db0cc;")
         lt.addWidget(_lt_title); lt.addStretch(); ll.addLayout(lt)
-        lrow=QHBoxLayout(); lrow.setSpacing(8)
+        lrow=QVBoxLayout(); lrow.setSpacing(6); lrow.setContentsMargins(0,0,0,0)
         def leader_tile(title,key,sub,icon="⚽"):
-            tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(10,4,10,4); tl.setSpacing(1)
+            tile=QFrame(); tile.setObjectName("KPI"); tile.setMinimumHeight(52); tl=QVBoxLayout(tile); tl.setContentsMargins(10,4,10,4); tl.setSpacing(1)
             head=QHBoxLayout(); head.setSpacing(6)
             t=QLabel(f"{icon}  {title}" if icon else title); t.setObjectName("Muted"); t.setStyleSheet("font-size:7pt;font-weight:900;letter-spacing:.6px;color:#8fa4bf;")
             v=QLabel("—"); v.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
@@ -17593,7 +18552,8 @@ class MainWindow(QMainWindow):
         for _tile in (self.lead_goal_v,self.lead_goal_s,self.lead_save_v,self.lead_save_s):
             _tile.installEventFilter(self)
         ll.addLayout(lrow)
-        l.addWidget(leaders)
+        ll.addStretch(1)
+        heritage.addWidget(leaders,2)
 
 
 
@@ -17664,126 +18624,82 @@ class MainWindow(QMainWindow):
     # inchangé ; on ne fait qu'appliquer la position visuelle et la visibilité.
 
     def _roster_cols_load(self):
-
-        self._roster_col_order=list(range(self.roster_table.columnCount()))
-
-        self._roster_col_hidden=set()
-
+        n = self.roster_table.columnCount()
+        self._roster_col_order = list(range(n))
+        self._roster_col_hidden = set()
+        self._roster_view_mode = "table"
+        self._roster_density = "comfort"
+        self._roster_express_visible = True
+        self._roster_summary_visible = True
+        self._roster_cards_sort = "Poste"
         try:
-
             import json as _json
-
-            with open(ROSTER_COLS_FILE,"r",encoding="utf-8") as f:
-
-                spec=_json.load(f)
-
-            n=self.roster_table.columnCount()
-
-            order=[int(c) for c in (spec.get("order") or []) if 0<=int(c)<n]
-
+            with open(ROSTER_COLS_FILE, "r", encoding="utf-8") as f:
+                spec = _json.load(f)
+            order = [int(c) for c in (spec.get("order") or []) if 0 <= int(c) < n]
             order += [c for c in range(n) if c not in order]
-
-            self._roster_col_order=order[:n]
-
-            self._roster_col_hidden={int(c) for c in (spec.get("hidden") or []) if 0<=int(c)<n}
-
+            self._roster_col_order = order[:n]
+            self._roster_col_hidden = {int(c) for c in (spec.get("hidden") or []) if 0 <= int(c) < n}
+            if str(spec.get("view") or "") in ("table", "cards"):
+                self._roster_view_mode = str(spec.get("view"))
+            if str(spec.get("density") or "") in ("comfort", "compact"):
+                self._roster_density = str(spec.get("density"))
+            if "express" in spec:
+                self._roster_express_visible = bool(spec.get("express"))
+            if "summary" in spec:
+                self._roster_summary_visible = bool(spec.get("summary"))
+            if str(spec.get("cards_sort") or ""):
+                self._roster_cards_sort = str(spec.get("cards_sort"))
         except Exception:
-
             pass
-
         self._apply_roster_columns()
 
-
-
     def _roster_cols_save(self):
-
         try:
-
             import json as _json
-
-            hc=self.roster_table.horizontalHeader()
-
-            order=[hc.logicalIndex(v) for v in range(self.roster_table.columnCount())]
-
-            with open(ROSTER_COLS_FILE,"w",encoding="utf-8") as f:
-
-                _json.dump({"order":order,"hidden":sorted(self._roster_col_hidden)},f)
-
-            self._roster_col_order=order
-
+            hc = self.roster_table.horizontalHeader()
+            order = [hc.logicalIndex(v) for v in range(self.roster_table.columnCount())]
+            payload = {"order": order, "hidden": sorted(self._roster_col_hidden),
+                       "view": getattr(self, "_roster_view_mode", "table"),
+                       "density": getattr(self, "_roster_density", "comfort"),
+                       "express": bool(getattr(self, "_roster_express_visible", True)),
+                       "summary": bool(getattr(self, "_roster_summary_visible", True)),
+                       "cards_sort": getattr(self, "_roster_cards_sort", "Poste")}
+            try:
+                os.makedirs(os.path.dirname(ROSTER_COLS_FILE), exist_ok=True)
+            except Exception:
+                pass
+            with open(ROSTER_COLS_FILE, "w", encoding="utf-8") as f:
+                _json.dump(payload, f)
+            self._roster_col_order = order
         except Exception:
-
             pass
 
-
-
     def _apply_roster_columns(self):
-
         try:
-
-            t=self.roster_table; hc=t.horizontalHeader()
-
+            t = self.roster_table; hc = t.horizontalHeader()
             hc.blockSignals(True)
-
-            n=t.columnCount()
-
-            pos=0
-
-            # ordre : on applique la sequence memorisee
-
+            n = t.columnCount()
+            pos = 0
             for c in self._roster_col_order[:n]:
-
-                v=hc.visualIndex(c)
-
-                if v!=pos and v>=0:
-
-                    hc.moveSection(v,pos)
-
-                pos+=1
-
+                v = hc.visualIndex(c)
+                if v != pos and v >= 0:
+                    hc.moveSection(v, pos)
+                pos += 1
             for c in range(n):
-
                 t.setColumnHidden(c, c in self._roster_col_hidden)
-
-            # STRETCH DYNAMIQUE (retour « la colonne joueur cache NIV/POT ») :
-
-            # la colonne JOUEUR n'est plus en stretch permanent — elle voit une
-
-            # largeur guidee (246 px) et la DERNIERE colonne visible absorbe le
-
-            # reste ; deplacer/masquer redistribue l'espace sans ecraser la fin.
-
-            last_vis=None
-
-            for c in self._roster_col_order[:n]:
-
-                if c not in self._roster_col_hidden: last_vis=c
-
             for c in range(n):
-
                 hc.setSectionResizeMode(c, QHeaderView.Interactive)
-
             hc.setStretchLastSection(False)
-
-            if t.isColumnHidden(2) is False and last_vis!=2:
-
-                hc.resizeSection(2,182)
-
-            # La colonne ETAT garde assez de place pour le point + le libelle.
-            if not t.isColumnHidden(0):
-                hc.resizeSection(0,82)
-
-            # La DERNIERE colonne visible absorbe l'espace restant : le tableau
-            # tient dans la page au lieu de deborder a droite.
-            hc.setStretchLastSection(True)
-
+            if not t.isColumnHidden(0) and hc.sectionSize(0) < 80:
+                hc.resizeSection(0, 80)
             hc.blockSignals(False)
-
+            try:
+                self._redistribute_roster_widths()
+            except Exception:
+                pass
         except Exception as exc:
-
-            self.log_error("roster_cols_apply",exc)
-
-
+            self.log_error("roster_cols_apply", exc)
 
     def open_roster_columns_dialog(self):
 
@@ -17842,6 +18758,7 @@ class MainWindow(QMainWindow):
                     fl=QHBoxLayout(fr); fl.setContentsMargins(10,4,6,4); fl.setSpacing(6)
 
                     chk=QCheckBox(hdr_name(c)); chk.setChecked(not t.isColumnHidden(c))
+                    chk.setToolTip(f"Afficher ou masquer la colonne « {hdr_name(c)} »")
 
                     chk.setStyleSheet("QCheckBox{font-size:9.5pt;font-weight:800;color:#e8effa;}")
 
@@ -17929,7 +18846,7 @@ class MainWindow(QMainWindow):
 
             btn_row=QHBoxLayout()
 
-            reset_btn=QPushButton("⟲  RÉINITIALISER"); reset_btn.setObjectName("Primary"); reset_btn.setMinimumHeight(40)
+            reset_btn=QPushButton("⟲  RÉINITIALISER"); reset_btn.setObjectName("Primary"); reset_btn.setMinimumHeight(40); reset_btn.setAutoDefault(False); reset_btn.setToolTip("Remettre l'ordre et la visibilité par défaut des colonnes")
 
             def _reset():
 
@@ -17939,7 +18856,7 @@ class MainWindow(QMainWindow):
 
             reset_btn.clicked.connect(_reset)
 
-            close_btn=QPushButton("FERMER  ✓"); close_btn.setMinimumHeight(40)
+            close_btn=QPushButton("FERMER  ✓"); close_btn.setMinimumHeight(40); close_btn.setDefault(True); close_btn.setToolTip("Fermer et conserver les colonnes choisies (Entrée / Échap)")
 
             close_btn.clicked.connect(dialog.accept)
 
@@ -18885,7 +19802,7 @@ class MainWindow(QMainWindow):
 
         root.addWidget(club_tabs,1)
 
-        close=QPushButton("FERMER LA FICHE CLUB"); close.setObjectName("Primary"); close.clicked.connect(dialog.accept); root.addWidget(close)
+        close=QPushButton("FERMER LA FICHE CLUB"); close.setObjectName("Primary"); close.setDefault(True); close.setToolTip("Fermer la fiche club (Entrée / Échap)"); close.clicked.connect(dialog.accept); root.addWidget(close)
 
         dialog.exec()
 
@@ -18937,376 +19854,1002 @@ class MainWindow(QMainWindow):
 
 
     def _fit_roster_columns(self):
-
         """Colonnes redimensionnables ; largeurs memorisees par l'utilisateur."""
-
-        table=getattr(self,"roster_table",None)
-
-        if table is None: return
-
-        header=table.horizontalHeader()
-
+        table = getattr(self, "roster_table", None)
+        if table is None:
+            return
+        header = table.horizontalHeader()
         from PySide6.QtWidgets import QHeaderView as _HV
-
-        if not getattr(self,"_roster_width_hook",False):
-
+        if not getattr(self, "_roster_width_hook", False):
             header.setSectionResizeMode(_HV.Interactive)
-
             header.setStretchLastSection(False)
-
             header.sectionResized.connect(self._roster_width_changed)
-
-            self._roster_width_hook=True
-
-        saved=None
-
+            self._roster_width_hook = True
+        saved = None
         try:
-
-            conn=db(); row=conn.execute("SELECT value FROM meta WHERE key='roster_column_widths'").fetchone(); conn.close()
-
-            if row and row["value"]: saved=json.loads(row["value"])
-
+            conn = db(); row = conn.execute("SELECT value FROM meta WHERE key='roster_column_widths'").fetchone(); conn.close()
+            if row and row["value"]:
+                saved = json.loads(row["value"])
         except Exception:
-
-            saved=None
-
-        defaults={0:82,1:36,2:182,3:76,4:42,5:32,6:32,7:32,8:32,9:32,10:32,
-                  11:44,12:66,13:66,14:46,15:58,16:70,17:74,18:36,19:44,
-                  20:38,21:50}
-
-        widths=defaults
-
-        if isinstance(saved,dict):
-
-            widths={int(k):int(v) for k,v in saved.items() if str(k).isdigit() and int(v)>=24}
-
-        for column,width in widths.items():
-
-            try: header.resizeSection(column,width)
-
-            except Exception: pass
-
-        # Les largeurs mémorisées peuvent déborder après un changement de fenêtre :
-        # on les ramène proportionnellement dans la largeur visible.
+            saved = None
+        defaults = {0:80,1:24,2:112,3:78,4:30,5:29,6:29,7:29,8:29,9:29,10:29,11:34,12:29,13:72,14:44,15:56,16:54,17:54,18:26,19:34,20:30,21:48}
+        base = dict(defaults)
+        if isinstance(saved, dict):
+            for k, v in saved.items():
+                try:
+                    if str(k).isdigit() and int(v) >= 24:
+                        base[int(k)] = int(v)
+                except Exception:
+                    pass
+        # POT (colonne 13) affiche désormais des étoiles : garder assez de
+        # largeur même si une ancienne sauvegarde mémorisait 29 px.
         try:
+            base[13] = max(72, int(base.get(13, 72)))
+        except Exception:
+            pass
+        try:
+            avail = max(540, self.width() - 440)
+            visible = [c for c in range(table.columnCount()) if not table.isColumnHidden(c)]
+            total = sum(int(base.get(c, defaults.get(c, 30))) for c in visible)
+            if total > int(avail * 1.45):
+                base = dict(defaults)
+        except Exception:
+            pass
+        self._roster_base_widths = base
+        header.setStretchLastSection(False)
+        try:
+            self._redistribute_roster_widths()
+        except Exception:
+            pass
 
-            avail=max(540,self.width()-440)
-
-            visible=[c for c in range(table.columnCount()) if not table.isColumnHidden(c)]
-
-            total=sum(header.sectionSize(c) for c in visible)
-
-            if total>int(avail*1.45):
-
-                # Largeurs mémorisées trop larges (ancien écran / colonnes tirées) :
-                # on repart des largeurs de référence, lisibles et compactes.
-                for column,width in defaults.items():
-                    try: header.resizeSection(column,width)
-                    except Exception: pass
-
-        except Exception: pass
-
-        header.setStretchLastSection(True)
+    def _redistribute_roster_widths(self):
+        """Applique les largeurs de base puis répartit l'espace restant (JOUEUR en priorité)."""
+        table = getattr(self, "roster_table", None)
+        if table is None:
+            return
+        try:
+            header = table.horizontalHeader()
+            n = table.columnCount()
+            vis = [c for c in range(n) if not table.isColumnHidden(c)]
+            if not vis:
+                return
+            base = getattr(self, "_roster_base_widths", None)
+            if not isinstance(base, dict):
+                base = {c: header.sectionSize(c) for c in range(n)}
+                self._roster_base_widths = base
+            try:
+                vp = int(table.viewport().width())
+            except Exception:
+                vp = 0
+            if not table.isVisible() or vp < 200:
+                vp = max(540, int(self.width()) - 440)
+            avail = max(300, vp - 2)
+            header.blockSignals(True)
+            try:
+                for c in vis:
+                    header.resizeSection(c, max(24, int(base.get(c, header.sectionSize(c)))))
+                total = sum(header.sectionSize(c) for c in vis)
+                if total > avail and 2 in vis:
+                    cur = header.sectionSize(2)
+                    cut = min(max(0, cur - 100), total - avail)
+                    if cut > 0:
+                        header.resizeSection(2, cur - cut)
+                        total -= cut
+                if total < avail:
+                    extra = avail - total
+                    if 2 in vis:
+                        cur = header.sectionSize(2)
+                        add = min(extra, max(0, 320 - cur))
+                        if add > 0:
+                            header.resizeSection(2, cur + add)
+                            extra -= add
+                    for c, bonus in ((3, 12), (14, 8), (15, 8), (16, 12), (17, 12), (19, 8), (21, 12)):
+                        if extra <= 0:
+                            break
+                        if c in vis:
+                            add = min(extra, bonus)
+                            header.resizeSection(c, header.sectionSize(c) + add)
+                            extra -= add
+            finally:
+                header.blockSignals(False)
+        except Exception:
+            pass
 
     def _roster_width_changed(self,*_args):
-
-        timer=getattr(self,"_roster_width_timer",None)
-
+        try:
+            table = getattr(self, "roster_table", None)
+            if table is not None and len(_args) >= 3 and isinstance(_args[0], (int, float)):
+                col = int(_args[0]); new = int(_args[2])
+                if 0 <= col < table.columnCount() and new >= 24:
+                    base = getattr(self, "_roster_base_widths", None)
+                    if not isinstance(base, dict):
+                        base = {}; self._roster_base_widths = base
+                    base[col] = new
+        except Exception:
+            pass
+        timer = getattr(self, "_roster_width_timer", None)
         if timer is None:
-
-            timer=QTimer(self); timer.setSingleShot(True); timer.setInterval(450)
-
+            timer = QTimer(self); timer.setSingleShot(True); timer.setInterval(450)
             timer.timeout.connect(self._save_roster_column_widths)
-
-            self._roster_width_timer=timer
-
+            self._roster_width_timer = timer
         timer.start()
 
     def _save_roster_column_widths(self):
-
         try:
-
-            table=getattr(self,"roster_table",None)
-
-            if table is None: return
-
-            header=table.horizontalHeader()
-
-            widths={str(c):int(header.sectionSize(c)) for c in range(header.count())}
-
-            conn=db(); conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('roster_column_widths',?)",(json.dumps(widths),)); conn.commit(); conn.close()
-
+            table = getattr(self, "roster_table", None)
+            if table is None:
+                return
+            header = table.horizontalHeader()
+            base = getattr(self, "_roster_base_widths", None)
+            if isinstance(base, dict) and base:
+                widths = {str(c): int(base.get(c, header.sectionSize(c))) for c in range(header.count())}
+            else:
+                widths = {str(c): int(header.sectionSize(c)) for c in range(header.count())}
+            conn = db(); conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('roster_column_widths',?)", (json.dumps(widths),)); conn.commit(); conn.close()
         except Exception as exc:
-
-            self.log_error("roster_column_widths",exc)
+            self.log_error("roster_column_widths", exc)
 
     def _roster(self):
-
         w,l = self.page_shell("Effectif", "ÉQUIPE PREMIÈRE  •  DISPONIBILITÉ, FORME ET PROFILS", icon="🎽")
-
-
-
         self.roster_summary=getattr(self,"_page_subtitle_label",None)
+        self._roster_view_mode=getattr(self,"_roster_view_mode","table")
+        self._roster_density=getattr(self,"_roster_density","comfort")
+        self._roster_express_visible=getattr(self,"_roster_express_visible",True)
+        self._roster_summary_visible=getattr(self,"_roster_summary_visible",True)
+        self._roster_cards_sort=getattr(self,"_roster_cards_sort","Poste")
+        self._roster_cards={}
+        self._roster_card_order=[]
+        self._roster_kpi_cols=None
 
+        w.setStyleSheet("""
+            QFrame#SquadSummaryBar { background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #162433,stop:1 #101a26);
+                border:1px solid #283c52; border-radius:12px; }
+            QFrame#SquadKpi { background:transparent; border:0; border-left:1px solid #22364e; }
+            QFrame#SquadKpi[firstcol="true"] { border-left:0; }
+            QFrame#SquadSegmented { background:#0e1a28; border:1px solid #263a52; border-radius:9px; }
+            QPushButton#SquadSegBtn { background:transparent; border:0; border-radius:7px; padding:5px 11px;
+                color:#93a8c0; font-size:7.2pt; font-weight:900; letter-spacing:.4px; }
+            QPushButton#SquadSegBtn:hover { color:#e8f1fa; }
+            QPushButton#SquadSegBtn:checked { background:#1d3550; color:#f2f8ff; }
+            QPushButton#SquadCustomizeBtn { background:transparent; border:1px solid #283c55; border-radius:9px;
+                color:#a9bcd1; font-size:7.2pt; font-weight:800; padding:5px 10px; letter-spacing:.3px; }
+            QPushButton#SquadCustomizeBtn:hover { background:#142338; color:#edf4fc; border-color:#3f5d80; }
+            QFrame#SquadRolesBar { background:#0e1a28; border:1px solid #22364e; border-radius:5px; }
+            QScrollArea#RosterCardsScroll { background:transparent; border:0; }
+            QWidget#RosterCardsHost { background:transparent; border:0; }
+            QFrame#RosterCard { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #122133,stop:1 #0c1624);
+                border:1px solid #243a52; border-radius:12px; }
+            QFrame#RosterCard:hover { border-color:#3c5f86;
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #17293f,stop:1 #0f1c2c); }
+            QFrame#RosterCard[selected="true"] { border:1px solid #5b9be0;
+                background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #1a314b,stop:1 #112236); }
+            QFrame#RosterCard[role="Gardien"] { border-left:3px solid #f2ca7e; }
+            QFrame#RosterCard[role="Défenseur"] { border-left:3px solid #7fb7e8; }
+            QFrame#RosterCard[role="Ailier"] { border-left:3px solid #8fe0b0; }
+            QFrame#RosterCard[role="Pivot"] { border-left:3px solid #ffb36b; }
+            QFrame#RosterCard[role="Universel"] { border-left:3px solid #c8b6ff; }
+            QLabel#RosterCardName { background:transparent; font-size:9.4pt; font-weight:800; color:#f2f7fd; }
+            QLabel#RosterCardMeta { background:transparent; font-size:7.3pt; color:#8da1ba; }
+            QLabel#RosterCardInfo { background:transparent; }
+            QLabel#RosterCardBarCap { background:transparent; font-size:6.3pt; font-weight:800; color:#7d92ab; letter-spacing:.4px; }
+            QLabel#RosterCardBarVal { background:transparent; font-size:6.8pt; font-weight:800; color:#c8d7e8; }
+        """)
 
-
-        # Bandeau FM-like de synthese de l'effectif (toujours visible).
-
-        squad_kpis=QHBoxLayout(); squad_kpis.setSpacing(8)
-
+        # ---------------- SYNTHÈSE : un seul bandeau, 7 indicateurs ----------------
+        self.roster_summary_frame=QFrame(); self.roster_summary_frame.setObjectName("SquadSummaryBar")
+        kpi_grid=QGridLayout(self.roster_summary_frame); kpi_grid.setContentsMargins(4,3,4,3)
+        kpi_grid.setHorizontalSpacing(0); kpi_grid.setVerticalSpacing(0)
+        self.roster_kpi_grid=kpi_grid; self.roster_kpi_boxes=[]
         def squad_kpi(title):
-
-            box=QFrame(); box.setObjectName("KPI"); box.setMinimumWidth(0); box.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Fixed)
-
-            q=QVBoxLayout(box); q.setContentsMargins(8,5,8,5); q.setSpacing(1)
-
-            cap=QLabel(title); cap.setObjectName("Muted"); cap.setStyleSheet("font-size:6.5pt;font-weight:900;")
-
-            val=QLabel("—"); val.setStyleSheet("font-size:10.8pt;font-weight:900;color:#f2f4fb;"); val.setMinimumWidth(0); val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-
-            q.addWidget(cap); q.addWidget(val); squad_kpis.addWidget(box,1); return val
-
+            box=QFrame(); box.setObjectName("SquadKpi"); box.setProperty("firstcol", False)
+            box.setMinimumWidth(0); box.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            q=QVBoxLayout(box); q.setContentsMargins(9,4,9,4); q.setSpacing(0)
+            cap=QLabel(title); cap.setObjectName("Muted")
+            cap.setStyleSheet("font-size:6.4pt;font-weight:800;letter-spacing:.5px;background:transparent;")
+            val=QLabel("—"); val.setStyleSheet("font-size:10.3pt;font-weight:900;color:#f2f6fc;background:transparent;")
+            val.setMinimumWidth(0); val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            q.addWidget(cap); q.addWidget(val); self.roster_kpi_boxes.append(box); return val
         self.roster_fit_value=squad_kpi("JOUEURS APTE(S)")
-
         self.roster_injured_value=squad_kpi("INFIRMERIE")
-
         self.roster_avg_value=squad_kpi("NIVEAU MOYEN")
-
         self.roster_wage_value=squad_kpi("MASSE SALARIALE")
-
         self.roster_value_value=squad_kpi("VALEUR TOTALE")
-
         self.roster_age_value=squad_kpi("ÂGE MOYEN")
-
         self.roster_contracts_value=squad_kpi("CONTRATS ≤ 1 AN")
+        l.addWidget(self.roster_summary_frame)
 
-        l.addLayout(squad_kpis)
-
-        role_widget=QWidget(); role_bar=QHBoxLayout(role_widget); role_bar.setContentsMargins(0,0,0,0); role_bar.setSpacing(6); self.roster_role_labels={}
-
-        _role_tones={"Gardien":("#f2ca7e","#2a2110"),"Défenseur":("#7fb7e8","#10243a"),
-                     "Ailier":("#8fe0b0","#10281e"),"Pivot":("#ffb36b","#2b1b10"),
-                     "Universel":("#c8b6ff","#211a35")}
+        # ---------------- RÔLES : pastilles cliquables + répartition ----------------
+        self._role_tones=self._roster_role_tones()
+        role_widget=QWidget(); role_widget.setStyleSheet("background:transparent;border:0;")
+        role_bar=QHBoxLayout(role_widget); role_bar.setContentsMargins(0,0,0,0); role_bar.setSpacing(6)
+        self.roster_role_labels={}; self.roster_role_segments={}
         for role in ("Gardien","Défenseur","Ailier","Pivot","Universel"):
-            _rc,_rbg=_role_tones.get(role,("#9fb4ca","#152130"))
-            chip=QLabel(f"{role.upper()}  —"); chip.setAlignment(Qt.AlignCenter); chip.setMinimumHeight(28)
-            chip.setStyleSheet(
-                f"QLabel{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rbg},stop:1 #111a27);"
-                f"border:1px solid {_rc};border-left:4px solid {_rc};border-radius:8px;color:#e9f2fc;font-size:7pt;font-weight:900;letter-spacing:.4px;padding:2px 6px;}}")
-            role_bar.addWidget(chip,1); self.roster_role_labels[role]=chip
-
+            chip=ClickableRoleChip(f"{role.upper()}  0")
+            chip.setAlignment(Qt.AlignCenter); chip.setMinimumHeight(27)
+            chip.setStyleSheet(self._roster_role_chip_style(role, False))
+            chip.setToolTip(f"Filtrer l'effectif : {role}")
+            chip.clicked.connect(lambda r=role: self._toggle_roster_role_filter(r))
+            role_bar.addWidget(chip, 0); self.roster_role_labels[role]=chip
+        role_bar.addSpacing(4)
+        self.roster_roles_bar=QFrame(); self.roster_roles_bar.setObjectName("SquadRolesBar")
+        self.roster_roles_bar.setMinimumWidth(110); self.roster_roles_bar.setFixedHeight(10)
+        self.roster_roles_bar.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+        rb=QHBoxLayout(self.roster_roles_bar); rb.setContentsMargins(1,1,1,1); rb.setSpacing(2)
+        for role in ("Gardien","Défenseur","Ailier","Pivot","Universel"):
+            seg=QFrame(); seg.setStyleSheet(f"background:{self._role_tones[role][0]};border:0;border-radius:3px;")
+            seg.setMinimumWidth(0); seg.setToolTip(f"{role}")
+            rb.addWidget(seg, 0); self.roster_role_segments[role]=seg
+        rb.addStretch(0)
+        role_bar.addWidget(self.roster_roles_bar, 1)
         l.addWidget(role_widget)
 
-
-
-        filters = QHBoxLayout(); filters.setSpacing(10)
-
-        self.search_player = QLineEdit(); self.search_player.setPlaceholderText("⌕  Rechercher joueur, nationalité…")
-
-        self.search_player.setMinimumHeight(40); self.search_player.setClearButtonEnabled(True)
-
-        self.search_player.textChanged.connect(self.refresh_all)
-
-        filters.addWidget(self.search_player,2)
+        # ---------------- FILTRES + AFFICHAGE ----------------
+        filters = QHBoxLayout(); filters.setSpacing(8)
+        self.search_player = QLineEdit()
+        self.search_player.setPlaceholderText("Rechercher un joueur, une nationalité…")
+        self.search_player.setMinimumHeight(36); self.search_player.setClearButtonEnabled(True)
+        self.search_player.setToolTip("Rechercher un joueur par nom, poste ou nationalité")
+        attach_clear_button_tooltip(self.search_player, "Effacer la recherche")
+        self.search_player.setMinimumWidth(150)
+        self.search_player.addAction(QIcon(self._make_icon(12, 15, "#7c90aa")), QLineEdit.LeadingPosition)
+        self._roster_search_timer=QTimer(self); self._roster_search_timer.setSingleShot(True)
+        self._roster_search_timer.setInterval(110)
+        self._roster_search_timer.timeout.connect(self._refresh_from_roster_search)
+        self.search_player.textChanged.connect(lambda _t: self._roster_search_timer.start())
+        self.search_player.returnPressed.connect(self._refresh_from_roster_search)
+        filters.addWidget(self.search_player, 2)
 
         self.roster_position_filter = QComboBox()
-
         self.roster_position_filter.addItems(["Tous les postes", "Gardien", "Défenseur", "Ailier", "Pivot", "Universel"])
-
+        self.roster_position_filter.setMinimumHeight(34); self.roster_position_filter.setMinimumWidth(134)
+        self.roster_position_filter.setMaximumWidth(280)
+        self.roster_position_filter.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.roster_position_filter.setToolTip("Filtrer par poste — ou clique directement une pastille de rôle.")
         self.roster_position_filter.currentTextChanged.connect(self.refresh_all)
-
-        filters.addWidget(self.roster_position_filter,1)
+        filters.addWidget(self.roster_position_filter, 0)
 
         self.roster_status_filter = QComboBox()
-
         self.roster_status_filter.addItems(["Tout l'effectif", "Disponibles", "Fatigués", "Blessés", "Suspendus", "Sur le marché", "Fin de contrat", "Jeunes à prolonger"])
-
+        self.roster_status_filter.setMinimumHeight(34); self.roster_status_filter.setMinimumWidth(144)
+        self.roster_status_filter.setMaximumWidth(280)
+        self.roster_status_filter.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        self.roster_status_filter.setToolTip("Filtrer par disponibilité ou situation de contrat.")
         self.roster_status_filter.currentTextChanged.connect(self.refresh_all)
+        filters.addWidget(self.roster_status_filter, 0)
 
-        filters.addWidget(self.roster_status_filter,1)
+        self.roster_view_switch=QFrame(); self.roster_view_switch.setObjectName("SquadSegmented")
+        seg_lay=QHBoxLayout(self.roster_view_switch); seg_lay.setContentsMargins(2,2,2,2); seg_lay.setSpacing(2)
+        self.roster_view_table_btn=QPushButton("TABLEAU"); self.roster_view_table_btn.setObjectName("SquadSegBtn")
+        self.roster_view_table_btn.setCheckable(True); self.roster_view_table_btn.setCursor(Qt.PointingHandCursor)
+        self.roster_view_table_btn.setToolTip("Tableau détaillé : tri par colonne, colonnes personnalisables.")
+        self.roster_view_table_btn.clicked.connect(lambda: self.set_roster_view_mode("table"))
+        self.roster_view_cards_btn=QPushButton("CARTES"); self.roster_view_cards_btn.setObjectName("SquadSegBtn")
+        self.roster_view_cards_btn.setCheckable(True); self.roster_view_cards_btn.setCursor(Qt.PointingHandCursor)
+        self.roster_view_cards_btn.setToolTip("Cartes joueurs : lecture rapide et tri simplifié.")
+        self.roster_view_cards_btn.clicked.connect(lambda: self.set_roster_view_mode("cards"))
+        seg_lay.addWidget(self.roster_view_table_btn); seg_lay.addWidget(self.roster_view_cards_btn)
 
+        self.roster_customize_btn=QPushButton("PERSONNALISER"); self.roster_customize_btn.setObjectName("SquadCustomizeBtn")
+        self.roster_customize_btn.setCursor(Qt.PointingHandCursor)
+        self.roster_customize_btn.setToolTip("Affichage tableau/cartes, densité, fiche express, colonnes et tri des cartes.")
+        self.roster_customize_btn.clicked.connect(self.open_roster_customize_dialog)
         l.addLayout(filters)
 
-
-
+        # ---------------- PANNEAU EFFECTIF ----------------
         roster_frame = QFrame(); roster_frame.setObjectName("Panel")
+        roster_layout = QVBoxLayout(roster_frame); roster_layout.setContentsMargins(10,9,10,9); roster_layout.setSpacing(8)
+        table_header = QHBoxLayout(); table_header.setSpacing(8)
+        table_title = QLabel("JOUEURS SOUS CONTRAT"); table_title.setMinimumWidth(0)
+        table_title.setStyleSheet("font-weight:800;letter-spacing:.5px;color:#bfc9df;")
+        self.roster_table_title = table_title
+        self.roster_count_label = QLabel("0 JOUEUR(S)"); self.roster_count_label.setMinimumWidth(0); self.roster_count_label.setObjectName("Muted")
+        table_header.addWidget(table_title); table_header.addWidget(self.roster_count_label); table_header.addStretch()
 
-        roster_layout = QVBoxLayout(roster_frame); roster_layout.setContentsMargins(10,10,10,10); roster_layout.setSpacing(8)
+        self.roster_cards_sort = QComboBox()
+        for _label in ("Poste", "Note ▼", "Nom A→Z", "Âge ▲", "Contrat ▲", "Salaire ▼", "Forme ▼"):
+            self.roster_cards_sort.addItem(_label)
+        self.roster_cards_sort.setMinimumHeight(30); self.roster_cards_sort.setMinimumWidth(118)
+        self.roster_cards_sort.setToolTip("Ordre d'affichage des cartes joueurs.")
+        self.roster_cards_sort.setVisible(False)
+        table_header.addWidget(self.roster_view_switch, 0)
+        table_header.addWidget(self.roster_customize_btn, 0)
+        table_header.addWidget(self.roster_cards_sort)
 
-        table_header = QHBoxLayout()
-
-        table_title = QLabel("JOUEURS SOUS CONTRAT"); table_title.setMinimumWidth(0); table_title.setStyleSheet("font-weight:800;letter-spacing:.5px;color:#bfc9df;")
-
-        self.roster_count_label = QLabel("0 JOUEUR"); self.roster_count_label.setMinimumWidth(0); self.roster_count_label.setObjectName("Muted")
-
-        table_header.addWidget(table_title); table_header.addStretch(); table_header.addWidget(self.roster_count_label)
-
-        self.roster_cols_btn=QPushButton("▦  COLONNES"); self.roster_cols_btn.setToolTip("Choisir les colonnes affichées et leur ordre — réglage mémorisé.")
-
+        self.roster_cols_btn=QPushButton("COLONNES"); self.roster_cols_btn.setToolTip("Choisir les colonnes affichées et leur ordre — réglage mémorisé.")
         self.roster_cols_btn.setMinimumHeight(30); self.roster_cols_btn.setCursor(Qt.PointingHandCursor)
-
-        self.roster_cols_btn.setStyleSheet("QPushButton{background:#182638;color:#aebbd0;border:1px solid #35496a;border-radius:9px;font-size:8pt;font-weight:900;padding:2px 12px;}"
-
-                                           "QPushButton:hover{border-color:#5b7ba8;color:#dfe8f5;}")
-
+        self.roster_cols_btn.setStyleSheet("QPushButton{background:transparent;color:#aebbd0;border:1px solid #2b4058;border-radius:8px;font-size:7.4pt;font-weight:800;padding:3px 11px;letter-spacing:.3px;}"
+                                           "QPushButton:hover{border-color:#5b7ba8;color:#dfe8f5;background:#142338;}")
         self.roster_cols_btn.clicked.connect(self.open_roster_columns_dialog)
-
         table_header.addWidget(self.roster_cols_btn)
-
         roster_layout.addLayout(table_header)
 
-
-
         headers = ["ÉTAT", "N°", "JOUEUR", "POSTE", "ÂGE", "TEC", "PAS", "FIN", "DÉF", "G", "END", "COND", "NIV", "POT", "MORAL", "CONTRAT", "SALAIRE", "VALEUR", "MJ", "NOTE", "BUTS", "J/S"]
-
         self.roster_table = QTableWidget(0,len(headers))
-
         self.roster_table.setObjectName("SquadTable")
-
         self.roster_table.setHorizontalHeaderLabels(headers)
-
         self.roster_table.setIconSize(QSize(26,26))
-
-        self.roster_table.setAlternatingRowColors(True)
-
+        self.roster_table.setAlternatingRowColors(False)
         self.roster_table.setSelectionBehavior(QTableWidget.SelectRows)
-
         self.roster_table.setSelectionMode(QTableWidget.SingleSelection)
-
         self.roster_table.setEditTriggers(QTableWidget.NoEditTriggers)
-
         self.roster_table.setSortingEnabled(True)
-
         self.roster_table.setShowGrid(False)
-
         self.roster_table.setWordWrap(False)
-
+        self.roster_table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.roster_table.verticalHeader().setVisible(False)
-
-        self.roster_table.verticalHeader().setDefaultSectionSize(42)
-
+        self.roster_table.verticalHeader().setDefaultSectionSize(46)
         self.roster_table.setStyleSheet(
-            "QTableWidget#SquadTable{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #101b2b,stop:1 #0d1624);"
-            "border:1px solid #2e4560;border-radius:10px;alternate-background-color:#132134;"
-            "selection-background-color:#2c5474;selection-color:#f6faff;}"
-            "QTableWidget#SquadTable::item{padding:5px 6px;border-bottom:1px solid #1d2c3f;}"
-            "QTableWidget#SquadTable::item:hover{background:#1a2d44;}"
-            "QTableWidget#SquadTable::item:selected{background:#2b5172;color:#ffffff;}"
-            "QHeaderView::section{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #1c3048,stop:1 #162638);"
-            "color:#b9cbe0;border:none;border-bottom:1px solid #3f5f82;padding:4px 3px;font-size:8pt;font-weight:900;}")
-
+            "QTableWidget#SquadTable{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #0f1b2a,stop:1 #0c1522);"
+            "border:1px solid #243a53;border-radius:10px;alternate-background-color:#101c2c;"
+            "selection-background-color:#22405d;selection-color:#f6faff;}"
+            "QTableWidget#SquadTable::item{padding:3px 4px;border-bottom:1px solid #17263a;}"
+            "QTableWidget#SquadTable::item:hover{background:#17293e;}"
+            "QTableWidget#SquadTable::item:selected{background:#22405d;color:#ffffff;}"
+            "QHeaderView::section{background:#111e2d;color:#9fb4cc;border:none;border-bottom:1px solid #2b4564;"
+            "padding:7px 2px;font-size:7.2pt;font-weight:900;letter-spacing:.2px;}"
+            "QHeaderView::section:hover{background:#17293e;color:#dce8f6;}")
         header = self.roster_table.horizontalHeader()
-
         header.setDefaultAlignment(Qt.AlignCenter)
-
         header.setSectionResizeMode(QHeaderView.Interactive)
-
-        # Tableau AFFINE (retour « les noms ne se voient plus ») : moins de
-
-        # colonnes toutes etroites — noms, nationalité, potentiel et état
-
-        # complet passent en tooltip ; l'état devient un POINT DE COULEUR.
-
-        # [ÉTAT point, N°, JOUEUR stretch, POSTE, ÂGE, 6 attributs, COND,
-
-        #  NIV, MORAL, CONTRAT, SALAIRE, VALEUR, MJ, NOTE, BUTS, J/S]
-
-        for column,width in {0:82,1:36,3:76,4:42,5:32,6:32,7:32,8:32,9:32,10:32,11:44,12:66,13:66,14:46,15:58,16:70,17:74,18:36,19:44,20:38,21:50}.items(): header.resizeSection(column,width)
-
-        header.setSectionResizeMode(2,QHeaderView.Stretch); header.setMinimumSectionSize(28)
-
-        self.roster_table.setToolTip("Fiche express au clic • double-clic pour la fiche complète.")
-
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(28)
+        for column,width in {0:80,1:24,2:112,3:78,4:30,5:29,6:29,7:29,8:29,9:29,10:29,11:34,12:29,13:72,14:44,15:56,16:54,17:54,18:26,19:34,20:30,21:48}.items():
+            header.resizeSection(column,width)
+        header.resizeSection(2, 112)
+        header.setSectionResizeMode(2,QHeaderView.Interactive)
+        _tips={0:"Disponibilité : OK, Fatigué, Blessé, Suspendu ou sur le marché",1:"Numéro de maillot",
+               2:"Joueur — double-clic pour la fiche complète",3:"Poste principal (futsal)",4:"Âge",
+               5:"Technique /20",6:"Passe /20",7:"Finition /20",8:"Défense /20",9:"Gardien /20",
+               10:"Endurance /20",11:"Condition / forme /20",12:"Niveau actuel /20",13:"Potentiel affiché en étoiles (équipe du club uniquement)",
+               14:"Moral /20",15:"Contrat restant",16:"Salaire mensuel",17:"Valeur marchande",
+               18:"Matchs joués cette saison",19:"Note moyenne de la saison /20",20:"Buts marqués cette saison",
+               21:"Cartons jaunes / matchs de suspension"}
+        for _c,_tip in _tips.items():
+            _hi=self.roster_table.horizontalHeaderItem(_c)
+            if _hi is not None: _hi.setToolTip(_tip)
+        try:
+            _hname = self.roster_table.horizontalHeaderItem(2)
+            if _hname is not None:
+                _hname.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        except Exception:
+            pass
+        self.roster_table.setToolTip("Sélection au clic (barre de synthèse sous le tableau) • double-clic pour la fiche complète.")
         self.roster_table.currentCellChanged.connect(self.update_player_panel)
-
         self.roster_table.cellDoubleClicked.connect(lambda *_: self.open_selected_player_card())
+        self.roster_table.setMinimumHeight(280)
+        roster_layout.addWidget(self.roster_table, 1)
 
-        roster_layout.addWidget(self.roster_table,1)
+        # Vue CARTES (même panel, pratique pour scanner l'effectif)
+        self.roster_cards_scroll = SmoothScrollArea(); self.roster_cards_scroll.setObjectName("RosterCardsScroll")
+        self.roster_cards_scroll.setWidgetResizable(True); self.roster_cards_scroll.setFrameShape(QFrame.NoFrame)
+        self.roster_cards_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.roster_cards_scroll.setMinimumHeight(280); self.roster_cards_scroll.setVisible(False)
+        self.roster_cards_host = QWidget(); self.roster_cards_host.setObjectName("RosterCardsHost")
+        self.roster_cards_host.setMinimumWidth(0)
+        self.roster_cards_host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.roster_cards_grid = QGridLayout(self.roster_cards_host)
+        self.roster_cards_grid.setContentsMargins(2,2,2,6); self.roster_cards_grid.setHorizontalSpacing(10); self.roster_cards_grid.setVerticalSpacing(10)
+        self.roster_cards_scroll.setWidget(self.roster_cards_host)
+        roster_layout.addWidget(self.roster_cards_scroll, 1)
 
-        # Le tableau garde une hauteur lisible (une douzaine de lignes) et laisse
-        # la fiche express visible sous lui sans devoir faire défiler la page.
-        self.roster_table.setMinimumHeight(260)
-        self.roster_table.setMaximumHeight(380)
-
-        # ORDRE/VISIBILITE des colonnes sauvegardes (retour « choisir et deplacer »)
-
-        self._roster_cols_load()
-
-        # Réapplique les largeurs une fois la page posée (Qt remet les sections
-        # fixes à leur taille par défaut tant que le widget n'est pas affiché).
-        QTimer.singleShot(0, self._apply_roster_columns)
-
-        l.addWidget(roster_frame,1)
-
-
-
+        # ---------------- BARRE DE SÉLECTION (sous le tableau) ----------------
+        # Refonte Effectif : plus de grand panneau de stats du joueur au-dessus
+        # du tableau. Une barre compacte placée SOUS la liste rappelle le joueur
+        # sélectionné (niveau et potentiel en étoiles, forme, contrat) et ouvre
+        # la fiche complète. Les attributs détaillés restent dans le tableau et
+        # dans la fiche joueur.
         self.player_panel = QFrame(); self.player_panel.setObjectName("PlayerPanel")
         self.player_panel.setStyleSheet(
-            "QFrame#PlayerPanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #162a41,stop:0.55 #112032,stop:1 #0d1725);"
-            "border:1px solid #3a5d80;border-left:4px solid #5b9be0;border-radius:12px;}")
-
-        self.player_panel.setMinimumHeight(150); self.player_panel.setMaximumHeight(180)
-
-        detail = QHBoxLayout(self.player_panel); detail.setContentsMargins(10,7,10,7); detail.setSpacing(10)
-
-        self.player_avatar = QLabel(); self.player_avatar.setFixedSize(70,70); self.player_avatar.setAlignment(Qt.AlignCenter)
+            "QFrame#PlayerPanel{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #142538,stop:0.55 #101d2d,stop:1 #0c1624);"
+            "border:1px solid #2b4764;border-left:3px solid #5b9be0;border-radius:10px;}")
+        self.player_panel.setMinimumHeight(72); self.player_panel.setMaximumHeight(82)
+        detail = QHBoxLayout(self.player_panel); detail.setContentsMargins(10,5,10,5); detail.setSpacing(10)
+        self.player_avatar = QLabel(); self.player_avatar.setFixedSize(56,56); self.player_avatar.setAlignment(Qt.AlignCenter)
         self.player_avatar.setStyleSheet("background:qradialgradient(cx:0.5,cy:0.35,radius:0.9,stop:0 #223b58,stop:1 #0f1a29);"
-                                         "border:2px solid #4d7db3;border-radius:12px;padding:2px;")
-
+                                         "border:2px solid #4d7db3;border-radius:10px;padding:1px;")
         detail.addWidget(self.player_avatar,0,Qt.AlignLeft|Qt.AlignVCenter)
-
-        identity = QVBoxLayout(); identity.setSpacing(2)
-
-        self.player_name = QLabel("SÉLECTIONNE UN JOUEUR"); self.player_name.setStyleSheet("font-size:11pt;font-weight:900;color:#f2f4fb;"); self.player_name.setMinimumWidth(0); self.player_name.setWordWrap(False); self.player_name.setAlignment(Qt.AlignLeft|Qt.AlignVCenter)
-
-        self.player_stars=StarRatingWidget(0,12,"#ffd166")
-
-        self.player_meta = QLabel("Fiche express • contrat, état physique et attributs"); self.player_meta.setObjectName("Muted"); self.player_meta.setWordWrap(True); self.player_meta.setMinimumWidth(0); self.player_meta.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); self.player_meta.setAlignment(Qt.AlignLeft|Qt.AlignVCenter)
-
-        identity.addWidget(self.player_name); identity.addWidget(self.player_stars); identity.addWidget(self.player_meta); identity.addStretch()
-
-        self.open_player_profile_btn=QPushButton("FICHE →"); self.open_player_profile_btn.setObjectName("TileButton"); self.open_player_profile_btn.setMaximumWidth(110); self.open_player_profile_btn.setMinimumWidth(0); self.open_player_profile_btn.clicked.connect(self.open_selected_player_card)
-
-        identity.addWidget(self.open_player_profile_btn,0,Qt.AlignLeft)
-
-        detail.addLayout(identity,2)
-
-        bars_widget=QWidget(); bars_widget.setMinimumWidth(0); bars_widget.setMaximumWidth(560); bars_widget.setStyleSheet("background:transparent;"); bars_grid=QGridLayout(bars_widget); bars_grid.setContentsMargins(0,0,0,0); bars_grid.setHorizontalSpacing(8); bars_grid.setVerticalSpacing(4)
-
+        identity = QVBoxLayout(); identity.setSpacing(0)
+        self.player_name = QLabel("SÉLECTIONNE UN JOUEUR"); self.player_name.setStyleSheet("font-size:11pt;font-weight:900;color:#f2f4fb;")
+        self.player_name.setMinimumWidth(0); self.player_name.setWordWrap(False)
+        identity.addWidget(self.player_name)
+        stars_row = QHBoxLayout(); stars_row.setSpacing(6); stars_row.setContentsMargins(0,0,0,0)
+        _cap_niv=QLabel("NIV."); _cap_niv.setStyleSheet("font-size:7pt;font-weight:900;color:#8ea3bd;")
+        self.player_stars=StarRatingWidget(0,10,"#ffd166")
+        _cap_pot=QLabel("POT."); _cap_pot.setStyleSheet("font-size:7pt;font-weight:900;color:#8ea3bd;")
+        self.player_potential_stars=StarRatingWidget(0,10,"#c89aff")
+        self.player_potential_stars.setToolTip("Potentiel affiché en étoiles")
+        stars_row.addWidget(_cap_niv); stars_row.addWidget(self.player_stars)
+        stars_row.addSpacing(8); stars_row.addWidget(_cap_pot); stars_row.addWidget(self.player_potential_stars)
+        stars_row.addStretch(1)
+        identity.addLayout(stars_row)
+        self.player_meta = QLabel("Clique un joueur pour afficher sa synthèse.")
+        self.player_meta.setObjectName("Muted"); self.player_meta.setWordWrap(False); self.player_meta.setMinimumWidth(0)
+        self.player_meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.player_meta.setStyleSheet("font-size:7.8pt;color:#9fb1c6;")
+        identity.addWidget(self.player_meta)
+        detail.addLayout(identity,1)
+        self.open_player_profile_btn=QPushButton("FICHE COMPLÈTE →"); self.open_player_profile_btn.setObjectName("TileButton")
+        self.open_player_profile_btn.setMaximumWidth(150); self.open_player_profile_btn.setMinimumWidth(0); self.open_player_profile_btn.setMinimumHeight(30)
+        self.open_player_profile_btn.setStyleSheet("QPushButton{background:#172a40;border:1px solid #35577c;border-radius:7px;padding:4px 12px;font-size:7.4pt;font-weight:800;color:#dce9f8;}"
+                                                   "QPushButton:hover{background:#1e3652;border-color:#5b8cc4;color:#ffffff;}")
+        self.open_player_profile_btn.clicked.connect(self.open_selected_player_card)
+        detail.addWidget(self.open_player_profile_btn,0,Qt.AlignVCenter)
         self.player_bars = {}
-
-        attributes = [("technique", "TECHNIQUE"), ("passing", "PASSE"), ("finishing", "FINITION"), ("defense", "DÉFENSE"), ("goalkeeper", "GARDIEN"), ("stamina", "ENDURANCE")]
-
-        for index,(key,label) in enumerate(attributes):
-
-            attr = QVBoxLayout(); attr.setSpacing(3)
-
-            caption=QLabel(label); caption.setObjectName("Muted"); caption.setStyleSheet("font-size:7pt;font-weight:800;"); attr.addWidget(caption)
-
-            bar = QProgressBar(); bar.setRange(0,20); bar.setValue(0); bar.setFormat("%v/20"); bar.setTextVisible(True); bar.setFixedHeight(14); bar.setMinimumWidth(0)
-
-            attr.addWidget(bar); self.player_bars[key] = bar
-
-            bars_grid.addLayout(attr,index//3,index%3); bars_grid.setColumnStretch(index%3,1)
-
-        detail.addWidget(bars_widget,3)
-
         self.player_panel.setVisible(False)
+        l.addWidget(roster_frame,1)
+        l.addWidget(self.player_panel)
 
-        # Fiche express AU-DESSUS du tableau : elle reste visible quand on
-        # sélectionne une ligne, sans devoir faire défiler la page.
-        l.removeWidget(self.player_panel)
-        l.insertWidget(l.indexOf(roster_frame), self.player_panel)
-
-
-
+        # Préférences mémorisées (colonnes + affichage)
+        self._roster_cols_load()
+        self.roster_cards_sort.blockSignals(True)
+        _idx=self.roster_cards_sort.findText(getattr(self,"_roster_cards_sort","Poste"))
+        if _idx >= 0: self.roster_cards_sort.setCurrentIndex(_idx)
+        self.roster_cards_sort.blockSignals(False)
+        self.roster_cards_sort.currentTextChanged.connect(self._on_roster_cards_sort_changed)
+        QTimer.singleShot(0, self._apply_roster_columns)
+        QTimer.singleShot(0, self._apply_roster_view_settings)
+        QTimer.singleShot(0, self._fit_roster_layout)
         return w
 
+    # ------------------------------------------------------------------ Effectif : personnalisation & vues
+    @staticmethod
+    def _roster_role_tones():
+        return {
+            "Gardien": ("#f2ca7e", "#2a2110", "#7a6234"),
+            "Défenseur": ("#7fb7e8", "#10243a", "#355a82"),
+            "Ailier": ("#8fe0b0", "#10281e", "#356b52"),
+            "Pivot": ("#ffb36b", "#2b1b10", "#855a35"),
+            "Universel": ("#c8b6ff", "#211a35", "#615185"),
+        }
 
+    def _roster_role_chip_style(self, role, selected=False):
+        tones = getattr(self, "_role_tones", None) or self._roster_role_tones()
+        fg, bg, border = tones.get(role, ("#9fb4ca", "#152130", "#3a4c60"))
+        if selected:
+            return (f"QLabel{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {bg},stop:1 {fg});"
+                    f"border:1px solid {fg};border-radius:9px;color:#0c1520;font-size:7.2pt;font-weight:900;"
+                    f"letter-spacing:.3px;padding:3px 9px;}}")
+        return (f"QLabel{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {bg},stop:1 #101925);"
+                f"border:1px solid {border};border-radius:9px;color:{fg};font-size:7.2pt;font-weight:800;"
+                f"letter-spacing:.3px;padding:3px 9px;}}")
+
+    def _toggle_roster_role_filter(self, role):
+        combo = getattr(self, "roster_position_filter", None)
+        if combo is None:
+            return
+        target = "Tous les postes" if combo.currentText() == role else role
+        if target != combo.currentText():
+            idx = combo.findText(target)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+
+    def _refresh_from_roster_search(self):
+        try:
+            self.refresh_all()
+        except Exception as exc:
+            self.log_error("roster_search_refresh", exc)
+
+    def _roster_table_row_height(self):
+        return 36 if getattr(self, "_roster_density", "comfort") == "compact" else 46
+
+    def _roster_avatar_size(self):
+        return 22 if getattr(self, "_roster_density", "comfort") == "compact" else 26
+
+    def set_roster_view_mode(self, mode):
+        mode = "cards" if str(mode) == "cards" else "table"
+        self._roster_view_mode = mode
+        self._roster_cols_save()
+        self._apply_roster_view_settings(rebuild_cards=(mode == "cards"))
+        return mode
+
+    def set_roster_density(self, density):
+        self._roster_density = "compact" if str(density) == "compact" else "comfort"
+        self._roster_cols_save()
+        self._apply_roster_density()
+        return self._roster_density
+
+    def set_roster_express_visible(self, visible):
+        self._roster_express_visible = bool(visible)
+        self._roster_cols_save()
+        panel = getattr(self, "player_panel", None)
+        if panel is not None:
+            if self._roster_express_visible:
+                row = self.roster_table.currentRow() if hasattr(self, "roster_table") else -1
+                if row >= 0:
+                    self.update_player_panel(row)
+            else:
+                panel.setVisible(False)
+        return self._roster_express_visible
+
+    def set_roster_summary_visible(self, visible):
+        self._roster_summary_visible = bool(visible)
+        self._roster_cols_save()
+        frame = getattr(self, "roster_summary_frame", None)
+        if frame is not None:
+            frame.setVisible(self._roster_summary_visible)
+        return self._roster_summary_visible
+
+    def set_roster_cards_sort(self, label):
+        combo = getattr(self, "roster_cards_sort", None)
+        if combo is not None:
+            idx = combo.findText(str(label))
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+                return combo.currentText()
+        self._roster_cards_sort = str(label or "Poste")
+        return self._roster_cards_sort
+
+    def _on_roster_cards_sort_changed(self, text):
+        self._roster_cards_sort = str(text or "Poste")
+        self._roster_cols_save()
+        if getattr(self, "_roster_view_mode", "table") == "cards":
+            self._render_roster_cards(list(getattr(self, "_roster_rows", [])))
+
+    def _apply_roster_density(self):
+        table = getattr(self, "roster_table", None)
+        if table is not None:
+            _px = self._roster_avatar_size()
+            table.setIconSize(QSize(_px, _px))
+            row_h = self._roster_table_row_height()
+            for r in range(table.rowCount()):
+                table.setRowHeight(r, row_h)
+        if getattr(self, "_roster_view_mode", "table") == "cards":
+            self._render_roster_cards(list(getattr(self, "_roster_rows", [])))
+        self._fit_roster_layout()
+
+    def _apply_roster_view_settings(self, rebuild_cards=True):
+        table = getattr(self, "roster_table", None)
+        cards = getattr(self, "roster_cards_scroll", None)
+        if table is None or cards is None:
+            return
+        cards_mode = getattr(self, "_roster_view_mode", "table") == "cards"
+        table.setVisible(not cards_mode)
+        cards.setVisible(cards_mode)
+        cols_btn = getattr(self, "roster_cols_btn", None)
+        if cols_btn is not None:
+            cols_btn.setVisible(not cards_mode)
+        sort_combo = getattr(self, "roster_cards_sort", None)
+        if sort_combo is not None:
+            sort_combo.blockSignals(True)
+            _idx = sort_combo.findText(getattr(self, "_roster_cards_sort", "Poste"))
+            if _idx >= 0:
+                sort_combo.setCurrentIndex(_idx)
+            sort_combo.blockSignals(False)
+            sort_combo.setVisible(cards_mode)
+        for name, checked in (("roster_view_table_btn", not cards_mode), ("roster_view_cards_btn", cards_mode)):
+            btn = getattr(self, name, None)
+            if btn is not None:
+                btn.blockSignals(True); btn.setChecked(checked); btn.blockSignals(False)
+        summary = getattr(self, "roster_summary_frame", None)
+        if summary is not None:
+            summary.setVisible(bool(getattr(self, "_roster_summary_visible", True)))
+        panel = getattr(self, "player_panel", None)
+        if panel is not None:
+            if not getattr(self, "_roster_express_visible", True):
+                panel.setVisible(False)
+            elif table.currentRow() >= 0:
+                panel.setVisible(True)
+        if cards_mode and rebuild_cards:
+            self._render_roster_cards(list(getattr(self, "_roster_rows", [])))
+        self._fit_roster_layout()
+
+    def _fit_roster_layout(self):
+        try:
+            self._reflow_roster_kpis()
+        except Exception:
+            pass
+        try:
+            self._layout_roster_cards()
+        except Exception:
+            pass
+        try:
+            title = getattr(self, "roster_table_title", None)
+            if title is not None:
+                title.setText("JOUEURS" if int(self.width()) < 1180 else "JOUEURS SOUS CONTRAT")
+            if getattr(self, "_roster_view_mode", "table") == "table":
+                self._redistribute_roster_widths()
+        except Exception:
+            pass
+
+    def _reflow_roster_kpis(self):
+        boxes = getattr(self, "roster_kpi_boxes", [])
+        grid = getattr(self, "roster_kpi_grid", None)
+        if not boxes or grid is None:
+            return
+        width = max(320, int(self.width()) - 44)
+        cols = 7 if width >= 1000 else 4
+        if getattr(self, "_roster_kpi_cols", None) == cols:
+            return
+        for i in reversed(range(grid.count())):
+            grid.takeAt(i)
+        for i, box in enumerate(boxes):
+            r, c = divmod(i, cols)
+            grid.addWidget(box, r, c)
+            first = (c == 0)
+            if bool(box.property("firstcol")) != first:
+                box.setProperty("firstcol", first)
+                try:
+                    box.style().unpolish(box); box.style().polish(box)
+                except Exception:
+                    pass
+        for c in range(7):
+            grid.setColumnStretch(c, 1 if c < cols else 0)
+        self._roster_kpi_cols = cols
+
+    def _update_roster_role_chips(self, players):
+        roles = ("Gardien", "Défenseur", "Ailier", "Pivot", "Universel")
+        counts = {role: sum(1 for p in players if p["position"] == role) for role in roles}
+        selected = self.roster_position_filter.currentText() if hasattr(self, "roster_position_filter") else "Tous les postes"
+        for role, label in getattr(self, "roster_role_labels", {}).items():
+            label.setText(f"{role.upper()}  {counts.get(role,0)}")
+            label.setStyleSheet(self._roster_role_chip_style(role, role == selected))
+            label.setToolTip(("Afficher tout l'effectif" if role == selected else f"Afficher uniquement : {role}")
+                             + f" ({counts.get(role,0)} joueur{'s' if counts.get(role,0) > 1 else ''})")
+            seg = getattr(self, "roster_role_segments", {}).get(role)
+            if seg is not None:
+                seg.setVisible(counts.get(role,0) > 0)
+                seg.setToolTip(f"{role} : {counts.get(role,0)}")
+                parent = seg.parentWidget()
+                lay = parent.layout() if parent is not None else None
+                if lay is not None:
+                    idx = lay.indexOf(seg)
+                    if idx >= 0:
+                        lay.setStretch(idx, max(0, counts.get(role,0)))
+
+    def _sort_roster_card_players(self, players):
+        mode = getattr(self, "_roster_cards_sort", "Poste") or "Poste"
+        role_order = {"Gardien":0, "Défenseur":1, "Ailier":2, "Pivot":3, "Universel":4}
+        def _name(p):
+            return (str(p["last_name"] or "").lower(), str(p["first_name"] or "").lower())
+        if mode.startswith("Note"):
+            return sorted(players, key=lambda p: (-player_level_from_row(p), _name(p)))
+        if mode.startswith("Nom"):
+            return sorted(players, key=_name)
+        if mode.startswith("Âge"):
+            return sorted(players, key=lambda p: (int(p["age"] or 0), _name(p)))
+        if mode.startswith("Contrat"):
+            return sorted(players, key=lambda p: (int(p["contract_years"] or 0), _name(p)))
+        if mode.startswith("Salaire"):
+            return sorted(players, key=lambda p: (-int(p["salary"] or 0), _name(p)))
+        if mode.startswith("Forme"):
+            return sorted(players, key=lambda p: (-rating20(p["condition"]), _name(p)))
+        return sorted(players, key=lambda p: (role_order.get(str(p["position"]), 9), _name(p)))
+
+    def _render_roster_cards(self, players=None):
+        scroll = getattr(self, "roster_cards_scroll", None)
+        grid = getattr(self, "roster_cards_grid", None)
+        host = getattr(self, "roster_cards_host", None)
+        if scroll is None or grid is None or host is None:
+            return
+        while grid.count():
+            it = grid.takeAt(0)
+            wd = it.widget()
+            if wd is not None:
+                wd.setParent(None); wd.deleteLater()
+        self._roster_cards = {}
+        self._roster_card_order = []
+        ordered = self._sort_roster_card_players(list(players or []))
+        if not ordered:
+            empty = QLabel("Aucun joueur ne correspond aux filtres.")
+            empty.setAlignment(Qt.AlignCenter); empty.setMinimumHeight(140)
+            empty.setStyleSheet("color:#8fa4bd;font-size:9.5pt;font-weight:700;background:transparent;")
+            grid.addWidget(empty, 0, 0, 1, max(1, grid.columnCount() or 3))
+            host.setFixedHeight(170)
+            return
+        for p in ordered:
+            try:
+                pid = int(p["id"])
+            except Exception:
+                continue
+            card = self._make_roster_card(p)
+            self._roster_cards[pid] = card
+            self._roster_card_order.append(pid)
+        self._layout_roster_cards()
+
+    def _layout_roster_cards(self):
+        grid = getattr(self, "roster_cards_grid", None)
+        host = getattr(self, "roster_cards_host", None)
+        if grid is None or host is None:
+            return
+        cards_map = getattr(self, "_roster_cards", {}) or {}
+        cards = [cards_map[pid] for pid in getattr(self, "_roster_card_order", []) if pid in cards_map]
+        if not cards:
+            return
+        compact = getattr(self, "_roster_density", "comfort") == "compact"
+        gap = 10
+        scroll = getattr(self, "roster_cards_scroll", None)
+        width = 0
+        try:
+            width = int(scroll.viewport().width()) - 12 if scroll is not None else 0
+        except Exception:
+            width = 0
+        if width < 180:
+            width = int(host.width()) or max(480, int(self.width()) - 330)
+        min_card = 232 if compact else 264
+        cols = max(1, min(4, int((width + gap) // (min_card + gap))))
+        for i, card in enumerate(cards):
+            grid.addWidget(card, i // cols, i % cols)
+        for c in range(6):
+            grid.setColumnStretch(c, 1 if c < cols else 0)
+        rows = (len(cards) + cols - 1) // cols
+        card_h = 130 if compact else 152
+        m = grid.contentsMargins()
+        total_h = m.top() + m.bottom() + rows * card_h + max(0, rows - 1) * grid.verticalSpacing()
+        host.setFixedHeight(total_h)
+        self._roster_cards_cols = cols
+
+    def _make_roster_card(self, p):
+        compact = getattr(self, "_roster_density", "comfort") == "compact"
+        card_h = 130 if compact else 152
+        pid = int(p["id"])
+        card = RosterPlayerCard(pid, self._select_roster_player, self._open_roster_card_profile)
+        card.setFixedHeight(card_h)
+        card.setProperty("role", str(p["position"] or ""))
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        card.setToolTip(
+            f"#{int(p['shirt_number'] or 0):02d} • {p['first_name']} {p['last_name']} • {p['position']} • {p['age']} ans • {p['nationality']}\n"
+            f"Contrat {int(p['contract_years'] or 0)} an(s) • {format_salary_monthly(p)}\n"
+            f"Clic : fiche express • Double-clic : fiche complète")
+        card.setMinimumWidth(170)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(10 if compact else 12, 9 if compact else 10, 10 if compact else 12, 9 if compact else 10)
+        card_layout.setSpacing(4 if compact else 6)
+
+        # --- Ligne 1 : avatar, identité, numéro + statut
+        top = QHBoxLayout(); top.setSpacing(9)
+        av_size = 38 if compact else 44
+        av = QLabel(); av.setFixedSize(av_size, av_size); av.setAlignment(Qt.AlignCenter)
+        av.setPixmap(self.draw_player_avatar(p, av_size))
+        av.setStyleSheet("background:transparent;border:0;")
+        top.addWidget(av)
+        id_col = QVBoxLayout(); id_col.setSpacing(0)
+        name = ElidedLabel(f"{p['first_name']} {p['last_name']}")
+        name.setObjectName("RosterCardName"); name.setMinimumWidth(0)
+        name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        meta = ElidedLabel(f"{p['position']} · {int(p['age'] or 0)} ans · {p['nationality']}")
+        meta.setObjectName("RosterCardMeta"); meta.setMinimumWidth(0)
+        meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        id_col.addWidget(name); id_col.addWidget(meta)
+        top.addLayout(id_col, 1)
+        right_col = QVBoxLayout(); right_col.setSpacing(2); right_col.setAlignment(Qt.AlignTop | Qt.AlignRight)
+        num = QLabel(f"#{int(p['shirt_number'] or 0):02d}")
+        num.setObjectName("RosterCardMeta"); num.setAlignment(Qt.AlignRight); num.setStyleSheet("background:transparent;font-size:7pt;color:#7388a1;")
+        right_col.addWidget(num, 0, Qt.AlignRight)
+        if p["suspension_matches"] > 0:
+            pill_txt, _fg, _bg = f"SUSPENDU", "#ff8f9e", "#3a1b24"
+        elif p["injury_matches"] > 0 or int(p["injury_days"] or 0) > 0:
+            pill_txt, _fg, _bg = f"BLESSÉ", "#ff8f9e", "#3a1b24"
+        elif p["transfer_listed"]:
+            pill_txt, _fg, _bg = "MARCHÉ", "#c89aff", "#261c3d"
+        elif p["condition"] < 60:
+            pill_txt, _fg, _bg = "FATIGUÉ", "#ffc36b", "#33270f"
+        else:
+            pill_txt, _fg, _bg = "OK", "#6ce0ad", "#123024"
+        pill = QLabel(pill_txt); pill.setAlignment(Qt.AlignCenter)
+        pill.setStyleSheet(f"background:{_bg};color:{_fg};border-radius:7px;padding:2px 7px;font-size:6.4pt;font-weight:900;letter-spacing:.4px;")
+        right_col.addWidget(pill, 0, Qt.AlignRight)
+        top.addLayout(right_col, 0)
+        card_layout.addLayout(top)
+
+        # --- Ligne 2 : niveau / potentiel / note de saison
+        def _tone(v):
+            return "#66e5a8" if v >= 15 else "#d8e968" if v >= 12 else "#ffc36b" if v >= 9 else "#98a4bd"
+        level = player_level_from_row(p); potential = player_potential_from_row(p)
+        rating_count = int(p["season_rating_count"] or 0)
+        rating_avg = (float(p["season_rating_sum"] or 0) / rating_count) if rating_count else 0.0
+        note_txt = f"{rating_avg:.1f}" if rating_count else "—"
+        note_color = _tone(rating_avg) if rating_count else "#7d92ab"
+        _cap = "color:#7d92ab;font-size:6.6pt;font-weight:800;letter-spacing:.4px"
+        _pot_stars=stars_compact(star_value(potential))
+        info1 = QLabel(
+            f"<span style='{_cap}'>NIVEAU</span> <span style='color:{_tone(level)};font-weight:800;font-size:9pt'>{level}/20</span>"
+            f"&nbsp;&nbsp;&nbsp;<span style='{_cap}'>POTENTIEL</span> <span style='color:#d9b46a;font-weight:800;font-size:9pt'>{_pot_stars}</span>"
+            f"&nbsp;&nbsp;&nbsp;<span style='{_cap}'>NOTE</span> <span style='color:{note_color};font-weight:800;font-size:9pt'>{note_txt}</span>")
+        info1.setObjectName("RosterCardInfo"); info1.setTextFormat(Qt.RichText)
+        info1.setMinimumWidth(0); info1.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        card_layout.addWidget(info1)
+
+        if not compact:
+            # --- Ligne 3 : contrat / salaire / valeur
+            cy = int(p["contract_years"] or 0)
+            loan_from = int(p["loan_from_club"] or 0) if "loan_from_club" in p.keys() else 0
+            c_txt = "PRÊT" if loan_from else f"{cy} an{'s' if cy != 1 else ''}"
+            c_col = "#c9b6ff" if loan_from else ("#ff8291" if cy <= 1 else "#a9c5ff")
+            val = int(p["market_value"] or 0)
+            if p["is_free_agent"]:
+                v_txt = "GRATUIT"
+            elif val >= 1_000_000:
+                v_txt = f"{val / 1_000_000:.1f} M€"
+            elif val >= 1000:
+                v_txt = f"{val // 1000} k€"
+            else:
+                v_txt = f"{val} €"
+            info2 = QLabel(
+                f"<span style='{_cap}'>CONTRAT</span> <span style='color:{c_col};font-weight:800;font-size:8.6pt'>{c_txt}</span>"
+                f"&nbsp;&nbsp;&nbsp;<span style='{_cap}'>SALAIRE</span> <span style='color:#cdd8ea;font-weight:800;font-size:8.6pt'>{format_euros(int(p['salary'] or 0))}</span>"
+                f"&nbsp;&nbsp;&nbsp;<span style='{_cap}'>VALEUR</span> <span style='color:#a9c5ff;font-weight:800;font-size:8.6pt'>{v_txt}</span>")
+            info2.setObjectName("RosterCardInfo"); info2.setTextFormat(Qt.RichText)
+            info2.setMinimumWidth(0); info2.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            card_layout.addWidget(info2)
+
+        # --- Ligne 4 : forme & moral (barres fines)
+        bars_row = QHBoxLayout(); bars_row.setSpacing(10)
+        def _mini_bar(caption, value):
+            holder = QWidget(); holder.setStyleSheet("background:transparent;")
+            holder.setMinimumWidth(0); holder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            hl = QHBoxLayout(holder); hl.setContentsMargins(0,0,0,0); hl.setSpacing(5)
+            cap = QLabel(caption); cap.setObjectName("RosterCardBarCap"); hl.addWidget(cap)
+            bar = QProgressBar(); bar.setRange(0,20); bar.setValue(int(value)); bar.setTextVisible(False)
+            bar.setFixedHeight(5); bar.setMinimumWidth(30); bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            bar.setStyleSheet("QProgressBar{background:#0b1420;border:1px solid #22364e;border-radius:3px;}"
+                              f"QProgressBar::chunk{{background:{_tone(int(value))};border-radius:3px;}}")
+            hl.addWidget(bar, 1)
+            val_lbl = QLabel(f"{int(value)}/20"); val_lbl.setObjectName("RosterCardBarVal"); hl.addWidget(val_lbl)
+            return holder
+        bars_row.addWidget(_mini_bar("FORME", rating20(p["condition"])), 1)
+        bars_row.addWidget(_mini_bar("MORAL", rating20(p["morale"])), 1)
+        card_layout.addLayout(bars_row)
+        return card
+
+    def _select_roster_player(self, pid):
+        table = getattr(self, "roster_table", None)
+        if table is None:
+            return
+        for row in range(table.rowCount()):
+            it = table.item(row, 2)
+            if it is not None and int(it.data(Qt.UserRole) or 0) == int(pid):
+                if table.currentRow() == row:
+                    self.update_player_panel(row)
+                else:
+                    table.setCurrentCell(row, 2)
+                break
+        self._sync_roster_card_selection(pid)
+
+    def _open_roster_card_profile(self, pid):
+        self._select_roster_player(pid)
+        try:
+            self.open_selected_player_card()
+        except Exception as exc:
+            self.log_error("roster_card_profile", exc)
+
+    def _sync_roster_card_selection(self, pid):
+        cards = getattr(self, "_roster_cards", {}) or {}
+        for cpid, card in cards.items():
+            try:
+                sel = (pid is not None and int(cpid) == int(pid))
+                if bool(card.property("selected")) != sel:
+                    card.setProperty("selected", sel)
+                    card.style().unpolish(card); card.style().polish(card); card.update()
+            except Exception:
+                pass
+
+    def open_roster_customize_dialog(self):
+        try:
+            dlg = QDialog(self); dlg.setWindowTitle("Personnaliser l'effectif")
+            dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dlg.setFixedWidth(560)
+            dlg.setAttribute(Qt.WA_StyledBackground, True)
+            root = QVBoxLayout(dlg); root.setContentsMargins(18,16,18,16); root.setSpacing(10)
+            panel = QFrame(); panel.setObjectName("HeroPanel")
+            pl = QVBoxLayout(panel); pl.setContentsMargins(14,10,14,10); pl.setSpacing(2)
+            ttl = QLabel("PERSONNALISER L'EFFECTIF"); ttl.setStyleSheet("font-size:13pt;font-weight:1000;color:#f2f4fb;")
+            sub = QLabel("Choisis la présentation, la densité et les options. Tes réglages sont mémorisés pour ta carrière.")
+            sub.setObjectName("Muted"); sub.setWordWrap(True)
+            pl.addWidget(ttl); pl.addWidget(sub); root.addWidget(panel)
+
+            body = QFrame(); body.setObjectName("Panel")
+            bl = QVBoxLayout(body); bl.setContentsMargins(14,12,14,12); bl.setSpacing(9)
+            def section(text):
+                lab = QLabel(text); lab.setStyleSheet("font-size:7pt;font-weight:900;color:#8599b2;letter-spacing:1.1px;")
+                bl.addWidget(lab)
+            def choice_style():
+                return ("QPushButton{background:#101c2c;border:1px solid #2a3f57;border-radius:9px;color:#a9bcd1;"
+                        "font-size:7.8pt;font-weight:800;padding:7px 12px;text-align:center;}"
+                        "QPushButton:hover{border-color:#3f5d80;color:#e8f1fa;}"
+                        "QPushButton:checked{background:#1c3350;border-color:#5b9be0;color:#f3f8ff;}")
+            section("AFFICHAGE")
+            view_row = QHBoxLayout(); view_row.setSpacing(8)
+            view_group = QButtonGroup(dlg); view_group.setExclusive(True)
+            dlg.view_buttons = {}
+            for key, text, tip in (("table","TABLEAU DÉTAILLÉ","Toutes les colonnes, tri par en-tête et colonnes personnalisables."),
+                                   ("cards","CARTES JOUEURS","Cartes lisibles avec niveau, contrat, forme et moral, tri simplifié.")):
+                b = QPushButton(text); b.setCheckable(True); b.setMinimumHeight(36); b.setCursor(Qt.PointingHandCursor)
+                b.setToolTip(tip); b.setStyleSheet(choice_style()); view_group.addButton(b); dlg.view_buttons[key] = b
+                view_row.addWidget(b, 1)
+            dlg.view_buttons["cards" if getattr(self, "_roster_view_mode", "table") == "cards" else "table"].setChecked(True)
+            bl.addLayout(view_row)
+
+            section("DENSITÉ")
+            den_row = QHBoxLayout(); den_row.setSpacing(8)
+            den_group = QButtonGroup(dlg); den_group.setExclusive(True)
+            dlg.density_buttons = {}
+            for key, text, tip in (("comfort","CONFORT","Lignes aérées et cartes spacieuses."),
+                                   ("compact","COMPACT","Plus de joueurs visibles d'un coup, idéal petits écrans.")):
+                b = QPushButton(text); b.setCheckable(True); b.setMinimumHeight(34); b.setCursor(Qt.PointingHandCursor)
+                b.setToolTip(tip); b.setStyleSheet(choice_style()); den_group.addButton(b); dlg.density_buttons[key] = b
+                den_row.addWidget(b, 1)
+            dlg.density_buttons["compact" if getattr(self, "_roster_density", "comfort") == "compact" else "comfort"].setChecked(True)
+            bl.addLayout(den_row)
+
+            section("OPTIONS")
+            dlg.express_chk = QCheckBox("Barre de sélection sous le tableau (joueur cliqué)")
+            dlg.express_chk.setChecked(bool(getattr(self, "_roster_express_visible", True)))
+            dlg.summary_chk = QCheckBox("Bandeau de synthèse (KPI)")
+            dlg.summary_chk.setChecked(bool(getattr(self, "_roster_summary_visible", True)))
+            for chk in (dlg.express_chk, dlg.summary_chk):
+                chk.setStyleSheet("QCheckBox{color:#dfe8f5;font-size:9pt;font-weight:700;spacing:8px;}"
+                                  "QCheckBox::indicator{width:16px;height:16px;border-radius:4px;"
+                                  "border:1px solid #3a5678;background:#0e1a2a;}"
+                                  "QCheckBox::indicator:checked{background:#2f6fed;border-color:#6aa4ee;}")
+                bl.addWidget(chk)
+
+            section("TRI DES CARTES")
+            sort_row = QHBoxLayout(); sort_row.setSpacing(8)
+            sort_lbl = QLabel("Ordre d'affichage en vue CARTES"); sort_lbl.setObjectName("Muted")
+            dlg.cards_sort_combo = QComboBox()
+            for _label in ("Poste", "Note ▼", "Nom A→Z", "Âge ▲", "Contrat ▲", "Salaire ▼", "Forme ▼"):
+                dlg.cards_sort_combo.addItem(_label)
+            dlg.cards_sort_combo.setCurrentText(getattr(self, "_roster_cards_sort", "Poste"))
+            dlg.cards_sort_combo.setMinimumHeight(32)
+            sort_row.addWidget(sort_lbl, 1); sort_row.addWidget(dlg.cards_sort_combo, 0)
+            bl.addLayout(sort_row)
+            root.addWidget(body)
+
+            def _set_dialog_controls():
+                dlg.view_buttons["cards" if getattr(self, "_roster_view_mode", "table") == "cards" else "table"].setChecked(True)
+                dlg.density_buttons["compact" if getattr(self, "_roster_density", "comfort") == "compact" else "comfort"].setChecked(True)
+                dlg.express_chk.setChecked(bool(getattr(self, "_roster_express_visible", True)))
+                dlg.summary_chk.setChecked(bool(getattr(self, "_roster_summary_visible", True)))
+                dlg.cards_sort_combo.setCurrentText(getattr(self, "_roster_cards_sort", "Poste"))
+
+            btns = QHBoxLayout(); btns.setSpacing(8)
+            dlg.cols_btn = QPushButton("COLONNES…"); dlg.cols_btn.setMinimumHeight(38); dlg.cols_btn.setAutoDefault(False)
+            dlg.cols_btn.setToolTip("Choisir et ordonner les colonnes du tableau.")
+            dlg.reset_btn = QPushButton("RÉINITIALISER"); dlg.reset_btn.setMinimumHeight(38); dlg.reset_btn.setAutoDefault(False)
+            dlg.reset_btn.setToolTip("Revenir à l'affichage par défaut (tableau, confort, toutes les colonnes).")
+            def _reset():
+                self._roster_view_mode = "table"; self._roster_density = "comfort"
+                self._roster_express_visible = True; self._roster_summary_visible = True
+                self._roster_cards_sort = "Poste"
+                n = self.roster_table.columnCount()
+                self._roster_col_order = list(range(n)); self._roster_col_hidden = set()
+                self._roster_cols_save(); self._apply_roster_columns()
+                self._roster_view_mode = "table"
+                _set_dialog_controls()
+                self._roster_cols_save()
+                self._apply_roster_view_settings(rebuild_cards=False)
+                self._apply_roster_density()
+            dlg.reset_btn.clicked.connect(_reset)
+            dlg.cancel_btn = QPushButton("ANNULER"); dlg.cancel_btn.setMinimumHeight(38); dlg.cancel_btn.setAutoDefault(False)
+            dlg.cancel_btn.clicked.connect(dlg.reject)
+            dlg.apply_btn = QPushButton("APPLIQUER"); dlg.apply_btn.setObjectName("Primary"); dlg.apply_btn.setMinimumHeight(38); dlg.apply_btn.setDefault(True)
+            def _apply():
+                mode = "cards" if dlg.view_buttons["cards"].isChecked() else "table"
+                density = "compact" if dlg.density_buttons["compact"].isChecked() else "comfort"
+                self._roster_view_mode = mode
+                self._roster_density = density
+                self._roster_express_visible = bool(dlg.express_chk.isChecked())
+                self._roster_summary_visible = bool(dlg.summary_chk.isChecked())
+                self._roster_cards_sort = str(dlg.cards_sort_combo.currentText() or "Poste")
+                self._roster_cols_save()
+                self._apply_roster_view_settings(rebuild_cards=(mode == "cards"))
+                self._apply_roster_density()
+                dlg.accept()
+            dlg.apply_btn.clicked.connect(_apply)
+            dlg.cols_btn.clicked.connect(lambda: (dlg.accept(), QTimer.singleShot(0, self.open_roster_columns_dialog)))
+            btns.addWidget(dlg.cols_btn); btns.addWidget(dlg.reset_btn); btns.addStretch()
+            btns.addWidget(dlg.cancel_btn); btns.addWidget(dlg.apply_btn)
+            root.addLayout(btns)
+            dlg.exec()
+            try: self._tr_after_modal(dlg)
+            except Exception: pass
+            return True
+        except Exception as exc:
+            self.log_error("roster_customize_dialog", exc)
+            return False
 
     def _tactics(self):
 
-        w,l = self.page_shell("Tactiques", "PLACE TES JOUEURS  •  CHOISIS TON PLAN ET PRÉPARE LE MATCH", icon="🧠")
+        w,l = self.page_shell("Tactiques", "FUTSAL 5v5  ·  2 × 20 MIN  ·  CHOISIS TON SYSTÈME, PLACE TES CINQ ET PRÉPARE LE MATCH", icon="🧠")
 
         # --- Barre de pilotage compacte : plan complet sur 2 lignes fines ; le terrain occupe le reste.
 
@@ -19390,7 +20933,7 @@ class MainWindow(QMainWindow):
             return combo
 
         self.formation=inline_combo("SYSTÈME",["3-1 · Pivot","4-0 · Mouvement","2-2 · Largeur","Gardien volant · Risqué","1-2-1 · Losange","1-1-2 · Attaque"],0,0)
-        self.mentality=inline_combo("MENTALITÉ",["Équilibrée","Prudente","Offensive","Pressing haut"],0,1)
+        self.mentality=inline_combo("MENTALITÉ",["Équilibrée","Prudente","Offensive"],0,1)
         self.tempo=inline_combo("RYTHME",["Normal","Patient","Rapide"],0,2)
 
         readout=QHBoxLayout(); readout.setSpacing(9)
@@ -19406,14 +20949,19 @@ class MainWindow(QMainWindow):
         readout.addWidget(self.tactical_familiarity_label); readout.addStretch()
         settings_grid.addLayout(readout,1,0,1,4)
 
-        self.tactical_board_btn=QPushButton("CONSIGNES & CPA"); self.tactical_board_btn.setToolTip("Rôles individuels, pressing, participation défensive et coups de pied arrêtés.")
+        self.tactical_board_btn=QPushButton("RÔLES  ·  COUPS DE PIED"); self.tactical_board_btn.setToolTip("Rôles futsal (Fixo, Ala, Pivot, Universel), pressing, engagement défensif et coups de pied arrêtés.")
         self.tactical_board_btn.clicked.connect(self.open_tactical_instructions)
 
         self.advanced_settings_btn=QPushButton("⚙  RÉGLAGES +"); self.advanced_settings_btn.setMaximumWidth(190); self.advanced_settings_btn.setMinimumHeight(28)
-        self.advanced_settings_btn.setToolTip("Bloc défensif, largeur, axe d'attaque, rotations et relance du gardien : des consignes fines pour affiner ton plan de jeu.")
+        self.advanced_settings_btn.setToolTip("Pressing, bloc défensif, largeur, axe d'attaque, rotations volantes et relance du gardien : les réglages fins du futsal.")
         self.advanced_settings_btn.clicked.connect(self.toggle_tactical_advanced)
+        self.match_plan_btn=QPushButton("PLAN DE MATCH"); self.match_plan_btn.setMinimumHeight(28); self.match_plan_btn.setMaximumWidth(190)
+        self.match_plan_btn.setToolTip("Préparer le plan de match : analyse de l'adversaire, plan conseillé et ajustements automatiques.")
+        self.match_plan_btn.clicked.connect(lambda checked=False: self.open_match_plan_dialog())
+        btn_row=QHBoxLayout(); btn_row.setSpacing(4)
+        btn_row.addWidget(self.advanced_settings_btn,1); btn_row.addWidget(self.match_plan_btn,1)
         btn_column=QVBoxLayout(); btn_column.setSpacing(4)
-        btn_column.addWidget(self.advanced_settings_btn); btn_column.addWidget(self.tactical_board_btn)
+        btn_column.addLayout(btn_row); btn_column.addWidget(self.tactical_board_btn)
         settings_grid.addLayout(btn_column,0,3,1,1)
 
         self.tactic_feedback=QLabel(""); self.tactic_feedback.setObjectName("Muted"); self.tactic_feedback.setMinimumWidth(0); self.tactic_feedback.setWordWrap(True)
@@ -19456,9 +21004,9 @@ class MainWindow(QMainWindow):
 
         tactic_tips={
 
-            self.formation:"Positionnement des 5 sur le terrain. 3-1 : un pivot cible dans l'axe ; 4-0 : tout le monde bouge, jeu tournant ; 2-2 : largeur et duels latéraux.",
+            self.formation:"Système futsal des 5 : 3-1 = trois fixos en couverture + un pivot cible ; 4-0 = quatre joueurs mobiles, jeu tournant ; 2-2 = deux fixos + deux alae ; 1-2-1 = losange (fixo, deux alae, pivot) ; 1-1-2 = fixo, universel, deux pivots ; Gardien volant = powerplay 5 contre 4 (le gardien sort, risque élevé).",
 
-            self.mentality:"Prudente = risque zéro, plus de solidarité défensive. Équilibrée = jeu recommandé. Offensive = plus de tentatives mais plus de pertes de balle. Pressing haut : on récupère tôt, mais l'effectif fatigue plus vite.",
+            self.mentality:"Prudente = bloc solide et risque maîtrisé. Équilibrée = plan de référence. Offensive = plus de frappes et de prises de risque, mais plus de ballons perdus (le pressing se règle dans RÉGLAGES ou via le préréglage PRESSING).",
 
             self.tempo:"Rapide → actions plus nombreuses, mais la condition baisse plus vite. Normal → équilibre. Patient → contrôle du ballon, moins d'étourderies.",
 
@@ -19470,7 +21018,7 @@ class MainWindow(QMainWindow):
 
             self.attack_focus:"Pivot : toutes les attaques reviennent au pivot. Ailes : on attaque par les côtés. Axe central : plus de frappes de loin.",
 
-            self.rotation_style:"Agressives : remplaçants dès la première baisse de forme. Équilibrées : un relais à chaque mi-temps. Conserver le cinq : on garde ses titulaires (risque de coups de pompe en fin de match).",
+            self.rotation_style:"Rotations volantes du futsal : Agressives = changements dès la première baisse de forme ; Équilibrées = relais réguliers ; Conserver le cinq = on garde ses titulaires (attention à la fatigue en fin de match).",
 
             self.goalkeeper_distribution:"Courte : relance au pied vers la défense (sûr, plus de possession). Équilibrée : selon le pressing. Directe : on vise le joueur le plus avancé (plus rapide, plus risqué). Rapide : remise en jeu instantanée vers la sortie de pressed par le pressing haut.",
 
@@ -19527,7 +21075,9 @@ class MainWindow(QMainWindow):
 
         court_header=QHBoxLayout(); court_header_title=QLabel("TERRAIN • CINQ"); court_header_title.setMinimumWidth(0)
         court_header_title.setStyleSheet("font-size:8pt;font-weight:1000;letter-spacing:1px;color:#aeb9d1;")
-        court_header.addWidget(court_header_title); court_header.addStretch()
+        court_header.addWidget(court_header_title); court_header.addSpacing(8)
+        court_badge=QLabel("FUTSAL 5v5"); court_badge.setStyleSheet("font-size:6.6pt;font-weight:900;color:#a9e9d0;background:#12352e;border:1px solid #2f6b5a;border-radius:6px;padding:1px 7px;")
+        court_header.addWidget(court_badge); court_header.addStretch()
 
         court_legend=QLabel("<span style='color:#5fae8a'>●</span> ≥ 15   <span style='color:#9b8cc9'>●</span> &lt; 15")
         court_legend.setStyleSheet("font-size:7pt;color:#8fa4bf;")
@@ -19560,21 +21110,20 @@ class MainWindow(QMainWindow):
 
         self.pitch_grid=None
 
+        self.pitch_help=QLabel("Futsal 5v5 : Fixo couvre et relance, Ala écarte et percute, Pivot fixe et finit. Dépose un joueur, change-le de zone ou renvoie-le au banc.")
+        self.pitch_help.setObjectName("Muted"); self.pitch_help.setWordWrap(True); self.pitch_help.setMinimumWidth(0); self.pitch_help.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+        self.pitch_help.setToolTip("Futsal 5v5 (1 gardien + 4 joueurs de champ) : Fixo couvre, relance et sécurise • Ala écarte, dribble et percute • Pivot fixe la défense et finit • Universel polyvalent • Gardien volant = powerplay 5 contre 4 quand le gardien sort.")
+        cp.addWidget(self.pitch,1)
+        cp.addWidget(self.pitch_help)
         self.formation.currentTextChanged.connect(self.update_formation_layout)
         self.refresh_tactical_familiarity()
-
         self.update_formation_layout()
-
         self.update_tactical_phase_cards()
-
-        cp.addWidget(self.pitch,1)
-
-        self.pitch_help=QLabel("Dépose un joueur • change-le de zone ou renvoie-le au banc."); self.pitch_help.setObjectName("Muted"); self.pitch_help.setWordWrap(True); self.pitch_help.setMinimumWidth(0); self.pitch_help.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); cp.addWidget(self.pitch_help)
 
 
 
         bench_panel=QFrame(); bench_panel.setObjectName("Panel"); bench_panel.setMinimumWidth(400)
-        self.tactics_bench_panel=bench_panel; bp=QVBoxLayout(bench_panel); bp.setContentsMargins(10,10,10,10); bp.setSpacing(6)
+        self.tactics_bench_panel=bench_panel; bp=QVBoxLayout(bench_panel); bp.setContentsMargins(8,10,8,10); bp.setSpacing(6)
 
         bench_header=QHBoxLayout(); bench_header.setSpacing(6)
         bench_title=QLabel("BANC"); bench_title.setStyleSheet("font-weight:900;letter-spacing:.5px;")
@@ -19583,7 +21132,7 @@ class MainWindow(QMainWindow):
 
         bench_controls=QHBoxLayout(); bench_controls.setSpacing(6)
         self.bench_search=QLineEdit(); self.bench_search.setPlaceholderText("Rechercher un joueur…")
-        self.bench_search.setClearButtonEnabled(True); self.bench_search.setMinimumHeight(28)
+        self.bench_search.setClearButtonEnabled(True); self.bench_search.setMinimumHeight(28); attach_clear_button_tooltip(self.bench_search, "Effacer la recherche dans le banc")
         self.bench_search.setToolTip("Filtre le banc par nom ou poste.")
         self.bench_search.textChanged.connect(lambda *_: self.refresh_tactical_bench())
         tri_caption=QLabel("TRI"); tri_caption.setObjectName("Muted"); tri_caption.setStyleSheet("font-size:7pt;font-weight:900;letter-spacing:.8px;")
@@ -19670,234 +21219,190 @@ class MainWindow(QMainWindow):
 
         w,l = self.page_shell("Centre de match", "MATCHDAY  •  FUTSAL 5v5  •  2 × 20 MINUTES EFFECTIVES", icon="⚽")
 
+        # ---------------------------------------------------------- bandeau de match (sobre)
         fixture = QFrame(); fixture.setObjectName("FixtureCard")
+        fl = QVBoxLayout(fixture); fl.setContentsMargins(16, 7, 16, 7); fl.setSpacing(5)
 
-        fl = QVBoxLayout(fixture); fl.setContentsMargins(16,3,16,2); fl.setSpacing(3)
-
-        top = QHBoxLayout()
-
-        self.match_phase = QLabel("AVANT-MATCH"); self.match_phase.setStyleSheet("background:#241d3d;border:1px solid #4d3a7d;border-radius:9px;color:#d0b4ff;font-weight:900;letter-spacing:1px;padding:2px 9px;")
-
-        self.matchday_meta_label = QLabel("CHAMPIONNAT • JOURNÉE —"); self.matchday_meta_label.setObjectName("Muted")
-
-        top.addWidget(self.match_phase); top.addStretch()
-        self.match_sound_btn=QPushButton("SON : ON")
+        top = QHBoxLayout(); top.setSpacing(10)
+        self.match_phase = QLabel("AVANT-MATCH")
+        self.match_phase.setStyleSheet("background:rgba(64,50,112,120);border:1px solid #45386f;border-radius:8px;color:#d2c0ff;font-size:7.5pt;font-weight:900;letter-spacing:.8px;padding:2px 9px;")
+        self.matchday_meta_label = QLabel("CHAMPIONNAT • JOURNÉE —")
+        self.matchday_meta_label.setObjectName("Muted")
+        self.matchday_meta_label.setStyleSheet("font-size:8pt;font-weight:700;color:#94a6be;")
+        top.addWidget(self.match_phase)
+        top.addWidget(self.matchday_meta_label)
+        top.addStretch(1)
+        self.match_sound_btn = QPushButton("SON : ON")
         self.match_sound_btn.setToolTip("Active/coupe l'ambiance sonore de la salle")
-        self.match_sound_btn.setStyleSheet("font-size:8pt;font-weight:900;padding:4px 9px;")
+        self.match_sound_btn.setStyleSheet("font-size:7.5pt;font-weight:800;padding:3px 10px;border-radius:7px;")
         self.match_sound_btn.clicked.connect(self._toggle_match_sound)
         top.addWidget(self.match_sound_btn)
-        top.addWidget(self.matchday_meta_label)
         if hasattr(self, "arena_sound") and self.arena_sound is not None:
             self.match_sound_btn.setText("SON : ON" if self.arena_sound.enabled else "SON : MUET")
-
         fl.addLayout(top)
 
-
-
-        matchup = QHBoxLayout(); matchup.setSpacing(12)
+        matchup = QHBoxLayout(); matchup.setSpacing(18)
 
         self.match_home_badge = QLabel(); self.match_home_badge.setFixedSize(66,66); self.match_home_badge.setAlignment(Qt.AlignCenter)
-
         self.match_home_label = QLabel("VOTRE CLUB"); self.match_home_label.setWordWrap(True); self.match_home_label.setAlignment(Qt.AlignCenter); self.match_home_label.setStyleSheet("font-size:10.5pt;font-weight:800;")
-
         home_box = QVBoxLayout(); home_box.setSpacing(2); home_box.addWidget(self.match_home_badge,0,Qt.AlignCenter); home_box.addWidget(self.match_home_label)
+        matchup.addLayout(home_box, 1)
 
-        matchup.addLayout(home_box,2)
-
-
-
-        center = QVBoxLayout(); center.setSpacing(2)
-
-        self.score_label = QLabel("0  —  0"); self.score_label.setAlignment(Qt.AlignCenter); self.score_label.setStyleSheet("font-size:26pt;font-weight:1000;color:#ffffff;letter-spacing:2px;")
-
-        self.clock_label = QLabel("00:00"); self.clock_label.setAlignment(Qt.AlignCenter); self.clock_label.setStyleSheet("font-size:13pt;color:#b4a0ff;font-weight:900;")
-
-        center.addWidget(self.score_label); center.addWidget(self.clock_label)
-
-        matchup.addLayout(center,2)
-
-
+        center = QVBoxLayout(); center.setSpacing(1)
+        self.score_label = QLabel("0  —  0"); self.score_label.setAlignment(Qt.AlignCenter); self.score_label.setStyleSheet("font-size:25pt;font-weight:1000;color:#ffffff;letter-spacing:2px;")
+        self.clock_label = QLabel("00:00"); self.clock_label.setAlignment(Qt.AlignCenter); self.clock_label.setStyleSheet("font-size:12pt;color:#b9a8ff;font-weight:900;")
+        self.match_clock_context = QLabel("Coup d'envoi en attente • calendrier de carrière")
+        self.match_clock_context.setObjectName("Muted"); self.match_clock_context.setAlignment(Qt.AlignCenter)
+        self.match_clock_context.setStyleSheet("font-size:7pt;color:#8296b0;")
+        self.match_progress = QProgressBar(); self.match_progress.setRange(0,2400); self.match_progress.setValue(0); self.match_progress.setTextVisible(False); self.match_progress.setFixedHeight(5); self.match_progress.setFixedWidth(240)
+        center.addWidget(self.score_label)
+        center.addWidget(self.clock_label)
+        center.addWidget(self.match_clock_context)
+        center.addSpacing(3)
+        center.addWidget(self.match_progress, 0, Qt.AlignHCenter)
+        matchup.addLayout(center, 1)
 
         self.match_away_badge = QLabel(); self.match_away_badge.setFixedSize(66,66); self.match_away_badge.setAlignment(Qt.AlignCenter)
-
         self.match_away_label = QLabel("ADVERSAIRE"); self.match_away_label.setWordWrap(True); self.match_away_label.setAlignment(Qt.AlignCenter); self.match_away_label.setStyleSheet("font-size:10.5pt;font-weight:800;")
-
         away_box = QVBoxLayout(); away_box.setSpacing(2); away_box.addWidget(self.match_away_badge,0,Qt.AlignCenter); away_box.addWidget(self.match_away_label)
-
-        matchup.addLayout(away_box,2)
-
+        matchup.addLayout(away_box, 1)
         fl.addLayout(matchup)
 
-
-
-        self.match_progress = QProgressBar(); self.match_progress.setRange(0,2400); self.match_progress.setValue(0); self.match_progress.setTextVisible(False); self.match_progress.setFixedHeight(7)
-
-        fl.addWidget(self.match_progress)
-
         atmo_row = QHBoxLayout(); atmo_row.setSpacing(8)
-
-        self.match_attendance_label = QLabel("SALLE  •  AFFLUENCE —"); self.match_attendance_label.setObjectName("Muted"); self.match_attendance_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#a9bcd4;"); self.match_attendance_label.setMinimumWidth(0); self.match_attendance_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-
-        self.match_momentum_caption = QLabel("DYNAMIQUE"); self.match_momentum_caption.setStyleSheet("font-size:6.8pt;font-weight:900;letter-spacing:.8px;color:#8fa2bf;")
-
+        self.match_attendance_label = QLabel("SALLE  •  AFFLUENCE —"); self.match_attendance_label.setObjectName("Muted"); self.match_attendance_label.setStyleSheet("font-size:7pt;font-weight:700;color:#8fa3bd;"); self.match_attendance_label.setMinimumWidth(0); self.match_attendance_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.match_momentum_caption = QLabel("DYNAMIQUE"); self.match_momentum_caption.setStyleSheet("font-size:6.5pt;font-weight:800;letter-spacing:.8px;color:#788ba5;")
         self.match_momentum_bar = MomentumBar(); self.match_momentum_bar.setFixedWidth(150)
-
-        self.match_sponsor_label = QLabel("PARTENAIRES  •  —"); self.match_sponsor_label.setObjectName("Muted"); self.match_sponsor_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#b9cbe2;"); self.match_sponsor_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter); self.match_sponsor_label.setMinimumWidth(0); self.match_sponsor_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-
-        atmo_row.addWidget(self.match_attendance_label,1); atmo_row.addWidget(self.match_momentum_caption,0); atmo_row.addWidget(self.match_momentum_bar,0); atmo_row.addWidget(self.match_sponsor_label,1)
-
+        self.match_sponsor_label = QLabel("PARTENAIRES  •  —"); self.match_sponsor_label.setObjectName("Muted"); self.match_sponsor_label.setStyleSheet("font-size:7pt;font-weight:700;color:#8fa3bd;"); self.match_sponsor_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter); self.match_sponsor_label.setMinimumWidth(0); self.match_sponsor_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        atmo_row.addWidget(self.match_attendance_label, 1)
+        atmo_row.addWidget(self.match_momentum_caption, 0)
+        atmo_row.addWidget(self.match_momentum_bar, 0)
+        atmo_row.addWidget(self.match_sponsor_label, 1)
         fl.addLayout(atmo_row)
-
-        self.match_clock_context = QLabel("Coup d'envoi en attente • calendrier de carrière"); self.match_clock_context.setObjectName("Muted"); self.match_clock_context.setAlignment(Qt.AlignCenter)
-
-        fl.addWidget(self.match_clock_context)
 
         self.commentary_label = QLabel("Le commentateur attend le coup d'envoi…")
         self.commentary_label.setWordWrap(True)
         self.commentary_label.setAlignment(Qt.AlignCenter)
         self.commentary_label.setStyleSheet(
-            "background:#101a2b;border:1px solid #2b3d58;border-left:3px solid #7fb7e8;"
-            "border-radius:8px;padding:2px 10px;color:#dce8f8;font-size:8.5pt;font-weight:700;")
+            "background:#0d1725;border:1px solid #1f2f47;border-left:3px solid #5d86b8;"
+            "border-radius:7px;padding:3px 10px;color:#ccd9ea;font-size:8.2pt;font-weight:600;")
         fl.addWidget(self.commentary_label)
 
         self.match_video_report=QLabel("")
         self.match_video_report.setObjectName("Muted"); self.match_video_report.setWordWrap(True)
-        self.match_video_report.setStyleSheet("font-size:7pt;color:#a9b8cf;padding:2px 6px;")
+        self.match_video_report.setStyleSheet("font-size:7pt;color:#8fa3bd;padding:1px 4px;")
         self.match_video_report.setVisible(False); fl.addWidget(self.match_video_report)
 
         l.addWidget(fixture)
 
-
-
+        # ---------------------------------------------------------- terrain / bandeau d'action
+        self.match_replay_inset = None
         try:
-
-            from match_pitch2d import LiveMatchBanner, Pitch2DWidget, PossessionBar, MomentumBar, MatchStatBars
-
+            from match_pitch2d import (LiveMatchBanner, Pitch2DWidget, PossessionBar,
+                                       MomentumBar, MatchStatBars, MatchReplayInset)
             try:
-
                 from match_pitch3d import MatchPitchView
-
                 self.match_pitch = MatchPitchView()
-
                 self._match_pitch_has_3d = True
-
             except Exception:
-
                 self.match_pitch = Pitch2DWidget()
-
                 self._match_pitch_has_3d = False
-
             self.match_banner = LiveMatchBanner(pitch=self.match_pitch)
-
             self.poss_bar = PossessionBar()
-
             try:
-
+                self.match_replay_inset = MatchReplayInset(self.match_pitch)
+                self.match_replay_inset.hide()
+            except Exception:
+                self.match_replay_inset = None
+            try:
                 if hasattr(self.match_pitch,"view_mode_changed"):
-
                     self.match_pitch.view_mode_changed.connect(self._on_match_pitch_view_changed)
-
                     self.match_pitch.fallback_occurred.connect(self._on_match_pitch_fallback)
-
             except Exception:
                 pass
-
         except Exception:
-
             self.match_pitch = None
-
             self.match_banner = MatchActionBanner()
-
             self.poss_bar = None
-
             self._match_pitch_has_3d = False
-
         self.match_banner.setVisible(False); l.addWidget(self.match_banner)
 
-
-
         self.goal_overlay = QLabel(w); self.goal_overlay.setAlignment(Qt.AlignCenter)
-
         self.goal_overlay.setWordWrap(True)
-
         self.goal_overlay.setMinimumSize(420, 120)
-
         self.goal_overlay.setMaximumHeight(170)
-
         self.goal_overlay.hide()
-
         self._goal_celebration_timer = None
 
-
-
-        # CONDUITE DU MATCH : barre compacte sur deux rangées (flux+vitesse / coach).
+        # ---------------------------------------------------------- barre de conduite du match
         control_bar=QFrame(); control_bar.setObjectName("Panel")
-        cbv=QVBoxLayout(control_bar); cbv.setContentsMargins(10,4,10,4); cbv.setSpacing(4)
-
-        def _vsep():
-            sep=QFrame(); sep.setFrameShape(QFrame.VLine); sep.setStyleSheet("color:#2b3550;"); sep.setFixedWidth(1)
-            return sep
-
-        def _group_title(text,accent="#8fa2b8"):
-            lab=QLabel(text)
-            lab.setStyleSheet(f"font-size:7pt;font-weight:900;letter-spacing:.8px;color:{accent};")
-            return lab
+        cbv=QVBoxLayout(control_bar); cbv.setContentsMargins(10,6,10,6); cbv.setSpacing(5)
 
         row1=QHBoxLayout(); row1.setSpacing(6)
-        row1.addWidget(_group_title("FLUX DU MATCH","#7de0aa"))
-        self.start_btn = QPushButton("✓  VALIDER"); self.start_btn.setObjectName("Primary"); self.start_btn.setMinimumHeight(34); self.start_btn.setMinimumWidth(96); self.start_btn.setMaximumWidth(142); self.start_btn.setToolTip("Vérifier le cinq de départ avant le coup d'envoi, puis lancer le match."); self.start_btn.clicked.connect(self.start_match)
+        self.start_btn = QPushButton("✓  VALIDER"); self.start_btn.setObjectName("Primary"); self.start_btn.setMinimumHeight(32); self.start_btn.setMinimumWidth(96); self.start_btn.setMaximumWidth(142); self.start_btn.setToolTip("Vérifier le cinq de départ avant le coup d'envoi, puis lancer le match."); self.start_btn.clicked.connect(self.start_match)
         try:
             from match_pitch2d import MatchPlayButton
             self.auto_btn = MatchPlayButton("▶  REPRENDRE")
         except Exception:
             self.auto_btn = QPushButton("▶  REPRENDRE")
-        self.auto_btn.setMinimumHeight(34); self.auto_btn.setToolTip("Pause / reprise du direct (à la mi-temps : lance la seconde période)."); self.auto_btn.clicked.connect(self.toggle_auto); self.auto_btn.setEnabled(False); self.auto_btn.setMinimumWidth(110); self.auto_btn.setMaximumWidth(156)
-        self.next_btn = QPushButton("+ 20 s"); self.next_btn.setMinimumHeight(34); self.next_btn.setToolTip("Met en pause puis simule une séquence de 20 secondes."); self.next_btn.clicked.connect(self.step_match_minute); self.next_btn.setEnabled(False); self.next_btn.setMaximumWidth(66)
-        self.finish_match_btn=QPushButton("FINIR"); self.finish_match_btn.setObjectName("Primary"); self.finish_match_btn.setMinimumHeight(34); self.finish_match_btn.setToolTip("Simule instantanément le temps restant et ouvre le rapport final."); self.finish_match_btn.clicked.connect(self.finish_match_now); self.finish_match_btn.setEnabled(False); self.finish_match_btn.setMaximumWidth(70)
-        self.match_report_btn = QPushButton("RAPPORT →"); self.match_report_btn.setMinimumHeight(34); self.match_report_btn.setMaximumWidth(108); self.match_report_btn.setVisible(False); self.match_report_btn.clicked.connect(self.reopen_last_match_report)
+        self.auto_btn.setMinimumHeight(32); self.auto_btn.setToolTip("Pause / reprise du direct (à la mi-temps : lance la seconde période)."); self.auto_btn.clicked.connect(self.toggle_auto); self.auto_btn.setEnabled(False); self.auto_btn.setMinimumWidth(110); self.auto_btn.setMaximumWidth(156)
+        self.next_btn = QPushButton("+ 20 s"); self.next_btn.setMinimumHeight(32); self.next_btn.setToolTip("Met en pause puis simule une séquence de 20 secondes."); self.next_btn.clicked.connect(self.step_match_minute); self.next_btn.setEnabled(False); self.next_btn.setMaximumWidth(66)
+        self.finish_match_btn=QPushButton("FINIR"); self.finish_match_btn.setObjectName("Primary"); self.finish_match_btn.setMinimumHeight(32); self.finish_match_btn.setToolTip("Simule instantanément le temps restant et ouvre le rapport final."); self.finish_match_btn.clicked.connect(self.finish_match_now); self.finish_match_btn.setEnabled(False); self.finish_match_btn.setMaximumWidth(70)
+        self.match_report_btn = QPushButton("RAPPORT →"); self.match_report_btn.setMinimumHeight(32); self.match_report_btn.setMaximumWidth(108); self.match_report_btn.setVisible(False); self.match_report_btn.clicked.connect(self.reopen_last_match_report)
         for _btn in (self.start_btn,self.auto_btn,self.next_btn,self.finish_match_btn,self.match_report_btn):
             row1.addWidget(_btn)
-        row1.addWidget(_vsep())
-        row1.addWidget(_group_title("VITESSE","#c4b5fd"))
+        row1.addStretch(1)
+        self.match_key_moments_check = QCheckBox("MOMENTS CLÉS")
+        self.match_key_moments_check.setToolTip("Coche pour ne voir que les actions chaudes et les buts : le chrono accélère entre les temps forts et ralentit automatiquement sur les occasions.")
+        self.match_key_moments_check.setChecked(bool((getattr(self, "game_options", None) or {}).get("match_key_moments", False)))
+        self.match_key_moments_check.setText("✓  MOMENTS CLÉS" if self.match_key_moments_check.isChecked() else "MOMENTS CLÉS")
+        self.match_key_moments_check.setStyleSheet(
+            "QCheckBox{color:#9fb0c8;font-size:7.5pt;font-weight:800;spacing:6px;background:transparent;}"
+            "QCheckBox:hover{color:#d8e4f5;}"
+            "QCheckBox:checked{color:#d6c8ff;}"
+            "QCheckBox::indicator{width:14px;height:14px;border:1px solid #30435a;border-radius:4px;background:#111a27;}"
+            "QCheckBox::indicator:hover{border-color:#5f78a0;}"
+            "QCheckBox::indicator:checked{background:#6f5bc4;border:1px solid #a78bfa;}")
+        self.match_key_moments_check.toggled.connect(self._on_match_key_moments_toggled)
+        row1.addWidget(self.match_key_moments_check)
+        row1.addSpacing(4)
         self.match_speed_slider=QSlider(Qt.Horizontal); self.match_speed_slider.setRange(1,8); self.match_speed_slider.setValue(1); self.match_speed_slider.setVisible(False); self.match_speed_slider.setEnabled(False)
         self.match_speed_buttons=QButtonGroup(self); self.match_speed_buttons.setExclusive(True)
-        for _v in range(1,9):
-            _b=QToolButton(); _b.setText("%d\u00d7"%_v); _b.setCheckable(True); _b.setChecked(_v==1); _b.setEnabled(False); _b.setObjectName("SegSpeed"); _b.setFixedWidth(31)
-            _b.setStyleSheet("QToolButton{background:#141a29;color:#aab6cf;border:1px solid #2b3550;border-radius:7px;padding:4px 4px;font-weight:900;font-size:8.5pt;}"
-                             "QToolButton:hover{border-color:#7a5cf0;color:#d8ccff;}"
-                             "QToolButton:checked{background:#3a2a6e;color:#cdb8ff;border-color:#9d7ff0;}"
-                             "QToolButton:disabled{color:#54607a;border-color:#232a3d;background:#10141f;}")
+        self._match_speed_values = (1, 2, 4, 8)
+        for _v in self._match_speed_values:
+            _b=QToolButton(); _b.setText("%d\u00d7"%_v); _b.setToolTip("Vitesse du match : ×%d"%_v); _b.setCheckable(True); _b.setChecked(_v==1); _b.setEnabled(False); _b.setObjectName("SegSpeed"); _b.setFixedWidth(34)
+            _b.setToolTip(f"Vitesse du direct : {_v}×")
+            _b.setStyleSheet("QToolButton{background:#111a27;color:#8fa0b8;border:1px solid #26344a;border-radius:6px;padding:3px 2px;font-weight:800;font-size:8pt;}"
+                             "QToolButton:hover{border-color:#5f78a0;color:#d8e4f5;}"
+                             "QToolButton:checked{background:#2b2558;color:#d6c8ff;border-color:#6f5bc4;}"
+                             "QToolButton:disabled{color:#4c586e;border-color:#1e2637;background:#0e141f;}")
             _b.clicked.connect(lambda checked=False,v=_v: self._set_match_speed(v))
             self.match_speed_buttons.addButton(_b,_v); row1.addWidget(_b)
-        self.match_speed_label=QLabel("1×  •  TEMPS RÉEL"); self.match_speed_label.setMinimumWidth(84); self.match_speed_label.setStyleSheet("font-size:8pt;font-weight:900;color:#cdb8ff;")
+        self.match_speed_label=QLabel("1×  •  TEMPS RÉEL"); self.match_speed_label.setMinimumWidth(96); self.match_speed_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#8fa0b8;")
         self.match_speed_slider.valueChanged.connect(self.update_simulation_speed)
         row1.addWidget(self.match_speed_label)
-        row1.addStretch(1)
         cbv.addLayout(row1)
 
         row2=QHBoxLayout(); row2.setSpacing(6)
-        row2.addWidget(_group_title("COACH","#cdb8ff"))
-        self.coach_instruction_combo=QComboBox(); self.coach_instruction_combo.addItem("Pressing haut (5 min)","pressing"); self.coach_instruction_combo.addItem("Bloc bas & contre (5 min)","counter"); self.coach_instruction_combo.addItem("Conserver le ballon (5 min)","possession"); self.coach_instruction_combo.addItem("Attaquer les ailes (5 min)","wings"); self.coach_instruction_combo.addItem("Gardien volant (5 min)","powerplay"); self.coach_instruction_combo.setMinimumWidth(214); self.coach_instruction_combo.setMaximumWidth(236); self.coach_instruction_combo.setEnabled(False)
-        self.coach_instruction_btn=QPushButton("OK"); self.coach_instruction_btn.setObjectName("TileButton"); self.coach_instruction_btn.setMaximumWidth(48); self.coach_instruction_btn.setToolTip("Appliquer la consigne au direct."); self.coach_instruction_btn.clicked.connect(lambda:self.apply_match_instruction()); self.coach_instruction_btn.setEnabled(False)
-        self.coach_sub_btn=QPushButton("REMPLACER"); self.coach_sub_btn.setMaximumWidth(106); self.coach_sub_btn.setToolTip("Ouvrir le remplacement en direct."); self.coach_sub_btn.clicked.connect(lambda:self.open_live_substitution_dialog()); self.coach_sub_btn.setEnabled(False)
-        self.coach_status_label=QLabel("COACH PRÊT"); self.coach_status_label.setObjectName("Muted"); self.coach_status_label.setWordWrap(True); self.coach_status_label.setMaximumWidth(300); self.coach_status_label.setStyleSheet("font-size:8pt;font-weight:800;color:#8fa4bf;")
-        self.match_live_tactic_label = QLabel("PLAN  •  —"); self.match_live_tactic_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#8fa4bf;"); self.match_live_tactic_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter); self.match_live_tactic_label.setMinimumWidth(0)
+        self.coach_instruction_combo=QComboBox(); self.coach_instruction_combo.addItem("Pressing haut (5 min)","pressing"); self.coach_instruction_combo.addItem("Bloc bas & contre (5 min)","counter"); self.coach_instruction_combo.addItem("Conserver le ballon (5 min)","possession"); self.coach_instruction_combo.addItem("Attaquer les ailes (5 min)","wings"); self.coach_instruction_combo.addItem("Gardien volant (5 min)","powerplay"); self.coach_instruction_combo.setMinimumWidth(214); self.coach_instruction_combo.setMaximumWidth(224); self.coach_instruction_combo.setEnabled(False)
+        self.coach_instruction_combo.setToolTip("Consigne du direct (5 min). La choisir dans la liste l'applique immédiatement ; APPLIQUER reste disponible au clavier.")
+        self.coach_instruction_combo.activated.connect(lambda _i: self.apply_match_instruction())
+        self.coach_instruction_btn=QPushButton("APPLIQUER"); self.coach_instruction_btn.setObjectName("TileButton"); self.coach_instruction_btn.setMinimumWidth(92); self.coach_instruction_btn.setToolTip("Appliquer la consigne au direct (immédiat sur le terrain)."); self.coach_instruction_btn.clicked.connect(lambda:self.apply_match_instruction()); self.coach_instruction_btn.setEnabled(False)
+        self.coach_sub_btn=QPushButton("REMPLACER"); self.coach_sub_btn.setMaximumWidth(128); self.coach_sub_btn.setToolTip("Remplacements rapides : suggestion en un clic ou choix manuel."); self.coach_sub_btn.clicked.connect(lambda:self.open_live_substitution_menu()); self.coach_sub_btn.setEnabled(False)
+        self.coach_status_label=QLabel("COACH PRÊT"); self.coach_status_label.setObjectName("Muted"); self.coach_status_label.setWordWrap(True); self.coach_status_label.setMaximumWidth(360); self.coach_status_label.setStyleSheet("font-size:7.5pt;font-weight:700;color:#8fa0b8;")
+        self.match_live_tactic_label = QLabel("PLAN  •  —"); self.match_live_tactic_label.setStyleSheet("font-size:7.5pt;font-weight:700;color:#8fa0b8;"); self.match_live_tactic_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter); self.match_live_tactic_label.setMinimumWidth(0)
         row2.addWidget(self.coach_instruction_combo); row2.addWidget(self.coach_instruction_btn); row2.addWidget(self.coach_sub_btn); row2.addWidget(self.coach_status_label); row2.addStretch(1); row2.addWidget(self.match_live_tactic_label)
         cbv.addLayout(row2)
         l.addWidget(control_bar)
 
-
-
-        # Corps du direct : terrain 2D a gauche ; fil / equipes / stats a droite.
-
+        # ---------------------------------------------------------- corps du direct
         splitter = CompactMatchSplitter(Qt.Horizontal); splitter.setChildrenCollapsible(False)
+        splitter.setMinimumHeight(330)
 
-        pitch_panel = QFrame(); pitch_panel.setObjectName("Panel"); pp = QVBoxLayout(pitch_panel); pp.setContentsMargins(8,8,8,8); pp.setSpacing(4)
-
+        pitch_panel = QFrame(); pitch_panel.setObjectName("Panel"); pp = QVBoxLayout(pitch_panel); pp.setContentsMargins(8,7,8,8); pp.setSpacing(4)
         pitch_head=QHBoxLayout(); pitch_head.setSpacing(6)
         pitch_caption=QLabel("TERRAIN  •  VUE DU DIRECT"); pitch_caption.setObjectName("SectionTitle")
         pitch_head.addWidget(pitch_caption); pitch_head.addStretch()
-        self.match_view_combo=QComboBox(); self.match_view_combo.setMinimumHeight(26); self.match_view_combo.setFixedWidth(124)
+        self.match_view_combo=QComboBox(); self.match_view_combo.setMinimumHeight(26); self.match_view_combo.setFixedWidth(110)
         self.match_view_combo.addItem("TEXTE","text"); self.match_view_combo.addItem("2D","2d"); self.match_view_combo.addItem("3D","3d")
         self.match_view_combo.setToolTip("Affichage du match : texte, terrain 2D ou salle 3D.")
         self.match_view_combo.currentIndexChanged.connect(lambda _i: self._change_match_view_mode())
@@ -19905,97 +21410,99 @@ class MainWindow(QMainWindow):
         self.match_camera_btn=QPushButton("CAMÉRA : TACTIQUE")
         self.match_camera_btn.setToolTip("Changer de caméra 3D : tactique, bord de salle ou derrière le but.")
         self.match_camera_btn.setMinimumHeight(26)
-        self.match_camera_btn.setStyleSheet("font-size:8pt;font-weight:900;padding:3px 9px;")
+        self.match_camera_btn.setStyleSheet("font-size:7.5pt;font-weight:800;padding:3px 9px;")
         self.match_camera_btn.clicked.connect(self._cycle_match_camera)
         pitch_head.addWidget(self.match_camera_btn)
+        self.match_replay_btn=QPushButton("↻ REPLAY")
+        self.match_replay_btn.setToolTip("Rejouer le dernier temps fort en ralenti (but, occasion, carton).")
+        self.match_replay_btn.setMinimumHeight(26)
+        self.match_replay_btn.setStyleSheet("font-size:7.5pt;font-weight:800;padding:3px 9px;")
+        self.match_replay_btn.clicked.connect(self._replay_last_highlight)
+        self.match_replay_btn.setVisible(False)
+        pitch_head.addWidget(self.match_replay_btn)
         pp.addLayout(pitch_head)
         self.pitch_caption=pitch_caption
         self.pitch_panel=pitch_panel
 
-        if self.poss_bar is not None:
-
-            pp.addWidget(self.poss_bar)
-
         if self.match_pitch is not None:
-
             pp.addWidget(self.match_pitch,1)
-
         else:
-
             pitch_fallback=QLabel("Terrain 2D indisponible (module manquant)."); pitch_fallback.setObjectName("Muted"); pp.addWidget(pitch_fallback,1)
 
-        right_panel = QFrame(); right_panel.setObjectName("Panel"); right_panel.setMinimumWidth(330); rc = QVBoxLayout(right_panel); rc.setContentsMargins(10,10,10,10); rc.setSpacing(6)
+        right_panel = QFrame(); right_panel.setObjectName("Panel"); right_panel.setMinimumWidth(330); rc = QVBoxLayout(right_panel); rc.setContentsMargins(10,8,10,8); rc.setSpacing(6)
+
+        _log_style = ("QTextEdit{background:#0d1623;border:1px solid #22314a;border-radius:8px;"
+                      "padding:5px;color:#d6e2f2;font-size:8.5pt;}"
+                      "QTextEdit:focus{border-color:#445f85;}")
 
         self.live_tab_box=ResponsiveTabWidget(); self.live_tab_box.setDocumentMode(True)
-
-        self.event_log = QTextEdit(); self.event_log.setReadOnly(True); self.event_log.setPlaceholderText("Les événements du match apparaîtront ici.")
-
+        self.event_log = QTextEdit(); self.event_log.setReadOnly(True); self.event_log.setPlaceholderText("Les événements du match apparaîtront ici."); self.event_log.setStyleSheet(_log_style)
         self.live_tab_box.addTab(self.event_log,"FIL DU MATCH")
-
         self.commentary_log = QTextEdit(); self.commentary_log.setReadOnly(True)
-        self.commentary_log.setPlaceholderText("Le commentaire live apparaîtra ici.")
+        self.commentary_log.setPlaceholderText("Le commentaire live apparaîtra ici."); self.commentary_log.setStyleSheet(_log_style)
         self.live_tab_box.addTab(self.commentary_log,"COMMENTAIRE")
 
         teams_page=QWidget(); teams_l=QVBoxLayout(teams_page); teams_l.setContentsMargins(2,6,2,0); teams_l.setSpacing(4)
-
         self.live_lineup_widget = QWidget(); self.live_lineup_widget.hide()
-
         self.live_lineup_layout = QHBoxLayout(self.live_lineup_widget)
-
         self.live_lineup_label = QLabel("Composition à confirmer"); self.live_lineup_label.hide()
-
         self.live_bench_label = QLabel("Banc : —"); self.live_bench_label.hide()
-
         self.live_teams_tabs = ResponsiveTabWidget(); self.live_teams_tabs.setDocumentMode(True)
-
         self.live_team_lists = {"own": QListWidget(), "opponent": QListWidget()}
-
         for key,title in (("own","MON ÉQUIPE"),("opponent","ADVERSAIRE")):
-
             lst=self.live_team_lists[key]; lst.setObjectName("ClubStandings"); lst.setSpacing(4); lst.setSelectionMode(QAbstractItemView.NoSelection); lst.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); lst.setWordWrap(True)
-
             self.live_teams_tabs.addTab(lst,title)
-
         teams_l.addWidget(self.live_teams_tabs,1)
-
-        self.live_tab_box.addTab(teams_page,"ÉQUIPES EN DIRECT")
+        self.live_tab_box.addTab(teams_page,"ÉQUIPES")
 
         rc.addWidget(self.live_tab_box,1)
 
-        stats_title=QLabel("STATISTIQUES  •  MATCH EN DIRECT"); stats_title.setObjectName("SectionTitle"); rc.addWidget(stats_title)
+        # Actions du bord du terrain : cris courts du coach (effet immédiat +
+        # modificateurs 3-4 min, puis temps de repos) — distincts des
+        # consignes tactiques de 5 min ci-dessus, ils se cumulent avec elles.
+        shout_title=QLabel("BORD DU TERRAIN  •  CRIS DU COACH"); shout_title.setStyleSheet("font-size:7pt;font-weight:900;letter-spacing:1.2px;color:#7f93ad;")
+        rc.addWidget(shout_title)
+        shout_row=QHBoxLayout(); shout_row.setSpacing(5)
+        self.shout_buttons={}
+        for _sh in TOUCHLINE_SHOUTS:
+            _b=QPushButton(str(_sh.get("short") or _sh["label"]))
+            _b.setMinimumHeight(30); _b.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
+            _b.setStyleSheet("font-size:7.5pt;font-weight:800;padding:3px 2px;")
+            _b.setToolTip(f"{_sh['label']} — {_sh['effect']} • repos {_sh['cooldown']} min")
+            _b.clicked.connect(lambda checked=False,k=_sh["key"]: self.apply_touchline_shout(k))
+            _b.setEnabled(False)
+            shout_row.addWidget(_b,1); self.shout_buttons[_sh["key"]]=_b
+        rc.addLayout(shout_row)
+        self.shout_status_label=QLabel(""); self.shout_status_label.setObjectName("Muted")
+        self.shout_status_label.setStyleSheet("font-size:7.5pt;font-weight:700;color:#8fa0b8;")
+        rc.addWidget(self.shout_status_label)
 
+        stats_title=QLabel("STATISTIQUES"); stats_title.setStyleSheet("font-size:7pt;font-weight:900;letter-spacing:1.2px;color:#7f93ad;")
+        rc.addWidget(stats_title)
+        if self.poss_bar is not None:
+            # Barre de possession live (couleurs des deux clubs, mise à jour
+            # à chaque tick) : la possession se lit d'un coup d'œil, pas qu'en chiffres.
+            rc.addWidget(self.poss_bar)
         self.stats_labels = {}
-
-        # 4 statistiques clés en barres comparées + 4 compteurs compacts
-        self.match_stat_bars = MatchStatBars(); self.match_stat_bars.setObjectName("MatchStatBars"); rc.addWidget(self.match_stat_bars)
-
-        stats_grid=QGridLayout(); stats_grid.setSpacing(5)
-
-        for index,(key,label) in enumerate([("shots","Tirs"),("target","Tirs cadrés"),("passes","Passes réussies"),("interceptions","Interceptions"),("corners","Corners"),("possession","Possession"),("fouls","Fautes"),("cards","Cartons J/R")]):
-
-            v = QLabel("0 — 0"); v.setAlignment(Qt.AlignCenter); v.setStyleSheet("font-size:10.5pt;font-weight:1000;color:#eef2fa;")
-
+        self.match_stat_bars = MatchStatBars(); self.match_stat_bars.setObjectName("MatchStatBars"); self.match_stat_bars.setFixedHeight(68); rc.addWidget(self.match_stat_bars)
+        stats_grid=QGridLayout(); stats_grid.setSpacing(6)
+        for index,(key,label) in enumerate([("shots","Tirs"),("target","Tirs cadrés"),("passes","Passes réussies"),("interceptions","Interceptions"),("corners","Corners"),("possession","Possession"),("fouls","Fautes"),("cards","Cartons")]):
+            v = QLabel("0 — 0"); v.setAlignment(Qt.AlignCenter); v.setStyleSheet("font-size:9.5pt;font-weight:900;color:#eaf1fb;")
             self.stats_labels[key]=v
-
             if key in ("corners","possession","fouls","cards"):
-                tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(6,4,6,4); tl.setSpacing(0)
-                cap=QLabel(label.upper()); cap.setAlignment(Qt.AlignCenter); cap.setStyleSheet("font-size:6.4pt;font-weight:900;letter-spacing:.6px;color:#9bacbf;")
+                tile=QFrame(); tile.setStyleSheet("QFrame{background:#0f1a2a;border:1px solid #22324a;border-radius:7px;}")
+                tl=QVBoxLayout(tile); tl.setContentsMargins(6,3,6,3); tl.setSpacing(0)
+                cap=QLabel(label.upper()); cap.setAlignment(Qt.AlignCenter); cap.setStyleSheet("font-size:6pt;font-weight:900;color:#8498b2;")
                 tl.addWidget(cap); tl.addWidget(v)
                 stats_grid.addWidget(tile,(index-4)//4,(index-4)%4)
-
         rc.addLayout(stats_grid)
 
         splitter.addWidget(pitch_panel); splitter.addWidget(right_panel)
-
         splitter.setStretchFactor(0,1); splitter.setStretchFactor(1,0)
-
         splitter.setSizes([900,400])
-
         l.addWidget(splitter,1)
 
         return w
-
-
 
     def _calendar(self):
 
@@ -21395,7 +22902,9 @@ class MainWindow(QMainWindow):
 
             except Exception: continue
 
-            chip_date=d.strftime("%a %d %b").replace(".","")
+            _jours=("lun.","mar.","mer.","jeu.","ven.","sam.","dim.")
+            _mois=("janv.","févr.","mars","avr.","mai","juin","juil.","août","sept.","oct.","nov.","déc.")
+            chip_date=f"{_jours[d.weekday()]} {d.day} {_mois[d.month-1]}"
 
             chip=QPushButton(f"🗓 {chip_date}".replace("É","É"))
 
@@ -22162,6 +23671,11 @@ class MainWindow(QMainWindow):
         self.training_save_btn=QPushButton("ENREGISTRER"); self.training_save_btn.setObjectName("Primary")
         self.training_save_btn.setMinimumHeight(34); self.training_save_btn.clicked.connect(self.save_training_plan)
         actions.addWidget(self.training_save_btn)
+        self.training_templates_btn=QPushButton("SEMAINES TYPES")
+        self.training_templates_btn.setMinimumHeight(34)
+        self.training_templates_btn.setToolTip("Enregistrer la semaine affichée comme semaine type ou appliquer un modèle personnel.")
+        self.training_templates_btn.clicked.connect(self.open_training_week_templates_dialog)
+        actions.addWidget(self.training_templates_btn)
         hv.addLayout(actions)
         group_layout.addWidget(hero)
 
@@ -22186,7 +23700,7 @@ class MainWindow(QMainWindow):
 
         _prep_card,self.training_prep_name,self.training_prep_effect=context_card("PRÉPARATEUR PHYSIQUE","#dce7f4","#8d83a8")
         self.training_trainer_btn=QPushButton("STAFF"); self.training_trainer_btn.setObjectName("TileButton")
-        self.training_trainer_btn.setMaximumHeight(26); self.training_trainer_btn.setMaximumWidth(100)
+        self.training_trainer_btn.setMinimumWidth(106); self.training_trainer_btn.setMaximumWidth(118); self.training_trainer_btn.setMinimumHeight(30); self.training_trainer_btn.setMaximumHeight(32); self.training_trainer_btn.setStyleSheet("text-align:center;padding:4px 10px;")
         self.training_trainer_btn.clicked.connect(lambda:self.show_page(10))
         _match_card,self.training_next_match,self.training_next_match_detail=context_card("PROCHAIN MATCH","#c3d4e8","#d9b46a")
         _load_card,self.training_kpi_load,self.training_kpi_gain=context_card("CHARGE DE LA SEMAINE","#d9c08a","#d9c08a")
@@ -22224,12 +23738,7 @@ class MainWindow(QMainWindow):
 
         # ---------------- ONGLETS ----------------
         self.training_tabs=ResponsiveTabWidget(); self.training_tabs.setDocumentMode(True)
-        self.training_tabs.setStyleSheet(
-            "QTabWidget::pane{border:0;background:transparent;margin-top:6px;}"
-            "QTabBar::tab{background:#101b2a;border:1px solid #26374d;border-radius:8px;"
-            "color:#9fb0c6;font-size:8pt;font-weight:900;letter-spacing:.6px;padding:6px 18px;margin-right:6px;}"
-            "QTabBar::tab:selected{background:#1b3045;border-color:#4f6c8b;color:#edf5fc;}"
-            "QTabBar::tab:hover{color:#eaf2fb;border-color:#3d5a7a;}")
+        # Onglets Entraînement : style global (STYLE) — cohérence avec toutes les pages.
         self.training_tabs.currentChanged.connect(self._training_tab_changed)
         l.addWidget(self.training_tabs,1)
 
@@ -22355,8 +23864,10 @@ class MainWindow(QMainWindow):
         self.training_indiv_cap=_stat_chip("— PLAFOND","#e0a07a")
         self.training_indiv_gain=_stat_chip("30 J : +0 PT","#d9b46a")
         self.training_indiv_eta=_stat_chip("TEMPS MOYEN : —","#8fb7d9")
+        self.training_indiv_alert=_stat_chip("ALERTES : 0","#8fc4a8")
+        self.training_indiv_alert.setToolTip("Joueurs en alerte fatigue, surcharge ou blessure cette semaine.")
         for _chip in (self.training_indiv_count,self.training_indiv_manual,self.training_indiv_auto,
-                      self.training_indiv_cap,self.training_indiv_gain,self.training_indiv_eta):
+                      self.training_indiv_cap,self.training_indiv_gain,self.training_indiv_eta,self.training_indiv_alert):
             bottom.addWidget(_chip)
         bottom.addStretch(1)
         ib.addLayout(bottom)
@@ -22454,6 +23965,271 @@ class MainWindow(QMainWindow):
 
 
 
+    def _facility_impact_details(self,key,level,reputation=30):
+        """Impact sportif et recettes lisibles pour un chantier."""
+        lv=max(0,int(level or 0)); rep=max(0,int(reputation or 30))
+        def cap(l):
+            try: return int(facility_capacity(l,rep))
+            except Exception: return 2400+(l-1)*1500
+        if key=="arena_level":
+            nx=max(1,lv+1); cur=max(1,lv)
+            return f"Sportif : capacité {cap(cur)} → {cap(nx)} places • Recettes : billetterie et affluence en hausse."
+        if key=="lighting_level":
+            cur=max(1,lv); nx=min(8,cur+1)
+            return f"Sportif : affluence +{1.2*cur:.1f} % → +{1.2*nx:.1f} % • Recettes : diffusion nocturne dès le niv. 2."
+        if key=="parking_level":
+            cur=max(1,lv); nx=min(8,cur+1)
+            return f"Sportif : accueil des supporters amélioré ({cur} → {nx} niveaux) • Recettes : stationnement chaque match."
+        if key=="medical_level":
+            cur=max(1,lv); nx=min(8,cur+1)
+            return f"Sportif : risque de blessure −{0.1*cur:.1f} % → −{0.1*nx:.1f} % • soins +{5*cur} % → +{5*nx} %."
+        if key=="youth_level":
+            cur=max(1,lv); nx=min(8,cur+1)
+            return f"Sportif : qualité d'atelier +{2*cur} → +{2*nx} • progression jeunes +{round(5.5*max(0,cur-1),1):g} % → +{round(5.5*max(0,nx-1),1):g} %."
+        if key=="marketing_level":
+            cur=max(1,lv); nx=min(8,cur+1)
+            return f"Sportif : attractivité +{1.8*cur:.1f} % → +{1.8*nx:.1f} % • Recettes : affluence, sponsors et réputation."
+        if key=="video_level":
+            cur=max(1,lv); nx=min(3,cur+1)
+            return f"Sportif : connaissance tactique +{2*cur} % → +{2*nx} % • rapport adverse plus précis."
+        if key=="volunteer_level":
+            cur=max(1,lv); nx=min(3,cur+1)
+            return f"Recettes : frais de match −{8*cur} % → −{8*nx} % • Sportif : accueil et logistique plus fluides."
+        if key=="restaurant_level":
+            cur=max(1,lv); nx=min(3,cur+1)
+            return f"Recettes : restaurant +{120*cur} € → +{120*nx} € par spectateur présent."
+        if key=="has_bar": return "Recettes : débit et restauration à la mi-temps (+ recette par spectateur)."
+        if key=="has_vip": return "Recettes : loges premium et hospitalité • prestige du club."
+        if key=="has_shop": return "Recettes : ventes de produits les jours de match • base de la boutique en ligne."
+        if key=="has_rental_courts": return "Recettes : loyers hebdomadaires des terrains (clubs et entreprises)."
+        if key=="has_events_hall": return "Recettes : loyers hebdomadaires et événements de la salle (galas, séminaires)."
+        if key=="has_fan_zone": return "Recettes : buvette extérieure et animations les jours de match."
+        return ""
+
+    def _facility_upgrade_catalog(self,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            facility=conn.execute("SELECT * FROM facility WHERE id=1").fetchone()
+            club=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+            rep=int(club["reputation"] or 30) if club else 30
+            try: acad=academy_unlocked(conn)
+            except Exception: acad=False
+            items=[]
+            labels=(("arena_level","Tribunes & capacité",8),("medical_level","Pôle médical",8),
+                    ("youth_level","Centre de formation",8),("marketing_level","Marketing",8),
+                    ("lighting_level","Éclairage & diffusion",8),("parking_level","Parking & accès",8),
+                    ("video_level","Laboratoire vidéo",3),("volunteer_level","Centre des bénévoles",3),
+                    ("restaurant_level","Restaurant & food truck",3))
+            for key,label,maxl in labels:
+                default=0 if key in ("video_level","volunteer_level","restaurant_level") else 1
+                level=int(facility[key] or default) if key in facility.keys() else default
+                done=level>=maxl
+                item={"key":key,"label":label,"label_full":f"{label} niv. {level+1}" if not done else label,
+                      "level":level,"max_level":maxl,"target_level":min(maxl,level+1),"done":done,
+                      "cost":0,"duration":0,"locked":False,"effect":self._facility_impact_details(key,level,rep)}
+                if key=="youth_level" and not acad:
+                    item["locked"]=True; item["lock_reason"]="Ouvre d'abord le campus (Centre de formation)."
+                if not done:
+                    cost,dur=self.facility_upgrade_terms(key,level)
+                    item["cost"]=int(cost); item["duration"]=int(dur)
+                items.append(item)
+            extras=(("has_bar","Bar supporters",90000,14),("has_vip","Loge VIP",180000,60),
+                    ("has_shop","Boutique club",120000,18),("has_rental_courts","Terrains locatifs",95000,110),
+                    ("has_events_hall","Salle d'événements",140000,140),("has_fan_zone","Fan Zone",75000,24))
+            for key,label,base_cost,base_dur in extras:
+                owned=bool(facility[key]) if key in facility.keys() else False
+                cost,dur=self._architect_terms(base_cost,base_dur)
+                items.append({"key":key,"label":label,"label_full":label,"level":1 if owned else 0,
+                              "max_level":1,"target_level":1,"done":owned,"cost":int(cost),"duration":int(dur),
+                              "locked":False,"effect":self._facility_impact_details(key,0,rep)})
+            return items
+        except Exception as exc:
+            self.log_error("facility_upgrade_catalog",exc); return []
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    def facility_plan_items(self,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            row=conn.execute("SELECT value FROM meta WHERE key='facility_plan'").fetchone()
+            return economy_plus.parse_facility_plan(row["value"] if row else "")
+        except Exception:
+            return []
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    def _save_facility_plan(self,items):
+        conn=db()
+        try:
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('facility_plan',?)",
+                         (economy_plus.dump_facility_plan(items),))
+            conn.commit()
+        finally:
+            conn.close()
+        self._refresh_facility_plan_button()
+
+    def _refresh_facility_plan_button(self):
+        if not hasattr(self,"facility_plan_btn"): return
+        try:
+            count=len(self.facility_plan_items())
+            self.facility_plan_btn.setText(f"PLAN • {count}")
+            self.facility_plan_btn.setToolTip(f"Plan des chantiers : {count} chantier(s) planifié(s). Priorités, lancement automatique et impact sportif.")
+        except Exception:
+            pass
+
+    def add_facility_plan_item(self,key):
+        catalog={item["key"]:item for item in self._facility_upgrade_catalog()}
+        item=catalog.get(key)
+        if item is None:
+            self.show_game_message("Plan des chantiers","Chantier inconnu.","warning"); return False
+        if item.get("done"):
+            self.show_game_message("Plan des chantiers",f"{item['label']} est déjà au niveau maximal.","info"); return False
+        if item.get("locked"):
+            self.show_game_message("Plan des chantiers",item.get("lock_reason") or "Chantier verrouillé.","warning"); return False
+        current=self.facility_plan_items()
+        updated,added=economy_plus.facility_plan_add(current,key,item["label_full"],item["target_level"])
+        if added is None:
+            self.show_game_message("Plan des chantiers",f"Limite de {economy_plus.FACILITY_PLAN_LIMIT} chantiers planifiés atteinte.","warning"); return False
+        if not added:
+            self.show_game_message("Plan des chantiers",f"{item['label']} est déjà dans le plan.","info"); return False
+        self._save_facility_plan(updated)
+        return True
+
+    def move_facility_plan_item(self,index,delta):
+        current=self.facility_plan_items()
+        updated=economy_plus.facility_plan_move(current,index,delta)
+        if updated!=current:
+            self._save_facility_plan(updated); return True
+        return False
+
+    def remove_facility_plan_item(self,index):
+        current=self.facility_plan_items()
+        updated=economy_plus.facility_plan_remove(current,index)
+        if updated!=current:
+            self._save_facility_plan(updated); return True
+        return False
+
+    def _build_facility_plan_dialog(self):
+        dlg=QDialog(self); dlg.setWindowTitle("Plan des chantiers"); dlg.setMinimumWidth(660)
+        dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
+        lay=QVBoxLayout(dlg); lay.setContentsMargins(16,14,16,14); lay.setSpacing(8)
+        title=QLabel("PLAN DES CHANTIERS"); title.setStyleSheet("font-size:11pt;font-weight:1000;letter-spacing:.8px;color:#eef4fb;")
+        lay.addWidget(title)
+        info=QLabel("Classe les chantiers par priorité : le premier est lancé automatiquement dès qu'une place et le budget sont disponibles.")
+        info.setObjectName("Muted"); info.setWordWrap(True); info.setMinimumWidth(0); lay.addWidget(info)
+        add_row=QHBoxLayout(); add_row.setSpacing(6)
+        dlg.add_combo=QComboBox(); dlg.add_combo.setMinimumHeight(28)
+        dlg.add_btn=QPushButton("AJOUTER AU PLAN"); dlg.add_btn.setMinimumHeight(28)
+        add_row.addWidget(dlg.add_combo,1); add_row.addWidget(dlg.add_btn); lay.addLayout(add_row)
+        dlg.plan_holder=QWidget(); dlg.plan_layout=QVBoxLayout(dlg.plan_holder)
+        dlg.plan_layout.setContentsMargins(0,0,0,0); dlg.plan_layout.setSpacing(6); lay.addWidget(dlg.plan_holder)
+        dlg.plan_empty=QLabel("Aucun chantier planifié. Choisis un chantier ci-dessus puis AJOUTER AU PLAN.")
+        dlg.plan_empty.setObjectName("Muted"); dlg.plan_empty.setWordWrap(True); lay.addWidget(dlg.plan_empty)
+        foot=QHBoxLayout(); foot.addStretch()
+        close=QPushButton("FERMER"); close.setAutoDefault(False); close.clicked.connect(dlg.reject); foot.addWidget(close); lay.addLayout(foot)
+        def _refresh(*_):
+            catalog=self._facility_upgrade_catalog()
+            by_key={item["key"]:item for item in catalog}
+            plan=self.facility_plan_items()
+            dlg.add_combo.blockSignals(True); dlg.add_combo.clear()
+            for item in catalog:
+                if item["done"] or item["locked"]: continue
+                if any(p["key"]==item["key"] for p in plan): continue
+                dlg.add_combo.addItem(f"{item['label_full']} • {item['cost']:,} € • {item['duration']} j".replace(","," "),item["key"])
+            dlg.add_combo.blockSignals(False)
+            dlg.add_btn.setEnabled(dlg.add_combo.count()>0)
+            while dlg.plan_layout.count():
+                it=dlg.plan_layout.takeAt(0); wdg=it.widget()
+                if wdg is not None: wdg.deleteLater()
+            dlg.plan_empty.setVisible(not plan)
+            for idx,entry in enumerate(plan):
+                card=QFrame(); card.setObjectName("InnerPanel")
+                v=QVBoxLayout(card); v.setContentsMargins(9,6,9,6); v.setSpacing(3)
+                head=QHBoxLayout(); head.setSpacing(6)
+                lab=QLabel(f"{idx+1}. {entry['label']}"); lab.setStyleSheet("font-size:8.5pt;font-weight:900;color:#eef4fb;")
+                head.addWidget(lab,1)
+                item=by_key.get(entry["key"],{})
+                cost_txt=(f"{item.get('cost',0):,} € • {item.get('duration',0)} j".replace(","," ")) if item and not item.get("done") else "Niveau atteint"
+                meta=QLabel(cost_txt); meta.setStyleSheet("font-size:7pt;color:#9fb0c8;"); head.addWidget(meta)
+                up=QPushButton("▲"); up.setFixedSize(26,24); up.setEnabled(idx>0)
+                up.clicked.connect(lambda _=False,i=idx:(self.move_facility_plan_item(i,-1),_refresh()))
+                down=QPushButton("▼"); down.setFixedSize(26,24); down.setEnabled(idx<len(plan)-1)
+                down.clicked.connect(lambda _=False,i=idx:(self.move_facility_plan_item(i,1),_refresh()))
+                rem=QPushButton("RETIRER"); rem.setMinimumHeight(24)
+                rem.clicked.connect(lambda _=False,i=idx:(self.remove_facility_plan_item(i),_refresh()))
+                head.addWidget(up); head.addWidget(down); head.addWidget(rem); v.addLayout(head)
+                impact=QLabel(item.get("effect") or entry["label"]); impact.setObjectName("Muted"); impact.setWordWrap(True); impact.setMinimumWidth(0)
+                impact.setStyleSheet("font-size:7.2pt;color:#a9bdd4;"); v.addWidget(impact)
+                dlg.plan_layout.addWidget(card)
+        def _add(*_):
+            key=dlg.add_combo.currentData()
+            if key and self.add_facility_plan_item(key): _refresh()
+        dlg.add_btn.clicked.connect(_add)
+        _refresh()
+        dlg.refresh_plan=_refresh
+        return dlg
+
+    def open_facility_plan_dialog(self):
+        try:
+            dlg=self._build_facility_plan_dialog(); dlg.exec()
+            self._refresh_facility_plan_button()
+        except Exception as exc:
+            self.log_error("facility_plan_dialog",exc)
+
+    def auto_start_planned_projects(self,conn,current_date):
+        """Lance automatiquement le premier chantier planifié faisable (place + budget)."""
+        try:
+            plan=self.facility_plan_items(conn)
+            if not plan: return 0
+            catalog={item["key"]:item for item in self._facility_upgrade_catalog(conn)}
+            active=[dict(r) for r in conn.execute("SELECT * FROM facility_project WHERE status='in_progress'").fetchall()]
+            active_keys={p["facility_key"] for p in active}
+            slots=self.facility_project_capacity(conn)
+            budget_row=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()
+            budget=int(budget_row["budget"] or 0) if budget_row else 0
+            current_row=conn.execute('SELECT "current_date" FROM career WHERE id=1').fetchone()
+            start_iso=str(current_date or (current_row["current_date"] if current_row else "") or "")
+            start_day=parse_iso(start_iso) if start_iso else None
+            started=0; kept=[]
+            for entry in plan:
+                item=catalog.get(entry["key"])
+                if item is None:
+                    kept.append(entry); continue
+                if item.get("done") or int(entry.get("target_level") or 0)<=int(item.get("level") or 0):
+                    continue
+                if entry["key"] in active_keys:
+                    kept.append(entry); continue
+                if len(active_keys)>=slots or item.get("locked"):
+                    kept.append(entry); continue
+                cost=int(item.get("cost") or 0); duration=int(item.get("duration") or 1)
+                if budget<cost or start_day is None:
+                    kept.append(entry); continue
+                due=(start_day+timedelta(days=max(1,duration))).isoformat()
+                label=item.get("label_full") or entry["label"]
+                target=int(item.get("target_level") or entry.get("target_level") or 1)
+                budget-=cost
+                conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(cost,))
+                conn.execute("INSERT INTO facility_project(facility_key,label,target_level,cost,duration_days,start_date,due_date,status) VALUES(?,?,?,?,?,?,?,'in_progress')",
+                             (entry["key"],label,target,cost,duration,start_day.isoformat(),due))
+                fin_label=f"Début chantier • {label}" + (f" (niv. {target})" if str(entry["key"]).endswith("_level") else "")
+                conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                             (fin_label,-cost,career_timestamp(conn),"Infrastructure"))
+                add_news(conn,"Nouveau chantier",f"{label} démarre pour {cost:,} € • durée prévue : {duration} jours • livraison le {fmt_date_fr(due)} (plan des chantiers).".replace(","," "))
+                active_keys.add(entry["key"]); started+=1
+            if started or kept!=plan:
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('facility_plan',?)",
+                             (economy_plus.dump_facility_plan(kept),))
+            return started
+        except Exception as exc:
+            self.log_error("auto_start_planned_projects",exc); return 0
+
+
     def _facility_kpi_chip(self,label):
 
         frame=QFrame(); frame.setObjectName("KPI"); frame.setMinimumWidth(108); frame.setMaximumWidth(178); frame.setSizePolicy(QSizePolicy.MinimumExpanding,QSizePolicy.Fixed)
@@ -22469,8 +24245,8 @@ class MainWindow(QMainWindow):
 
 
     def _academy_page(self):
-        w,l = self.page_shell("Centre de formation", "1 À 3 JEUNES PAR SAISON  •  FORMATION, DÉTECTION ET PROGRESSION", icon="🎓")
-        l.setSpacing(7)
+        w,l = self.page_shell("Centre de formation", f"{ACADEMY_PROMO_RANGE_TEXT} JEUNES DE 15-16 ANS PAR SAISON  •  CONTRAT {ACADEMY_YOUTH_CONTRACT_YEARS} ANS  •  FORMATION, DÉTECTION ET PROGRESSION", icon="🎓")
+        l.setSpacing(5)
         l.setAlignment(Qt.AlignTop)
 
         # ---------------- BANDEAU CAMPUS (compact) ----------------
@@ -22501,10 +24277,10 @@ class MainWindow(QMainWindow):
         hh.addWidget(sep)
 
         info=QVBoxLayout(); info.setSpacing(2)
-        self.academy_hero_line=QLabel("Groupe de 1 à 3 jeunes à chaque clôture de saison.")
+        self.academy_hero_line=QLabel("Groupe de 2 à 5 jeunes de 15-16 ans à chaque clôture de saison (contrat 8 ans).")
         self.academy_hero_line.setStyleSheet("font-size:8.2pt;font-weight:800;color:#c6d3e2;")
         self.academy_hero_line.setWordWrap(True); self.academy_hero_line.setMinimumWidth(0)
-        self.academy_next_line=QLabel("PROCHAINE GÉNÉRATION : 1 à 3 jeunes — âges 15-17, profils variés.")
+        self.academy_next_line=QLabel("PROCHAINE GÉNÉRATION : 2 à 5 jeunes de 15-16 ans (contrat 8 ans) — potentiels tirés au sort.")
         self.academy_next_line.setStyleSheet("font-size:6.9pt;color:#8fa4bf;")
         self.academy_next_line.setWordWrap(True); self.academy_next_line.setMinimumWidth(0)
         info.addWidget(self.academy_hero_line); info.addWidget(self.academy_next_line); info.addStretch(1)
@@ -22530,14 +24306,14 @@ class MainWindow(QMainWindow):
         hh.addLayout(stats)
 
         cta=QVBoxLayout(); cta.setSpacing(2)
-        self.academy_locked_btn=QPushButton(f"OUVRIR LE CAMPUS  •  {ACADEMY_UNLOCK_COST:,} €".replace(","," "))
+        self.academy_locked_btn=QPushButton("OUVRIR LE CAMPUS")
         self.academy_locked_btn.setObjectName("Primary"); self.academy_locked_btn.setCursor(Qt.PointingHandCursor)
         self.academy_locked_btn.setMinimumWidth(232); self.academy_locked_btn.setMinimumHeight(34)
         self.academy_locked_btn.clicked.connect(self.invest_academy)
         self.academy_locked_hint=QLabel("Investissement unique")
         self.academy_locked_hint.setStyleSheet("font-size:6.8pt;color:#8fa4bf;")
         cta.addWidget(self.academy_locked_btn); cta.addWidget(self.academy_locked_hint); hh.addLayout(cta)
-        self.academy_page_invest_btn=QPushButton("INVESTIR 50 000 €"); self.academy_page_invest_btn.setVisible(False)
+        self.academy_page_invest_btn=QPushButton("INVESTIR"); self.academy_page_invest_btn.setVisible(False)
         self.academy_page_invest_hint=QLabel(""); self.academy_page_invest_hint.setVisible(False)
         l.addWidget(hero)
 
@@ -22561,7 +24337,7 @@ class MainWindow(QMainWindow):
 
         # ---------------- OPTIONS DU CENTRE (tout est visible) ----------------
         options=QFrame(); options.setObjectName("Panel"); self.academy_options_panel=options
-        ov=QVBoxLayout(options); ov.setContentsMargins(12,10,12,10); ov.setSpacing(7)
+        ov=QVBoxLayout(options); ov.setContentsMargins(12,8,12,8); ov.setSpacing(5)
         oh=QHBoxLayout(); oh.setSpacing(8)
         ot=QLabel("DÉVELOPPEMENT DU CENTRE"); ot.setStyleSheet("font-size:8.5pt;font-weight:1000;letter-spacing:1px;color:#8fc4a8;")
         oh.addWidget(ot); oh.addStretch()
@@ -22574,6 +24350,10 @@ class MainWindow(QMainWindow):
         opts_hint.setObjectName("Muted"); opts_hint.setWordWrap(True)
         opts_hint.setStyleSheet("font-size:7.5pt;color:#8fa0b8;")
         ov.addWidget(opts_hint)
+        self.academy_dev_bonus_label=QLabel("—"); self.academy_dev_bonus_label.setObjectName("Muted")
+        self.academy_dev_bonus_label.setWordWrap(True); self.academy_dev_bonus_label.setMinimumWidth(0)
+        self.academy_dev_bonus_label.setStyleSheet("font-size:7pt;color:#8fa0b8;")
+        ov.addWidget(self.academy_dev_bonus_label)
 
         self.academy_dev_grid=QGridLayout(); self.academy_dev_grid.setHorizontalSpacing(9); self.academy_dev_grid.setVerticalSpacing(9)
         ov.addLayout(self.academy_dev_grid)
@@ -22647,13 +24427,17 @@ class MainWindow(QMainWindow):
         body=QGridLayout(body_holder); body.setContentsMargins(0,0,0,0); body.setHorizontalSpacing(10); body.setVerticalSpacing(10)
 
         moyens=QFrame(); moyens.setObjectName("Panel")
-        mv=QVBoxLayout(moyens); mv.setContentsMargins(12,10,12,10); mv.setSpacing(7)
+        mv=QVBoxLayout(moyens); mv.setContentsMargins(12,8,12,8); mv.setSpacing(5)
         mt=QLabel("MOYENS DU CENTRE"); mt.setStyleSheet("font-size:8.5pt;font-weight:1000;letter-spacing:1px;color:#9fb0c8;")
         mv.addWidget(mt)
         self.academy_note_formula=QLabel("—"); self.academy_note_formula.setObjectName("Muted")
         self.academy_note_formula.setWordWrap(True); self.academy_note_formula.setMinimumWidth(0)
         self.academy_note_formula.setStyleSheet("font-size:6.6pt;color:#7f93ad;")
         mv.addWidget(self.academy_note_formula)
+        self.academy_projection_label=QLabel("—"); self.academy_projection_label.setObjectName("Muted")
+        self.academy_projection_label.setWordWrap(True); self.academy_projection_label.setMinimumWidth(0)
+        self.academy_projection_label.setStyleSheet("font-size:6.7pt;color:#9db6c9;")
+        mv.addWidget(self.academy_projection_label)
         def _bar(total,color):
             b=LevelBar(0,total,color); b.setFixedHeight(10); b.setMinimumWidth(70); return b
         def _comp_row(layout,label,bar,value_label,icon_kind):
@@ -22699,8 +24483,15 @@ class MainWindow(QMainWindow):
         self.academy_youth_hint=QLabel("—"); self.academy_youth_hint.setObjectName("Muted")
         self.academy_youth_hint.setWordWrap(False)
         self.academy_youth_hint.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Preferred)
-        yh.addWidget(self.academy_youth_hint); yv.addLayout(yh)
+        yh.addWidget(self.academy_youth_hint)
+        self.academy_youth_path_btn=QPushButton("PARCOURS")
+        self.academy_youth_path_btn.setMinimumHeight(26); self.academy_youth_path_btn.setCursor(Qt.PointingHandCursor)
+        self.academy_youth_path_btn.setToolTip("Ouvrir la fiche parcours du jeune sélectionné : tuteur, plan de progression et prêt formateur.")
+        self.academy_youth_path_btn.setStyleSheet("QPushButton{background:#121f2e;border:1px solid #2f4258;border-radius:7px;color:#dbe7f4;font-size:7pt;font-weight:900;padding:3px 8px;}QPushButton:hover{background:#1a2b3e;border-color:#8fc4a8;}")
+        self.academy_youth_path_btn.clicked.connect(self.open_selected_youth_pathway)
+        yh.addWidget(self.academy_youth_path_btn); yv.addLayout(yh)
         self.academy_youth_table=QTableWidget(0,7); self.academy_youth_table.horizontalHeader().setStretchLastSection(True)
+        self.academy_youth_table.cellDoubleClicked.connect(self._open_youth_pathway_row)
         self.academy_youth_table.setHorizontalHeaderLabels(["JOUEUR","ÂGE","POSTE","NIVEAU","POTENTIEL","FORME","BONUS"])
         self.academy_youth_table.horizontalHeader().setToolTip("Bonus académie appliqué aux jeunes formés au centre.")
         self.academy_youth_table.verticalHeader().setVisible(False)
@@ -22728,6 +24519,10 @@ class MainWindow(QMainWindow):
         pv2=QVBoxLayout(promo); pv2.setContentsMargins(12,10,12,10); pv2.setSpacing(6)
         pt2=QLabel("PROMOTIONS DU CENTRE  •  SUIVI DANS LA DURÉE"); pt2.setStyleSheet("font-size:9pt;font-weight:1000;letter-spacing:1px;color:#c9a8ff;")
         pv2.addWidget(pt2)
+        self.academy_promo_narrative=QLabel(""); self.academy_promo_narrative.setObjectName("Muted")
+        self.academy_promo_narrative.setWordWrap(True); self.academy_promo_narrative.setMinimumWidth(0)
+        self.academy_promo_narrative.setStyleSheet("font-size:7.5pt;color:#a9bdd4;")
+        pv2.addWidget(self.academy_promo_narrative)
         self.academy_promo_table=QTableWidget(0,7); self.academy_promo_table.horizontalHeader().setStretchLastSection(True)
         self.academy_promo_table.setHorizontalHeaderLabels(["SAISON","JOUEUR","ÂGE","POSTE","NIVEAU","POTENTIEL","STATUT"])
         self.academy_promo_table.verticalHeader().setVisible(False)
@@ -22789,6 +24584,180 @@ class MainWindow(QMainWindow):
             self._academy_cols=cols
             self._reflow_academy_body(cols)
         self._reflow_academy_options()
+
+    def save_youth_pathway(self,player_id,tutor_id=0,plan_key="equilibre"):
+        """Enregistre le plan de progression et le tuteur d'un jeune du centre."""
+        conn=db()
+        try:
+            p=conn.execute("SELECT id FROM player WHERE id=?",(int(player_id),)).fetchone()
+            if not p: return False
+            key=academy_plus.normalize_plan(plan_key)
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                         (f"youth_plan_{int(player_id)}",key))
+            tutor=int(tutor_id or 0)
+            if tutor:
+                row=conn.execute("""SELECT id FROM player WHERE id=? AND club_id=1
+                                    AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0
+                                    AND age>=? AND id<>?""",
+                                 (tutor,academy_plus.TUTOR_MIN_AGE,int(player_id))).fetchone()
+                if row is None: tutor=0
+            if tutor:
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                             (f"youth_tutor_{int(player_id)}",str(tutor)))
+            else:
+                conn.execute("DELETE FROM meta WHERE key=?",(f"youth_tutor_{int(player_id)}",))
+            conn.commit()
+            return True
+        except Exception as exc:
+            try: conn.rollback()
+            except Exception: pass
+            self.log_error("save_youth_pathway",exc); return False
+        finally:
+            conn.close()
+
+    def _build_youth_pathway_dialog(self,player_id):
+        """Construit la fiche dédiée d'un jeune : tuteur, plan, projection, prêt."""
+        conn=db()
+        try:
+            profile=academy_youth_pathway_profile(conn,int(player_id))
+            if profile is None:
+                return None
+            player=profile["player"]
+            pid=int(player["id"])
+            seniors=conn.execute("""SELECT id,first_name,last_name,age,position FROM player
+                                    WHERE club_id=1 AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0
+                                      AND age>=? AND id<>?
+                                    ORDER BY (position=?) DESC, age DESC, last_name LIMIT 14""",
+                                 (academy_plus.TUTOR_MIN_AGE,pid,str(player.get("position") or ""))).fetchall()
+            _loan_reason=None
+            try:
+                import loan_engine as _loan_engine
+                _loan_reason=_loan_engine.loan_out_block_reason(conn,player)
+            except Exception as exc:
+                _loan_reason=str(exc)
+            _center=training_center_profile(conn)
+        finally:
+            conn.close()
+        lvl=player_level_from_row(player); pot=player_potential_from_row(player)
+        est=estimate_player_development(player,_center,points=0.0,trained=True,mentor=profile["tutor_valid"])
+        dlg=QDialog(self); dlg.setWindowTitle(f"Parcours du jeune — {player['first_name']} {player['last_name']}")
+        dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dlg.setMinimumWidth(620)
+        lay=QVBoxLayout(dlg); lay.setContentsMargins(16,14,16,14); lay.setSpacing(9)
+        head=QHBoxLayout(); head.setSpacing(10)
+        av=QLabel(); av.setFixedSize(54,54); av.setAlignment(Qt.AlignCenter)
+        try: av.setPixmap(self.draw_player_avatar(player,54))
+        except Exception: pass
+        head.addWidget(av)
+        hcol=QVBoxLayout(); hcol.setSpacing(2)
+        nm=QLabel(f"{player['first_name']} {player['last_name']}"); nm.setStyleSheet("font-size:12pt;font-weight:1000;color:#f3f8fd;")
+        meta=QLabel(f"{player.get('position','—')} • {int(player.get('age') or 0)} ans • stade {profile['stage']}")
+        meta.setObjectName("Muted"); meta.setWordWrap(True)
+        hcol.addWidget(nm); hcol.addWidget(meta)
+        stars=QHBoxLayout(); stars.setSpacing(8)
+        stars.addWidget(QLabel("NIVEAU")); stars.addWidget(StarRatingWidget(star_value(lvl),10,"#ffd166","#35425c"))
+        stars.addWidget(QLabel("POTENTIEL")); stars.addWidget(StarRatingWidget(star_value(pot),10,"#c9a8ff","#35425c"))
+        stars.addStretch(); hcol.addLayout(stars); head.addLayout(hcol,1); lay.addLayout(head)
+        dlg.youth_stage_label=meta
+        # Tuteur
+        tcap=QLabel("TUTEUR AU CLUB"); tcap.setStyleSheet("font-size:8pt;font-weight:1000;letter-spacing:.7px;color:#8fc4a8;")
+        lay.addWidget(tcap)
+        tutor_combo=QComboBox(); tutor_combo.addItem("Aucun tuteur",0)
+        for s in seniors:
+            tutor_combo.addItem(f"{s['first_name']} {s['last_name']} • {s['position']} • {int(s['age'] or 0)} ans",int(s["id"]))
+        idx=tutor_combo.findData(int(profile["tutor_id"] or 0))
+        tutor_combo.setCurrentIndex(idx if idx>=0 else 0)
+        lay.addWidget(tutor_combo)
+        tutor_hint=QLabel("Tuteur senior (24 ans ou plus) : +4 % de progression hebdomadaire du jeune. Même poste conseillé.")
+        tutor_hint.setObjectName("Muted"); tutor_hint.setWordWrap(True); lay.addWidget(tutor_hint)
+        # Plan
+        pcap=QLabel("PLAN DE PROGRESSION"); pcap.setStyleSheet("font-size:8pt;font-weight:1000;letter-spacing:.7px;color:#9cc9ff;")
+        lay.addWidget(pcap)
+        plan_combo=QComboBox()
+        for key in ("equilibre","technique","physique","mental"):
+            info=academy_plus.plan_info(key)
+            plan_combo.addItem(f"{info['label']} — {info['short']}",key)
+        pidx=plan_combo.findData(profile["plan_key"])
+        plan_combo.setCurrentIndex(pidx if pidx>=0 else 0)
+        lay.addWidget(plan_combo)
+        plan_hint=QLabel(""); plan_hint.setObjectName("Muted"); plan_hint.setWordWrap(True); lay.addWidget(plan_hint)
+        est_label=QLabel(""); est_label.setStyleSheet("font-size:8pt;font-weight:800;color:#9ce6bf;"); est_label.setWordWrap(True); lay.addWidget(est_label)
+        def _refresh_plan_hint(*_):
+            key=academy_plus.normalize_plan(plan_combo.currentData())
+            info=academy_plus.plan_info(key)
+            bonus=int(round(academy_plus.plan_growth_bonus(key)*100))
+            plan_hint.setText(f"{info['description']} Bonus de progression : +{bonus} % par semaine.")
+            try:
+                eta=format_development_eta(est.get("weeks_to_point"))
+                est_label.setText(f"Projection actuelle : {eta} avant le prochain point d'attribut."
+                                  + (f" Tuteur actif : {profile['tutor_name']}." if profile['tutor_valid'] else ""))
+            except Exception:
+                est_label.setText("")
+        plan_combo.currentIndexChanged.connect(_refresh_plan_hint)
+        _refresh_plan_hint()
+        # Prêt formateur
+        lcap=QLabel("PRÊT FORMATEUR"); lcap.setStyleSheet("font-size:8pt;font-weight:1000;letter-spacing:.7px;color:#c9b6ff;")
+        lay.addWidget(lcap)
+        if _loan_reason is None:
+            loan_txt="Éligible au prêt formateur : le jeune peut jouer une saison chez un club IA et progresser."
+        else:
+            loan_txt=f"Prêt formateur indisponible pour l'instant : {_loan_reason}."
+        loan_status=QLabel(loan_txt); loan_status.setObjectName("Muted"); loan_status.setWordWrap(True); lay.addWidget(loan_status)
+        loan_btn=QPushButton("PRÊTER CE JEUNE"); loan_btn.setMinimumHeight(32)
+        loan_btn.setEnabled(_loan_reason is None)
+        loan_btn.setToolTip("Ouvre le choix du club d'accueil et de la promesse de temps de jeu." if _loan_reason is None else str(_loan_reason))
+        lay.addWidget(loan_btn)
+        row=QHBoxLayout(); row.addStretch()
+        cancel=QPushButton("FERMER"); cancel.setAutoDefault(False); cancel.clicked.connect(dlg.reject); row.addWidget(cancel)
+        save=QPushButton("ENREGISTRER"); save.setObjectName("Primary"); save.setDefault(True); row.addWidget(save); lay.addLayout(row)
+        def _save_pathway(*_):
+            self.save_youth_pathway(pid,int(tutor_combo.currentData() or 0),str(plan_combo.currentData() or "equilibre"))
+            dlg.accept()
+        def _launch_loan(*_):
+            dlg.accept()
+            try: self.open_loan_out_dialog(pid)
+            except Exception as exc: self.log_error("youth_pathway_loan",exc)
+        save.clicked.connect(_save_pathway)
+        loan_btn.clicked.connect(_launch_loan)
+        dlg.player_id=pid
+        dlg.youth_tutor_combo=tutor_combo
+        dlg.youth_plan_combo=plan_combo
+        dlg.youth_plan_hint=plan_hint
+        dlg.youth_projection_label=est_label
+        dlg.youth_loan_status=loan_status
+        dlg.youth_loan_btn=loan_btn
+        dlg.youth_save_btn=save
+        return dlg
+
+    def _open_youth_pathway_row(self,row,column=0):
+        item=self.academy_youth_table.item(int(row),0) if hasattr(self,"academy_youth_table") and row>=0 else None
+        try: pid=int(item.data(Qt.UserRole) or 0) if item else 0
+        except Exception: pid=0
+        if pid: self.open_youth_pathway_dialog(pid)
+
+    def open_selected_youth_pathway(self):
+        tbl=getattr(self,"academy_youth_table",None)
+        if tbl is None: return None
+        row=tbl.currentRow()
+        item=tbl.item(row,0) if row>=0 else None
+        try: pid=int(item.data(Qt.UserRole) or 0) if item else 0
+        except Exception: pid=0
+        if not pid:
+            self.show_game_message("Parcours du jeune","Sélectionne d'abord un jeune dans le tableau du centre.","info"); return None
+        return self.open_youth_pathway_dialog(pid)
+
+    def open_youth_pathway_dialog(self,player_id=None):
+        if player_id is None:
+            return self.open_selected_youth_pathway()
+        try:
+            dlg=self._build_youth_pathway_dialog(int(player_id))
+            if dlg is None:
+                self.show_game_message("Parcours du jeune","Ce joueur n'existe plus.","warning"); return None
+            dlg.exec()
+            try: self._refresh_academy_page()
+            except Exception: pass
+            return dlg
+        except Exception as exc:
+            self.log_error("youth_pathway",exc); return None
 
     def open_academy_facilities(self):
         """Va directement aux chantiers d'infrastructure, sans mélanger les effectifs."""
@@ -22882,6 +24851,18 @@ class MainWindow(QMainWindow):
 
                                    ORDER BY ph.id DESC LIMIT 40""").fetchall()
 
+            unlock_cost=academy_unlock_cost(conn)
+
+            invest_cost=academy_annual_invest_cost(conn)
+
+            _narratives=academy_promotion_narratives(conn,limit=4)
+
+            try: _dev_bonus=academy_dev_bonus(conn)
+            except Exception: _dev_bonus={"growth":0.0,"detection":0}
+
+            try: _projection=academy_projection_table(conn)
+            except Exception: _projection=[]
+
             conn.close()
 
             try: self._refresh_academy_dev_widgets()
@@ -22903,13 +24884,21 @@ class MainWindow(QMainWindow):
 
                 self.academy_next_line.setText("PROCHAINE GÉNÉRATION : aucune — ouverture à financer.")
 
+                if hasattr(self,"academy_locked_btn"):
+                    self.academy_locked_btn.setText(f"OUVRIR LE CAMPUS  •  {unlock_cost:,} €".replace(","," "))
+                if hasattr(self,"academy_locked_hint"):
+                    self.academy_locked_hint.setText("Investissement unique — tarif dégressif selon la division")
+
             else:
 
                 self.academy_hero_line.setText(
-                    f"Campus niveau {profile['youth_level']}/8  •  2 détections par saison  •  1 à 3 jeunes par promotion.")
+                    f"Campus niveau {profile['youth_level']}/8  •  2 détections par saison  •  {ACADEMY_PROMO_RANGE_TEXT} jeunes de 15-16 ans par promotion (contrat {ACADEMY_YOUTH_CONTRACT_YEARS} ans).")
 
+                _outlook = academy_potential_outlook(min(100, int(profile["total"]) + (8 if funded else 0)))
                 self.academy_next_line.setText(
-                    "PROCHAINE GÉNÉRATION : 1 à 3 jeunes (15-17 ans) — profils variés, talents jamais garantis."
+                    f"PROCHAINE GÉNÉRATION : {ACADEMY_PROMO_RANGE_TEXT} jeunes de 15-16 ans (contrat {ACADEMY_YOUTH_CONTRACT_YEARS} ans) • "
+                    f"potentiel 17+ ≈ {_outlook['talent']*100:.0f} %  •  15-16 ≈ {_outlook['solid']*100:.0f} %  •  "
+                    f"à polir ≈ {_outlook['raw']*100:.0f} % — tirages aléatoires, aucune pépite garantie."
                     + ("  •  moyens renforcés engagés." if funded else ""))
 
             if hasattr(self,"academy_stat_youth"):
@@ -22936,6 +24925,10 @@ class MainWindow(QMainWindow):
                         advice="Avant la clôture, les moyens renforcés ajoutent +8 à la note de la prochaine promotion."
                     else:
                         advice="Moyens renforcés actifs : la prochaine promotion part avec +8 de note."
+                    if int(profile["total"]) >= 85:
+                        base += ("Centre d'élite : les structures maximisent les chances, mais les "
+                                 "potentiels restent tirés au sort (aucune pépite garantie) et les jeunes "
+                                 "de 15-16 ans ont encore tout à prouver. ")
                     tip_text=base+advice
                 self.academy_tip_label.setText(tip_text)
 
@@ -22943,6 +24936,31 @@ class MainWindow(QMainWindow):
 
             self.academy_kpi_talents.setText(str(talents))
 
+            if hasattr(self,"academy_projection_label"):
+                if locked:
+                    self.academy_projection_label.setText("Projection : ouvre le campus pour projeter la note et les chances de talents.")
+                elif _projection:
+                    _cur=next((r for r in _projection if r["level"]==int(profile["youth_level"])),_projection[0])
+                    _next=next((r for r in _projection if r["level"]==min(8,int(profile["youth_level"])+1)),None)
+                    _txt=(f"PROJECTION : niveau {_cur['level']}/8 → note {_cur['note']} (17+ ≈ {_cur['talent_pct']} %)")
+                    if _next is not None:
+                        _txt+=f" • niveau {_next['level']} → note {_next['note']} (17+ ≈ {_next['talent_pct']} %)"
+                    _txt+=f" • plafond niv. 8 → note {_projection[-1]['note']}"
+                    self.academy_projection_label.setText(_txt)
+                else:
+                    self.academy_projection_label.setText("Projection indisponible.")
+            if hasattr(self,"academy_dev_bonus_label"):
+                if locked:
+                    self.academy_dev_bonus_label.setText("Bonus des projets : aucun tant que le campus est fermé.")
+                else:
+                    _dl=profile.get("dev_levels") or {}
+                    _gr=float((_dev_bonus or {}).get("growth",0.0) or 0.0)*100.0
+                    _dt=int((_dev_bonus or {}).get("detection",0) or 0)
+                    _act=[f"{ACADEMY_DEV_PROJECTS[k]['label']} niv. {int(v)}/3" for k,v in _dl.items() if k in ACADEMY_DEV_PROJECTS and int(v)>0]
+                    self.academy_dev_bonus_label.setText(
+                        f"Bonus actuels : progression des jeunes +{_gr:.1f} % • détection +{_dt}"
+                        + (f" • {', '.join(_act)}" if _act else " • aucun projet livré pour l'instant")
+                        + f" • effets cumulés de la note : {int(profile.get('dev_score',0))} pts.")
             self.academy_kpi_boost.setText("OUI" if funded else "NON")
 
             self.academy_kpi_boost_sub.setText("investi cette saison")
@@ -23069,7 +25087,7 @@ class MainWindow(QMainWindow):
 
                     b._academy_chip.setText("CENTRE FERMÉ" if locked else ("FAIT ✓" if funded else "DISPO"))
 
-                    b.setText("OUVRIR LE CENTRE" if locked else ("CHANTIER EN COURS" if funded else "INVESTIR 50 000 €"))
+                    b.setText("OUVRIR LE CENTRE" if locked else ("CHANTIER EN COURS" if funded else f"INVESTIR {invest_cost:,} €".replace(","," ")))
 
                     b._academy_chip.setStyleSheet(_chip_style(False) if locked else _chip_style(funded))
 
@@ -23138,6 +25156,17 @@ class MainWindow(QMainWindow):
                             it=t.item(row,c)
 
                             if it: it.setForeground(QColor("#c9a8ff"))
+
+            if hasattr(self,"academy_promo_panel"):
+                _has_promo=bool(_narratives)
+                self.academy_promo_panel.setVisible(_has_promo)
+                if hasattr(self,"academy_promo_narrative"):
+                    if _narratives:
+                        self.academy_promo_narrative.setText(" • ".join(n["narrative"] for n in _narratives[:3]))
+                    elif promos:
+                        self.academy_promo_narrative.setText("Jeunes actuellement au centre de formation.")
+                    else:
+                        self.academy_promo_narrative.setText("")
 
         except Exception as exc:
 
@@ -23333,7 +25362,7 @@ class MainWindow(QMainWindow):
 
         stage_head=QHBoxLayout(); stage_title=QLabel("COMPLEXE • VUE DU CLUB"); stage_title.setMinimumWidth(0); stage_head.addWidget(stage_title); stage_head.addStretch()
 
-        self.facility_project_label=QLabel("AUCUN CHANTIER"); self.facility_project_label.setMinimumWidth(0); self.facility_project_label.setMaximumWidth(220); self.facility_project_label.setWordWrap(True); self.facility_project_label.setStyleSheet("font-size:8pt;font-weight:900;color:#92a1b8;"); stage_head.addWidget(self.facility_project_label)
+        self.facility_project_label=QLabel("AUCUN CHANTIER"); self.facility_project_label.setMinimumWidth(0); self.facility_project_label.setMaximumWidth(340); self.facility_project_label.setWordWrap(False); self.facility_project_label.setAlignment(Qt.AlignRight|Qt.AlignVCenter); self.facility_project_label.setStyleSheet("font-size:8pt;font-weight:900;color:#92a1b8;"); stage_head.addWidget(self.facility_project_label)
 
         self.facility_project_progress=QProgressBar(); self.facility_project_progress.setRange(0,100); self.facility_project_progress.setValue(0); self.facility_project_progress.setFixedSize(110,13); self.facility_project_progress.setTextVisible(False); self.facility_project_progress.setStyleSheet("QProgressBar{background:#111827;border:1px solid #34415a;border-radius:6px;} QProgressBar::chunk{background:#e3ab4e;border-radius:5px;}"); self.facility_project_progress.setVisible(False); stage_head.addWidget(self.facility_project_progress)
 
@@ -23341,7 +25370,7 @@ class MainWindow(QMainWindow):
 
         view_head=QHBoxLayout(); view_head.setSpacing(6)
 
-        seg_style="QPushButton{background:#131c2a;border:1px solid #33415a;border-radius:8px;padding:4px 14px;font-weight:800;font-size:8pt;color:#c7d2e0;} QPushButton:checked{background:#1f6f4a;border:1px solid #6ad398;color:#eaf7ef;}"
+        seg_style="QPushButton{background:#131c2a;border:1px solid #33415a;border-radius:8px;padding:4px 14px;text-align:center;font-weight:800;font-size:8pt;color:#c7d2e0;} QPushButton:checked{background:#1f6f4a;border:1px solid #6ad398;color:#eaf7ef;}"
 
         self.facility_view_interior_btn=QPushButton(" INTÉRIEUR"); self.facility_view_interior_btn.setCheckable(True); self.facility_view_interior_btn.setAutoExclusive(True); self.facility_view_interior_btn.setMinimumHeight(32); self.facility_view_interior_btn.setStyleSheet(seg_style)
 
@@ -23361,11 +25390,11 @@ class MainWindow(QMainWindow):
 
         self.facility_views=QStackedWidget(); self.facility_views.setMinimumHeight(380)
 
-        self.facility_visual=FacilityArenaView(); self.facility_visual.setMinimumHeight(360); self.facility_visual.setMaximumHeight(520)
+        self.facility_visual=FacilityArenaView(); self.facility_visual.setMinimumHeight(360); self.facility_visual.setMaximumHeight(640)
 
-        self.facility_campus=FacilityCampusView(); self.facility_campus.setMinimumHeight(300); self.facility_campus.setMaximumHeight(520)
+        self.facility_campus=FacilityCampusView(); self.facility_campus.setMinimumHeight(300); self.facility_campus.setMaximumHeight(640)
 
-        self.facility_3d=Arena3DView(); self.facility_3d.setMinimumHeight(360); self.facility_3d.setMaximumHeight(520)
+        self.facility_3d=Arena3DView(); self.facility_3d.setMinimumHeight(360); self.facility_3d.setMaximumHeight(640)
 
         self.facility_views.addWidget(self.facility_visual); self.facility_views.addWidget(self.facility_campus); self.facility_views.addWidget(self.facility_3d)
 
@@ -23393,6 +25422,8 @@ class MainWindow(QMainWindow):
 
         sv.addLayout(self.facility_projects_layout)
 
+        sv.addStretch(1)
+
         sep=QFrame(); sep.setFrameShape(QFrame.HLine); sep.setStyleSheet("color:#1d2c40;background:#1d2c40;max-height:1px;")
 
         sv.addWidget(sep)
@@ -23407,7 +25438,7 @@ class MainWindow(QMainWindow):
 
             row.setStyleSheet("QFrame#SideService{background:#101b2a;border:1px solid #24344a;border-radius:8px;}")
 
-            h=QHBoxLayout(row); h.setContentsMargins(8,4,8,4); h.setSpacing(7)
+            h=QHBoxLayout(row); h.setContentsMargins(8,6,8,6); h.setSpacing(7)
 
             ico=QLabel(); ico.setFixedSize(18,18); ico.setAlignment(Qt.AlignCenter)
 
@@ -23441,7 +25472,7 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(0,self._fit_facility_layout)
 
-        self.facility_visual_summary=QLabel("Terrain, tribunes, annexes (médical, formation), parkings, services et activités de revenus évoluent avec tes investissements — les locations et la salle d'événements rapportent chaque lundi, la fan zone à chaque match."); self.facility_visual_summary.setObjectName("Muted"); self.facility_visual_summary.setWordWrap(True); self.facility_visual_summary.setMinimumWidth(0); self.facility_visual_summary.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); ov.addWidget(self.facility_visual_summary)
+        self.facility_visual_summary=QLabel("Terrain, tribunes, annexes (médical, formation), parkings, services et activités de revenus évoluent avec tes investissements — les locations et la salle d'événements rapportent chaque lundi, la fan zone à chaque match."); self.facility_visual_summary.setObjectName("Muted"); self.facility_visual_summary.setWordWrap(True); self.facility_visual_summary.setMinimumWidth(0); self.facility_visual_summary.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); self.facility_visual_summary.setAlignment(Qt.AlignCenter); ov.addWidget(self.facility_visual_summary)
 
         ov_scroll.setWidget(ov_inner); ov_outer.addWidget(ov_scroll)
 
@@ -23486,6 +25517,13 @@ class MainWindow(QMainWindow):
         _s,self.facility_gestion_slots=_gestion_metric("CHANTIERS","#e6c07a")
         _a,self.facility_gestion_available=_gestion_metric("À AMÉLIORER","#9ed7b6")
         for box in (_b,_s,_a): gh.addWidget(box)
+        self.facility_plan_btn=QPushButton("PLAN • 0")
+        self.facility_plan_btn.setMinimumHeight(34)
+        self.facility_plan_btn.setMinimumWidth(92)
+        self.facility_plan_btn.setToolTip("Planifier les chantiers : priorités, ordre de lancement automatique et impact sportif.")
+        self.facility_plan_btn.setStyleSheet("QPushButton{background:#0b1522;border:1px solid #26374d;border-radius:9px;color:#9cc9ff;font-size:7.5pt;font-weight:900;padding:4px 10px;}QPushButton:hover{background:#122236;border-color:#8fc4a8;}")
+        self.facility_plan_btn.clicked.connect(self.open_facility_plan_dialog)
+        gh.addWidget(self.facility_plan_btn)
         gl.addWidget(ghero)
 
         self.facility_invest_tabs=ResponsiveTabWidget(); self.facility_invest_tabs.setDocumentMode(True)
@@ -24170,7 +26208,7 @@ class MainWindow(QMainWindow):
 
             name = "Cellule de recrutement"; address = "recrutement@%s.fm" % domain
 
-        elif kind == "scout_digest":
+        elif kind in ("scout_digest", "shortlist_alert"):
 
             name = "Cellule de recrutement"; address = "recrutement@%s.fm" % domain
 
@@ -24199,8 +26237,15 @@ class MainWindow(QMainWindow):
             name = "Ligue"; address = "competitions@ligue.fm"
 
         elif kind == "media":
-
-            name = "Presse FM"; address = "redaction@presse.fm"
+            journalist = str(data.get("journalist") or "").strip()
+            outlet = str(data.get("outlet") or "").strip()
+            if not journalist or not outlet:
+                fallback = self._press_journalist_for(
+                    f"{msg.get('title', '')}|{msg.get('created_date', '')}")
+                journalist = journalist or fallback["name"]
+                outlet = outlet or fallback["outlet"]
+            name = journalist
+            address = "%s@%s.fm" % (self._mail_slug(journalist), self._mail_slug(outlet))
 
         elif kind == "system":
 
@@ -24212,127 +26257,126 @@ class MainWindow(QMainWindow):
 
         return name, address, self._mail_initials(name), color
 
-    def _fit_mail_layout(self):
-
-        """Rail des dossiers en grand écran, sélecteur compact sinon."""
-
-        rail = getattr(self, "mail_rail", None)
-
-        combo = getattr(self, "mail_folder_combo", None)
-
-        if rail is None or combo is None:
-
-            return
-
-        wide = int(self.width()) >= 1180
-
-        rail.setVisible(wide)
-
-        combo.setVisible(not wide)
-
-        split = getattr(self, "mail_split", None)
-
-        if split is not None and getattr(self, "_mail_layout_wide", None) != wide:
-
+    def _fit_mail_identity(self):
+        """Nom et adresse du compte tronqués proprement selon la largeur réelle du rail."""
+        name = str(getattr(self, "mail_club_name", "Club") or "Club")
+        addr = str(getattr(self, "mail_club_address", "") or "")
+        for attr, text in (("mail_name_label", name), ("mail_addr_label", addr)):
+            lbl = getattr(self, attr, None)
+            if lbl is None:
+                continue
             try:
-
-                split.setSizes([400, 640] if wide else [1, 1])
-
+                width = max(40, int(lbl.width()))
+                if width <= 40:
+                    width = 108
+                lbl.setText(lbl.fontMetrics().elidedText(text, Qt.ElideRight, max(24, width - 2)))
             except Exception:
+                pass
+            lbl.setToolTip(text)
 
+    def _fit_mail_layout(self):
+        """Rail des dossiers en grand écran, sélecteur compact sinon."""
+        rail = getattr(self, "mail_rail", None)
+        combo = getattr(self, "mail_folder_combo", None)
+        if rail is None or combo is None:
+            return
+        width = int(self.width())
+        wide = width >= 1240
+        rail.setVisible(wide)
+        combo.setVisible(not wide)
+        split = getattr(self, "mail_split", None)
+        if split is not None:
+            total = int(split.width() or 0)
+            if total <= 0:
+                total = max(520, width - (252 if wide else 40))
+            if wide:
+                list_w = max(310, min(404, int(total * 0.40)))
+            else:
+                list_w = max(268, min(336, int(total * 0.42)))
+            detail_w = max(340, total - list_w - max(4, split.handleWidth()))
+            key = (wide, list_w, total // 24)
+            if getattr(self, "_mail_layout_key", None) != key:
+                try:
+                    split.setSizes([list_w, detail_w])
+                except Exception:
+                    pass
+                self._mail_layout_key = key
+        self._mail_layout_wide = wide
+        try: self._fit_mail_identity()
+        except Exception: pass
+        title = getattr(self, "mail_folder_title", None)
+        if title is not None:
+            title.setVisible(wide)
+        count = getattr(self, "inbox_subtitle", None)
+        if count is not None:
+            count.setVisible(wide)
+        sort_combo = getattr(self, "msg_sort", None)
+        if sort_combo is not None:
+            sort_combo.setVisible(wide)
+        sort_btn = getattr(self, "msg_sort_btn", None)
+        if sort_btn is not None:
+            sort_btn.setVisible(not wide)
+        overflow = getattr(self, "mail_overflow_btn", None)
+        if overflow is not None:
+            overflow.setVisible(not wide)
+        mark_all = getattr(self, "msg_mark_all_btn", None)
+        if mark_all is not None:
+            mark_all.setVisible(wide)
+        view = getattr(self, "action_message_detail", None)
+        if view is not None:
+            try:
+                view.document().setDocumentMargin(20 if wide else 15)
+            except Exception:
                 pass
 
-        self._mail_layout_wide = wide
-
-        title = getattr(self, "mail_folder_title", None)
-
-        if title is not None:
-
-            title.setVisible(wide)
-
-        count = getattr(self, "inbox_subtitle", None)
-
-        if count is not None:
-
-            count.setVisible(wide)
-
-        sort_combo = getattr(self, "msg_sort", None)
-
-        if sort_combo is not None:
-
-            sort_combo.setVisible(wide)
-
-        sort_btn = getattr(self, "msg_sort_btn", None)
-
-        if sort_btn is not None:
-
-            sort_btn.setVisible(not wide)
-
-        overflow = getattr(self, "mail_overflow_btn", None)
-
-        if overflow is not None:
-
-            overflow.setVisible(not wide)
-
     def _messages_page(self):
-
         """Boîte mail du club : dossiers à gauche, liste au centre, lecture à droite."""
-
         conn = db()
-
         club = conn.execute("SELECT * FROM club WHERE id=1").fetchone()
-
         conn.close()
-
         club_name = str((club["name"] if club else "") or "Club")
-
         club_color = str((club["color1"] if club else "") or "#6f8fb5")
-
         self.mail_club_name = club_name
-
         self.mail_club_address = "direction@%s.fm" % self._mail_slug(club_name)
-
         club_initials = self._mail_initials(club_name)
 
         w, l = self.page_shell("Messagerie", "%s  •  %s" % (club_name, self.mail_club_address), icon="")
-
         self.msg_hero_sub = getattr(self, "_page_subtitle_label", None)
-
         l.setSpacing(9)
 
         w.setStyleSheet("""
             QFrame#MailRail, QFrame#MailList, QFrame#MailRead {
-                background:#0b1420; border:1px solid #22344a; border-radius:12px; }
-            QFrame#MailList { background:#0c1622; }
-            QFrame#MailAccount { background:#101c2b; border:1px solid #263a52; border-radius:10px; }
-            QFrame#MailStats { background:#0d1826; border:1px solid #22344a; border-radius:9px; }
-            QLabel#MailClubName { font-size:9.5pt; font-weight:1000; color:#f1f6fc; }
-            QLabel#MailAddress { font-size:7pt; color:#7f93ad; }
-            QLabel#MailUnread { background:#7d4757; color:#fbefF2; border-radius:9px;
-                padding:1px 7px; font-size:7.5pt; font-weight:1000; }
-            QLabel#MailSection { color:#6f829c; font-size:6.8pt; font-weight:900; letter-spacing:1.6px; }
+                background:#0b1523; border:1px solid #1c2d42; border-radius:12px; }
+            QFrame#MailList { background:#0c1726; }
+            QFrame#MailAccount { background:#0f1c2c; border:1px solid #20334a; border-radius:10px; }
+            QFrame#MailRule { background:#1a2b40; border:0; max-height:1px; }
+            QLabel#MailClubName { font-size:9.5pt; font-weight:900; color:#eff5fc; }
+            QLabel#MailAddress { font-size:7.4pt; color:#7b8fa9; }
+            QLabel#MailUnread { background:#274566; color:#e3f1ff; border-radius:8px;
+                padding:1px 7px; font-size:7.5pt; font-weight:900; }
+            QLabel#MailSection { color:#61748e; font-size:6.9pt; font-weight:800; letter-spacing:1.5px; }
             QPushButton#MailFolder { background:transparent; border:0; border-radius:8px;
-                text-align:left; padding:0; min-height:33px; }
-            QPushButton#MailFolder:hover { background:#131f2e; }
-            QPushButton#MailFolder:checked { background:#1d3655; }
-            QLabel#MailFolderName { background:transparent; color:#c2d1e2; font-size:8.5pt; font-weight:700; }
-            QLabel#MailFolderCount { background:#15253a; border:1px solid #263a54; border-radius:8px;
-                color:#8fa4bf; font-size:7pt; font-weight:900; padding:1px 6px; }
-            QLabel#MailListTitle { font-size:11pt; font-weight:1000; color:#f1f6fc; letter-spacing:.3px; }
-            QLineEdit#MailSearch { background:#0d1826; border:1px solid #2b3d55; border-radius:9px;
-                color:#e9f0f8; padding:7px 11px; font-weight:700; }
-            QLineEdit#MailSearch:focus { border-color:#5a7d9e; background:#0f1c2c; }
-            QPushButton#MailGhost { background:transparent; border:1px solid #2b3d55; border-radius:8px;
-                color:#aebfd3; font-size:7.5pt; font-weight:900; padding:6px 10px; }
-            QPushButton#MailGhost:hover { background:#152238; color:#eef4fb; border-color:#46617f; }
-            QPushButton#MailRailAction { background:#121e2e; border:1px solid #2b3d55; border-radius:8px;
-                color:#b9cade; font-size:7.5pt; font-weight:900; padding:7px 10px; text-align:left; }
-            QPushButton#MailRailAction:hover { background:#1a2a40; color:#f1f6fb; border-color:#45617f; }
-            QPushButton#MailDanger { background:transparent; border:1px solid #3d2b33; border-radius:8px;
-                color:#b98c96; font-size:7.5pt; font-weight:900; padding:6px 10px; }
-            QPushButton#MailDanger:hover { background:#2a1a20; border-color:#6d4653; color:#e0b3be; }
-            QTextBrowser#MailView { background:#0c1622; border:1px solid #1f3147; border-radius:10px;
-                padding:0; selection-background-color:#2a4760; }
+                text-align:left; padding:0; min-height:31px; }
+            QPushButton#MailFolder:hover { background:#111e2f; }
+            QPushButton#MailFolder:checked { background:#172a42; }
+            QLabel#MailFolderName { background:transparent; color:#bdccdd; font-size:8.5pt; font-weight:600; }
+            QLabel#MailFolderCount { background:#132135; border:0; border-radius:7px;
+                color:#8298b2; font-size:7pt; font-weight:800; padding:1px 6px; }
+            QLabel#MailListTitle { font-size:11.5pt; font-weight:900; color:#f2f7fd; letter-spacing:.2px; }
+            QLineEdit#MailSearch { background:#0e1a2a; border:1px solid #243850; border-radius:9px;
+                color:#e8f0f9; padding:7px 10px; font-weight:600; }
+            QLineEdit#MailSearch:focus { border-color:#4c739c; background:#101f31; }
+            QPushButton#MailGhost { background:transparent; border:1px solid #283c55; border-radius:8px;
+                color:#a9bcd1; font-size:7.2pt; font-weight:800; padding:5px 10px; letter-spacing:.4px; }
+            QPushButton#MailGhost:hover { background:#142338; color:#edf4fc; border-color:#3f5d80; }
+            QPushButton#MailRailAction { background:transparent; border:0; border-radius:8px;
+                color:#8fa4bd; font-size:7.4pt; font-weight:700; padding:7px 8px; text-align:left; }
+            QPushButton#MailRailAction:hover { background:#111e2f; color:#e9f1fa; }
+            QPushButton#MailDanger { background:transparent; border:0; border-radius:8px;
+                color:#8f7d89; font-size:7.4pt; font-weight:700; padding:7px 8px; text-align:left; }
+            QPushButton#MailDanger:hover { background:#241a22; color:#d9a7b3; }
+            QTextBrowser#MailView { background:#0b1523; border:0; border-radius:10px;
+                padding:0; selection-background-color:#2b4a68; }
         """)
 
         # ---------------- FILETS DE DOSSIERS ----------------
@@ -24345,7 +26389,7 @@ class MainWindow(QMainWindow):
                                       "transfer_departure",
                                       "loan_request", "loan_out_request", "contract_departure",
                                       "contract_expired"}, "Transferts, contrats et prêts"),
-            "scouting": ("Scouting", {"scout_report","scout_digest"}, "Rapports mensuels de recrutement (détail dans Transferts → Scouting)"),
+            "scouting": ("Scouting", {"scout_report","scout_digest","shortlist_alert"}, "Rapports mensuels de recrutement et alertes shortlist (détail dans Transferts → Scouting)"),
             "matchs": ("Matchs", {"match_report"}, "Rapports de match"),
             "club": ("Club & alertes", {"club_news", "facility_complete", "training_injury"}, "Vie du club et alertes"),
             "saison": ("Saison", {"season_summary", "season_title", "season_break", "season_ready"}, "Bilans et transitions de saison"),
@@ -24358,14 +26402,14 @@ class MainWindow(QMainWindow):
         self.msg_folder_names = {}
         self.msg_folder_counts = {}
 
-        rail = QFrame(); rail.setObjectName("MailRail"); rail.setFixedWidth(226)
+        rail = QFrame(); rail.setObjectName("MailRail"); rail.setFixedWidth(224)
         self.mail_rail = rail
-        rl = QVBoxLayout(rail); rl.setContentsMargins(10, 10, 10, 10); rl.setSpacing(7)
+        rl = QVBoxLayout(rail); rl.setContentsMargins(9, 9, 9, 9); rl.setSpacing(6)
 
         account = QFrame(); account.setObjectName("MailAccount")
         al = QHBoxLayout(account); al.setContentsMargins(8, 8, 8, 8); al.setSpacing(9)
-        avatar = QLabel(); avatar.setFixedSize(38, 38)
-        avatar.setPixmap(self._mail_avatar(club_initials, 38, club_color))
+        avatar = QLabel(); avatar.setFixedSize(36, 36)
+        avatar.setPixmap(self._mail_avatar(club_initials, 36, club_color))
         al.addWidget(avatar)
         acol = QVBoxLayout(); acol.setSpacing(0)
         _short_name = club_name if len(club_name) <= 21 else club_name[:20] + "…"
@@ -24386,40 +26430,27 @@ class MainWindow(QMainWindow):
         al.addWidget(self.msg_badge)
         rl.addWidget(account)
 
-        stats = QFrame(); stats.setObjectName("MailStats")
-        sl = QHBoxLayout(stats); sl.setContentsMargins(8, 5, 8, 5); sl.setSpacing(4)
-        def mail_stat(caption, color):
-            box = QVBoxLayout(); box.setSpacing(0)
-            value = QLabel("—"); value.setAlignment(Qt.AlignCenter)
-            value.setStyleSheet("font-size:11pt;font-weight:1000;color:%s;" % color)
-            cap = QLabel(caption); cap.setAlignment(Qt.AlignCenter)
-            cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#8b9cb5;letter-spacing:.5px;")
-            box.addWidget(value); box.addWidget(cap)
-            return box, value
-        _b1, self.msg_hero_unread = mail_stat("NON LUS", "#7fc7e8")
-        _b2, self.msg_hero_action = mail_stat("À TRAITER", "#d9b46a")
-        _b3, self.msg_hero_dossiers = mail_stat("DOSSIERS", "#9fb7d6")
-        for _box in (_b1, _b2, _b3): sl.addLayout(_box, 1)
-        rl.addWidget(stats)
+        # Compteurs : uniquement sur les lignes de dossiers (bandeau redondant supprimé).
 
         def section_caption(text):
             lab = QLabel(text); lab.setObjectName("MailSection")
+            lab.setStyleSheet("padding-top:4px;")
             return lab
 
         def folder_button(parent, key, label, icon_kind):
             btn = QPushButton(); btn.setObjectName("MailFolder"); btn.setCheckable(True)
-            btn.setCursor(Qt.PointingHandCursor); btn.setMinimumHeight(33)
+            btn.setCursor(Qt.PointingHandCursor); btn.setMinimumHeight(31)
             btn.setToolTip(self.msg_categories[key][2])
-            row = QHBoxLayout(btn); row.setContentsMargins(9, 0, 9, 0); row.setSpacing(8)
+            row = QHBoxLayout(btn); row.setContentsMargins(8, 0, 8, 0); row.setSpacing(8)
             icon = QLabel(); icon.setFixedSize(16, 16); icon.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            icon.setPixmap(self._make_icon(icon_kind, 15, "#8fa4bf"))
+            icon.setPixmap(self._make_icon(icon_kind, 14, "#7f93ad"))
             icon.setStyleSheet("background:transparent;")
             name = QLabel(label); name.setObjectName("MailFolderName")
             name.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             name.setMinimumWidth(0); name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             count = QLabel(""); count.setObjectName("MailFolderCount")
             count.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-            count.setAlignment(Qt.AlignCenter); count.setMinimumWidth(20)
+            count.setAlignment(Qt.AlignCenter); count.setMinimumWidth(19)
             row.addWidget(icon); row.addWidget(name, 1); row.addWidget(count)
             btn.setChecked(key == self.msg_filter)
             btn.clicked.connect(lambda checked=False, k=key: self._set_message_filter(k))
@@ -24437,13 +26468,16 @@ class MainWindow(QMainWindow):
             folder_button(rl, key, self.msg_categories[key][0], icon_kind)
         rl.addStretch(1)
 
-        arch_btn = QPushButton("  HISTORIQUE"); arch_btn.setObjectName("MailRailAction")
-        arch_btn.setCursor(Qt.PointingHandCursor); arch_btn.setMinimumHeight(32)
+        rule = QFrame(); rule.setObjectName("MailRule"); rule.setFixedHeight(1)
+        rl.addWidget(rule)
+        arch_btn = QPushButton("HISTORIQUE"); arch_btn.setObjectName("MailRailAction")
+        arch_btn.setCursor(Qt.PointingHandCursor); arch_btn.setMinimumHeight(30)
         arch_btn.setToolTip("Consulter les messages archivés en base (lecture seule).")
         arch_btn.clicked.connect(self.open_message_archive)
         rl.addWidget(arch_btn)
         self.msg_delete_all_btn = QPushButton("PURGER LA BOÎTE")
-        self.msg_delete_all_btn.setObjectName("MailDanger"); self.msg_delete_all_btn.setMinimumHeight(30)
+        self.msg_delete_all_btn.setObjectName("MailDanger"); self.msg_delete_all_btn.setMinimumHeight(28)
+        self.msg_delete_all_btn.setCursor(Qt.PointingHandCursor)
         self.msg_delete_all_btn.setToolTip("Supprimer définitivement les messages traités")
         self.msg_delete_all_btn.clicked.connect(self.delete_all_messages)
         rl.addWidget(self.msg_delete_all_btn)
@@ -24461,29 +26495,69 @@ class MainWindow(QMainWindow):
 
         # ---------------- LISTE ----------------
         list_panel = QFrame(); list_panel.setObjectName("MailList")
-        ll = QVBoxLayout(list_panel); ll.setContentsMargins(10, 10, 10, 10); ll.setSpacing(7)
+        list_panel.setMinimumWidth(252)
+        ll = QVBoxLayout(list_panel); ll.setContentsMargins(12, 11, 12, 11); ll.setSpacing(8)
+
+        title_row = QHBoxLayout(); title_row.setSpacing(8)
+        self.mail_folder_combo = QComboBox(); self.mail_folder_combo.setMinimumHeight(32)
+        self.mail_folder_combo.setMinimumWidth(168); self.mail_folder_combo.setVisible(False)
+        for key in self.msg_categories:
+            self.mail_folder_combo.addItem(self.msg_categories[key][0], key)
+        self.mail_folder_combo.currentIndexChanged.connect(self._mail_folder_combo_changed)
+        title_row.addWidget(self.mail_folder_combo)
+        title_col = QVBoxLayout(); title_col.setSpacing(0)
+        self.mail_folder_title = QLabel("Boîte de réception"); self.mail_folder_title.setObjectName("MailListTitle")
+        self.mail_folder_title.setMinimumWidth(0)
+        self.inbox_subtitle = QLabel("0 message"); self.inbox_subtitle.setObjectName("Muted")
+        self.inbox_subtitle.setMinimumWidth(0)
+        title_col.addWidget(self.mail_folder_title)
+        title_col.addWidget(self.inbox_subtitle)
+        title_row.addLayout(title_col)
+        title_row.addStretch()
+        self.msg_mark_all_btn = QPushButton("TOUT LU"); self.msg_mark_all_btn.setObjectName("MailGhost")
+        self.msg_mark_all_btn.setMinimumHeight(28); self.msg_mark_all_btn.setCursor(Qt.PointingHandCursor)
+        self.msg_mark_all_btn.setToolTip("Marquer tous les messages comme lus")
+        self.msg_mark_all_btn.clicked.connect(self.mark_all_messages_read)
+        title_row.addWidget(self.msg_mark_all_btn)
+        self.mail_overflow_btn=QToolButton(); self.mail_overflow_btn.setPopupMode(QToolButton.InstantPopup)
+        self.mail_overflow_btn.setMinimumHeight(28); self.mail_overflow_btn.setMinimumWidth(30)
+        self.mail_overflow_btn.setCursor(Qt.PointingHandCursor); self.mail_overflow_btn.setToolTip("Plus d'actions")
+        self.mail_overflow_btn.setIcon(QIcon(self._make_icon(300,13,"#a9bcd1")))
+        self.mail_overflow_btn.setStyleSheet("QToolButton{background:#0f1c2c;border:1px solid #263a52;"
+                                             "border-radius:8px;padding:5px 7px;}"
+                                             "QToolButton:hover{background:#16263b;border-color:#3f5d80;}")
+        mail_menu=QMenu(self.mail_overflow_btn)
+        mail_menu.addAction("Tout marquer comme lu", lambda _=False: self.mark_all_messages_read())
+        mail_menu.addSeparator()
+        mail_menu.addAction("Historique", lambda _=False: self.open_message_archive())
+        mail_menu.addAction("Purger la boîte", lambda _=False: self.delete_all_messages())
+        self.mail_overflow_btn.setMenu(mail_menu)
+        self.mail_overflow_btn.setVisible(False)
+        title_row.addWidget(self.mail_overflow_btn)
+        ll.addLayout(title_row)
 
         search_row = QHBoxLayout(); search_row.setSpacing(7)
-        search_icon = QLabel(); search_icon.setFixedSize(30, 30); search_icon.setAlignment(Qt.AlignCenter)
-        search_icon.setPixmap(self._make_icon(12, 16, "#8fa4bf"))
-        search_icon.setStyleSheet("background:#152030;border:1px solid #354352;border-radius:15px;")
         self.msg_search = QLineEdit(); self.msg_search.setObjectName("MailSearch")
-        self.msg_search.setPlaceholderText("Rechercher un message, un joueur, un club…")
+        self.msg_search.setPlaceholderText("Rechercher…")
+        self.msg_search.setToolTip("Rechercher un message, un expéditeur, un joueur, un club, une date")
         self.msg_search.setMinimumHeight(36); self.msg_search.setClearButtonEnabled(True)
+        attach_clear_button_tooltip(self.msg_search, "Effacer la recherche")
+        self.msg_search.addAction(QIcon(self._make_icon(12, 15, "#7c90aa")), QLineEdit.LeadingPosition)
         self.msg_search.textChanged.connect(self._refresh_messages_ui)
-        search_row.addWidget(search_icon); search_row.addWidget(self.msg_search, 1)
-        self.msg_search.setMinimumWidth(140)
-        self.msg_sort = QComboBox(); self.msg_sort.setMinimumHeight(32); self.msg_sort.setMinimumWidth(132)
+        self.msg_search.setMinimumWidth(116)
+        search_row.addWidget(self.msg_search, 1)
+        self.msg_sort = QComboBox(); self.msg_sort.setMinimumHeight(32)
+        self.msg_sort.setFixedWidth(146)
         self.msg_sort.addItems(["Plus récents", "Plus anciens", "Prioritaires"])
         self.msg_sort.currentIndexChanged.connect(self._refresh_messages_ui)
         search_row.addWidget(self.msg_sort)
         self.msg_sort_btn = QToolButton(); self.msg_sort_btn.setPopupMode(QToolButton.InstantPopup)
         self.msg_sort_btn.setMinimumHeight(32); self.msg_sort_btn.setMinimumWidth(34)
         self.msg_sort_btn.setCursor(Qt.PointingHandCursor); self.msg_sort_btn.setToolTip("Trier les messages")
-        self.msg_sort_btn.setIcon(QIcon(self._make_icon(300, 14, "#aebfd3")))
-        self.msg_sort_btn.setStyleSheet("QToolButton{background:#121e2e;border:1px solid #2b3d55;"
+        self.msg_sort_btn.setIcon(QIcon(self._make_icon(300, 13, "#a9bcd1")))
+        self.msg_sort_btn.setStyleSheet("QToolButton{background:#0f1c2c;border:1px solid #263a52;"
                                         "border-radius:8px;padding:5px 8px;}"
-                                        "QToolButton:hover{background:#1a2a40;border-color:#45617f;}")
+                                        "QToolButton:hover{background:#16263b;border-color:#3f5d80;}")
         sort_menu = QMenu(self.msg_sort_btn)
         for label in ("Plus récents", "Plus anciens", "Prioritaires"):
             action = sort_menu.addAction(label)
@@ -24493,45 +26567,14 @@ class MainWindow(QMainWindow):
         search_row.addWidget(self.msg_sort_btn)
         ll.addLayout(search_row)
 
-        title_row = QHBoxLayout(); title_row.setSpacing(8)
-        self.mail_folder_combo = QComboBox(); self.mail_folder_combo.setMinimumHeight(32)
-        self.mail_folder_combo.setMinimumWidth(170); self.mail_folder_combo.setVisible(False)
-        for key in self.msg_categories:
-            self.mail_folder_combo.addItem(self.msg_categories[key][0], key)
-        self.mail_folder_combo.currentIndexChanged.connect(self._mail_folder_combo_changed)
-        title_row.addWidget(self.mail_folder_combo)
-        self.mail_folder_title = QLabel("Boîte de réception"); self.mail_folder_title.setObjectName("MailListTitle")
-        self.mail_folder_title.setMinimumWidth(0)
-        title_row.addWidget(self.mail_folder_title)
-        self.inbox_subtitle = QLabel("0 message"); self.inbox_subtitle.setObjectName("Muted")
-        self.inbox_subtitle.setMinimumWidth(0)
-        title_row.addWidget(self.inbox_subtitle)
-        title_row.addStretch()
-        self.msg_mark_all_btn = QPushButton("TOUT LU"); self.msg_mark_all_btn.setObjectName("MailGhost")
-        self.msg_mark_all_btn.setMinimumHeight(30); self.msg_mark_all_btn.setCursor(Qt.PointingHandCursor)
-        self.msg_mark_all_btn.setToolTip("Marquer tous les messages comme lus")
-        self.msg_mark_all_btn.clicked.connect(self.mark_all_messages_read)
-        title_row.addWidget(self.msg_mark_all_btn)
-        self.mail_overflow_btn=QToolButton(); self.mail_overflow_btn.setPopupMode(QToolButton.InstantPopup)
-        self.mail_overflow_btn.setMinimumHeight(30); self.mail_overflow_btn.setMinimumWidth(30)
-        self.mail_overflow_btn.setCursor(Qt.PointingHandCursor); self.mail_overflow_btn.setToolTip("Plus d'actions")
-        self.mail_overflow_btn.setIcon(QIcon(self._make_icon(300,14,"#aebfd3")))
-        self.mail_overflow_btn.setStyleSheet("QToolButton{background:#121e2e;border:1px solid #2b3d55;"
-                                             "border-radius:8px;padding:5px 7px;}"
-                                             "QToolButton:hover{background:#1a2a40;border-color:#45617f;}")
-        mail_menu=QMenu(self.mail_overflow_btn)
-        mail_menu.addAction("Historique", lambda _=False: self.open_message_archive())
-        mail_menu.addAction("Purger la boîte", lambda _=False: self.delete_all_messages())
-        self.mail_overflow_btn.setMenu(mail_menu)
-        self.mail_overflow_btn.setVisible(False)
-        title_row.addWidget(self.mail_overflow_btn)
-        ll.addLayout(title_row)
-
         self.action_message_list = QListWidget()
-        self.action_message_list.setMinimumWidth(280)
+        self.action_message_list.setMinimumWidth(248)
         self.action_message_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.action_message_list.setUniformItemSizes(True)
-        self.action_message_list.setSpacing(1)
+        self.action_message_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.action_message_list.setMouseTracking(True)
+        self.action_message_list.viewport().setAttribute(Qt.WA_Hover, True)
+        self.action_message_list.setSpacing(0)
         self.action_message_list.setSelectionMode(QAbstractItemView.SingleSelection)
         self.action_message_list.setItemDelegate(MessageListDelegate(self.action_message_list))
         self.action_message_list.setStyleSheet("QListWidget{background:transparent;border:0;outline:0;}"
@@ -24541,7 +26584,8 @@ class MainWindow(QMainWindow):
 
         # ---------------- LECTURE ----------------
         detail_panel = QFrame(); detail_panel.setObjectName("MailRead")
-        dl = QVBoxLayout(detail_panel); dl.setContentsMargins(12, 10, 12, 10); dl.setSpacing(8)
+        detail_panel.setMinimumWidth(330)
+        dl = QVBoxLayout(detail_panel); dl.setContentsMargins(14, 11, 14, 10); dl.setSpacing(8)
         detail_head = QHBoxLayout(); detail_head.setSpacing(6)
         read_title = QLabel("LECTURE"); read_title.setObjectName("MailSection")
         detail_head.addWidget(read_title); detail_head.addStretch()
@@ -24551,7 +26595,7 @@ class MainWindow(QMainWindow):
         self.action_message_detail = QTextBrowser(); self.action_message_detail.setObjectName("MailView")
         self.action_message_detail.setOpenLinks(False)
         self.action_message_detail.setFrameShape(QFrame.NoFrame)
-        self.action_message_detail.document().setDocumentMargin(18)
+        self.action_message_detail.document().setDocumentMargin(20)
         self.action_message_detail.setMinimumHeight(200)
         dl.addWidget(self.action_message_detail, 1)
         self.msg_action_bar = QHBoxLayout(); self.msg_action_bar.setSpacing(7); self.msg_action_bar.addStretch()
@@ -24561,12 +26605,14 @@ class MainWindow(QMainWindow):
         self.mail_split = split
         split.addWidget(list_panel); split.addWidget(detail_panel)
         split.setChildrenCollapsible(False)
+        split.setHandleWidth(7)
         split.setSizes([400, 640]); split.setStretchFactor(0, 0); split.setStretchFactor(1, 1)
 
         main = QHBoxLayout(); main.setSpacing(9)
         main.addWidget(rail); main.addWidget(split, 1)
         l.addLayout(main, 1)
         QTimer.singleShot(0, self._fit_mail_layout)
+        QTimer.singleShot(0, self._fit_mail_identity)
         return w
 
     def _mail_folder_combo_changed(self, index):
@@ -24611,45 +26657,50 @@ class MainWindow(QMainWindow):
 
     def delete_all_messages(self):
 
-        """Supprime la totalite de la messagerie apres confirmation manuelle.
+        """Supprime les messages traités après confirmation manuelle.
 
-        PROTECTION : les dossiers EN ATTENTE restent vivants — leur reponse
-        arrivera quand meme."""
+        PROTECTION : les dossiers réellement en cours (réponse attendue ou
+        décision à prendre) restent vivants — leur réponse arrivera quand même.
+        """
 
         conn=db()
-
-        count=int(conn.execute("SELECT COUNT(*) n FROM manager_message").fetchone()["n"])
-
-        pending=int(conn.execute("SELECT COUNT(*) n FROM manager_message WHERE status='waiting'").fetchone()["n"])
-
+        rows=[dict(r) for r in conn.execute("SELECT * FROM manager_message").fetchall()]
         conn.close()
-
+        count=len(rows)
         if count==0:
-
-            self.show_game_message("Messagerie","La boite de reception est deja vide.","info"); return
-
-        keep=f" {pending} dossier(s) en cours resteront actifs : les reponses arriveront normalement." if pending else ""
-
-        if not self.show_game_message("Tout supprimer", f"{count} message(s) seront supprimes definitivement.{keep}", "warning", confirm=True, confirm_text="TOUT SUPPRIMER"):
-
+            self.show_game_message("Messagerie","La boîte de réception est déjà vide.","info"); return
+        protected_ids=[]
+        for msg in rows:
+            kind=str(msg.get("kind") or "")
+            status=str(msg.get("status") or "")
+            if status=="waiting" and kind in DOSSIER_MESSAGE_KINDS:
+                protected_ids.append(int(msg["id"]))
+            elif self._message_is_actionable(msg):
+                protected_ids.append(int(msg["id"]))
+        to_delete=count-len(protected_ids)
+        if to_delete<=0:
+            self.show_game_message("Messagerie","Aucun message traité à purger : les dossiers en cours restent actifs.","info"); return
+        keep=(f" {len(protected_ids)} dossier(s) en cours resteront actifs : les réponses arriveront normalement."
+              if protected_ids else "")
+        if not self.show_game_message(
+                "Tout supprimer",
+                f"{to_delete} message(s) seront supprimés définitivement.{keep}",
+                "warning", confirm=True, confirm_text="TOUT SUPPRIMER"):
             return
-
-        conn=db(); conn.execute("DELETE FROM manager_message WHERE status<>'waiting'"); conn.commit(); conn.close()
-
+        conn=db()
+        if protected_ids:
+            _ph=",".join("?"*len(protected_ids))
+            conn.execute(f"DELETE FROM manager_message WHERE id NOT IN ({_ph})", protected_ids)
+        else:
+            conn.execute("DELETE FROM manager_message")
+        conn.commit(); conn.close()
         self._manager_messages=[]
-
         if hasattr(self,"msg_badge"): self.msg_badge.setVisible(False)
-
         if hasattr(self,"inbox_nav_badge"): self.inbox_nav_badge.setVisible(False)
-
-        self.show_game_message("Messagerie", f"{count} message(s) supprimes.", "info")
-
+        self.show_game_message("Messagerie", f"{to_delete} message(s) supprimés.", "info")
         conn=db(); rows=conn.execute("SELECT * FROM manager_message ORDER BY id DESC LIMIT 400").fetchall(); conn.close()
-
         self.refresh_manager_message_queue(rows)
-
         self._refresh_messages_ui()
-
 
 
     def _message_outcome(self, msg):
@@ -24659,6 +26710,33 @@ class MainWindow(QMainWindow):
         except Exception:
             data={}
         return str(data.get("outcome") or "")
+
+    @staticmethod
+    def _fold_search_text(text):
+        import unicodedata
+        raw=str(text or "").lower()
+        return "".join(ch for ch in unicodedata.normalize("NFKD",raw)
+                       if not unicodedata.combining(ch))
+
+    def _message_search_haystack(self,msg):
+        try: data=json.loads(msg.get("action_data") or "{}")
+        except Exception: data={}
+        kind=str(msg.get("kind") or "")
+        sender,address,_initials,_color=self._message_sender(msg)
+        try: category=self.msg_categories.get(self._message_category(kind),(kind,))[0]
+        except Exception: category=self._message_category(kind)
+        labels=[str(msg.get("title") or ""),str(msg.get("body") or ""),kind,
+                self._message_kind_meta(kind,msg.get("status",""))[2],str(category),
+                sender,address,str(msg.get("created_date") or ""),str(msg.get("due_date") or "")]
+        for key in ("created_date","due_date"):
+            if msg.get(key):
+                try: labels.append(fmt_date_fr(str(msg.get(key))))
+                except Exception: pass
+        for key in ("player_name","buyer_name","club_name","agent_name","outcome",
+                    "interest_reason","journalist","outlet","article_type"):
+            if data.get(key):
+                labels.append(str(data.get(key)))
+        return self._fold_search_text(" ".join(labels))
 
     def _message_is_actionable(self, msg):
         """Un message qui attend VRAIMENT une décision du manager.
@@ -24757,6 +26835,7 @@ class MainWindow(QMainWindow):
 
         if kind=="scout_report": return "SC","#9d8fc4","SCOUTING"
         if kind=="scout_digest": return "SC","#9d8fc4","RAPPORT MENSUEL"
+        if kind=="shortlist_alert": return "SL","#c9b66f","ALERTE SHORTLIST"
 
         if kind in ("contract_offer","free_agent_contract"): return "CT","#6fa58a","CONTRAT"
 
@@ -24806,6 +26885,10 @@ class MainWindow(QMainWindow):
 
             return "closed"
 
+        if kind in INFORMATIONAL_MESSAGE_KINDS:
+
+            return "done"
+
         status=str(msg.get("status") or "")
 
         if status=="ready": return "ready"
@@ -24817,23 +26900,15 @@ class MainWindow(QMainWindow):
 
 
     def _refresh_messages_ui(self):
-
         """Reconstruit la liste : familles, non-lus, a traiter, tri et recherche."""
-
         if not hasattr(self, "action_message_list"):
-
             return
-
-        current_item=self.action_message_list.currentItem()
-
-        selected_id=current_item.data(Qt.UserRole) if current_item else None
-
+        preserve_scroll = getattr(self, "_mail_preserve_scroll", None)
+        current_item = self.action_message_list.currentItem()
+        selected_id = current_item.data(Qt.UserRole) if current_item else None
         self.action_message_list.blockSignals(True); self.action_message_list.clear()
-
         search = (self.msg_search.text() or "").strip().lower()
-
         conn = db()
-
         # Identite du club : un changement de club doit se voir ici aussi.
         try:
             _club = conn.execute("SELECT name,color1 FROM club WHERE id=1").fetchone()
@@ -24841,477 +26916,387 @@ class MainWindow(QMainWindow):
                 _name = str(_club["name"]); _color = str(_club["color1"] or "#6f8fb5")
                 self.mail_club_name = _name
                 self.mail_club_address = "direction@%s.fm" % self._mail_slug(_name)
-                if hasattr(self, "mail_name_label"):
-                    self.mail_name_label.setText(_name if len(_name) <= 21 else _name[:20] + "…")
-                    self.mail_name_label.setToolTip(_name)
-                if hasattr(self, "mail_addr_label"):
-                    _addr = self.mail_club_address
-                    self.mail_addr_label.setText(_addr if len(_addr) <= 29 else _addr[:28] + "…")
-                    self.mail_addr_label.setToolTip(_addr)
+                try: self._fit_mail_identity()
+                except Exception: pass
                 if hasattr(self, "mail_avatar_label"):
                     _ini = "".join(part[0] for part in _name.split()[:2]).upper() or "FC"
-                    self.mail_avatar_label.setPixmap(self._mail_avatar(_ini, 38, _color))
+                    self.mail_avatar_label.setPixmap(self._mail_avatar(_ini, 36, _color))
         except Exception:
             pass
 
         messages = conn.execute("SELECT * FROM manager_message ORDER BY id DESC LIMIT 240").fetchall()
-
         conn.close()
 
         # Familles masquees par les options.
-        visible=[]
+        visible = []
         for message in messages:
-            category=self._message_category(message.get("kind",""))
+            category = self._message_category(message.get("kind", ""))
             if not self._category_enabled(category):
                 continue
-            if str(message.get("kind") or "")=="scout_report":
+            if str(message.get("kind") or "") == "scout_report":
                 continue
-            if str(message.get("kind") or "")=="media" and self._media_messages_hidden():
+            if str(message.get("kind") or "") == "media" and self._media_messages_hidden():
                 continue
             visible.append(message)
-        messages=[message for message in visible if str(message.get("kind") or "")!="scout_report"]
-        unread_count=self.message_badge_count()
-        action_count=sum(1 for message in messages if self._message_is_actionable(message))
+        messages = [message for message in visible if str(message.get("kind") or "") != "scout_report"]
+        unread_count = self.message_badge_count()
+        action_count = sum(1 for message in messages if self._message_is_actionable(message))
 
         self._apply_message_badges(unread_count)
-
-        dossiers_count=sum(1 for message in messages if self._message_category(message.get("kind",""))=="dossiers")
-
-        if hasattr(self,"msg_hero_unread"):
+        dossiers_count = sum(1 for message in messages if self._message_category(message.get("kind", "")) == "dossiers")
+        if hasattr(self, "msg_hero_unread"):
             self.msg_hero_unread.setText(str(unread_count))
-        if hasattr(self,"msg_hero_action"):
+        if hasattr(self, "msg_hero_action"):
             self.msg_hero_action.setText(str(action_count))
-        if hasattr(self,"msg_hero_dossiers"):
+        if hasattr(self, "msg_hero_dossiers"):
             self.msg_hero_dossiers.setText(str(dossiers_count))
-        if hasattr(self,"msg_hero_sub"):
-            self.msg_hero_sub.setText(f"{getattr(self,'mail_club_address','boite@club.fm')}  •  "
+        if hasattr(self, "msg_hero_sub"):
+            self.msg_hero_sub.setText(f"{getattr(self, 'mail_club_address', 'boite@club.fm')}  •  "
                                       f"{len(messages)} message(s)  •  {unread_count} non lu(s)")
 
         # Compteurs des pastilles.
-        if hasattr(self,"msg_filter_chips") and hasattr(self,"msg_categories"):
-            folder_counts=getattr(self,"msg_folder_counts",{})
-            for key,chip in self.msg_filter_chips.items():
-                if key=="all":
-                    count=len(messages)
-                elif key=="unread":
-                    count=unread_count
-                elif key=="action":
-                    count=action_count
+        if hasattr(self, "msg_filter_chips") and hasattr(self, "msg_categories"):
+            folder_counts = getattr(self, "msg_folder_counts", {})
+            for key, chip in self.msg_filter_chips.items():
+                if key == "all":
+                    count = len(messages)
+                elif key == "unread":
+                    count = unread_count
+                elif key == "action":
+                    count = action_count
                 else:
-                    kinds=self.msg_categories[key][1]
-                    count=sum(1 for message in messages if message.get("kind") in kinds)
-                badge=folder_counts.get(key)
+                    kinds = self.msg_categories[key][1]
+                    count = sum(1 for message in messages if message.get("kind") in kinds)
+                badge = folder_counts.get(key)
                 if badge is not None:
                     badge.setText(str(count) if count else "")
-                    badge.setVisible(count>0)
+                    badge.setVisible(count > 0)
 
-        filtered=[]
+        filtered = []
         for msg in messages:
-
             title = msg["title"] or ""
-
             body = msg["body"] or ""
-
             kind = msg.get("kind", "")
-
-            current_filter=getattr(self,"msg_filter","all")
-
-            if current_filter=="unread" and msg["is_read"]:
-
+            current_filter = getattr(self, "msg_filter", "all")
+            if current_filter == "unread" and msg["is_read"]:
                 continue
-
-            if current_filter=="action" and not self._message_is_actionable(msg):
-
+            if current_filter == "action" and not self._message_is_actionable(msg):
                 continue
-
-            if current_filter not in ("all","unread","action") and self._message_category(kind)!=current_filter:
-
+            if current_filter not in ("all", "unread", "action") and self._message_category(kind) != current_filter:
                 continue
-
             if search:
-
-                hay=" ".join((str(title),str(body),str(kind),self._message_kind_meta(kind)[2])).lower()
-
-                if search not in hay:
-
+                hay = self._message_search_haystack(msg)
+                terms = [self._fold_search_text(part) for part in str(search).split() if part.strip()]
+                if any(term not in hay for term in terms):
                     continue
-
             filtered.append(msg)
 
-        sort_mode=self.msg_sort.currentText() if hasattr(self,"msg_sort") else "Plus récents"
-
-        if sort_mode=="Plus anciens":
-            filtered.sort(key=lambda m:int(m["id"] or 0))
-        elif sort_mode=="Prioritaires":
-            filtered.sort(key=lambda m:(0 if str(m.get("status") or "")=="ready" else 1,
-                                        0 if not m["is_read"] else 1,
-                                        -int(m["id"] or 0)))
+        sort_mode = self.msg_sort.currentText() if hasattr(self, "msg_sort") else "Plus récents"
+        if sort_mode == "Plus anciens":
+            filtered.sort(key=lambda m: int(m["id"] or 0))
+        elif sort_mode == "Prioritaires":
+            filtered.sort(key=lambda m: (0 if self._message_is_actionable(m) else
+                                         1 if str(m.get("status") or "") == "waiting" and
+                                         str(m.get("kind") or "") in DOSSIER_MESSAGE_KINDS else 2,
+                                         0 if not m["is_read"] else 1,
+                                         -int(m["id"] or 0)))
         else:
-            filtered.sort(key=lambda m:int(m["id"] or 0), reverse=True)
+            filtered.sort(key=lambda m: int(m["id"] or 0), reverse=True)
 
-        if hasattr(self,"inbox_subtitle"):
-
-            plural="s" if len(filtered)>1 else ""
-
-            self.inbox_subtitle.setText(f"{len(filtered)} message{'s' if len(filtered)>1 else ''}  •  "
-                                        f"{unread_count} non lu{'s' if unread_count>1 else ''}")
+        if hasattr(self, "inbox_subtitle"):
+            self.inbox_subtitle.setText(f"{len(filtered)} message{'s' if len(filtered) > 1 else ''}")
 
         for msg in filtered:
-
             title = str(msg["title"] or "")
-
             body = str(msg["body"] or "")
-
             kind = str(msg.get("kind", ""))
-
-            badge,color,label=self._message_kind_meta(kind,msg.get("status",""))
-
-            preview=" ".join(body.split())[:118]
-
-            if len(body)>118: preview+="…"
-
-            status_code=self._message_status_code(msg)
-
+            badge, color, label = self._message_kind_meta(kind, msg.get("status", ""))
+            preview = " ".join(body.split())[:118]
+            if len(body) > 118:
+                preview += "…"
+            status_code = self._message_status_code(msg)
             date_label = fmt_date_fr(msg["created_date"]) if msg["created_date"] else ""
-
             item = QListWidgetItem()
-
             item.setData(Qt.UserRole, msg["id"])
-
             item.setData(MessageListDelegate.ROLE_TITLE, title)
-
             item.setData(MessageListDelegate.ROLE_PREVIEW, preview or label)
-
             item.setData(MessageListDelegate.ROLE_DATE, date_label)
-
             item.setData(MessageListDelegate.ROLE_STATUS, status_code)
-
             item.setData(MessageListDelegate.ROLE_UNREAD, not bool(msg["is_read"]))
-
             item.setData(MessageListDelegate.ROLE_COLOR, color)
-
             item.setData(MessageListDelegate.ROLE_BADGE, badge)
-
             item.setData(MessageListDelegate.ROLE_KIND, label)
             sender, _address, initials, _sender_color = self._message_sender(msg)
             item.setData(MessageListDelegate.ROLE_SENDER, sender)
             item.setData(MessageListDelegate.ROLE_INITIALS, initials)
-
-            item.setSizeHint(QSize(360, 76))
-
+            item.setSizeHint(QSize(360, MessageListDelegate.ROW_HEIGHT))
             item.setToolTip(f"{title}\n{body[:180]}")
-
             self.action_message_list.addItem(item)
 
         self.action_message_list.blockSignals(False)
 
         # Selection conservee si le message est toujours visible.
-        reselected=False
-
+        reselected = False
         if selected_id is not None:
-
             for row in range(self.action_message_list.count()):
-
-                if self.action_message_list.item(row).data(Qt.UserRole)==selected_id:
-
-                    if self.action_message_list.currentRow()==row:
-
+                if self.action_message_list.item(row).data(Qt.UserRole) == selected_id:
+                    if self.action_message_list.currentRow() == row:
                         self._on_message_selected(row)
-
                     else:
-
                         self.action_message_list.setCurrentRow(row)
-
-                    reselected=True; break
-
+                    reselected = True
+                    break
         if not reselected:
-
-            if self.action_message_list.count()==0:
-
-                while self.msg_action_bar.count():
-
-                    bar_item=self.msg_action_bar.takeAt(0)
-
-                    w=bar_item.widget()
-
-                    if w is not None:
-                        w.setParent(None); w.deleteLater()
-
-                if hasattr(self,"msg_detail_hint"):
+            while self.msg_action_bar.count():
+                bar_item = self.msg_action_bar.takeAt(0)
+                w = bar_item.widget()
+                if w is not None:
+                    w.setParent(None); w.deleteLater()
+            if self.action_message_list.count() == 0:
+                if hasattr(self, "msg_detail_hint"):
                     self.msg_detail_hint.setText("Aucun message")
                 self.action_message_detail.setHtml(
-                    "<div style='color:#93a6bf;padding:28px;text-align:center;font-family:Segoe UI'>"
-                    "<h3 style='color:#e6eef8'>Aucun message dans ce filtre</h3>"
-                    "<p>Essaie une autre famille, efface la recherche ou change le tri.</p></div>")
+                    self._message_placeholder_html("Aucun message ici", "Essaie un autre dossier ou efface la recherche."))
             elif not self.action_message_list.currentItem():
-
-                # Pas de sélection automatique : ouvrir un filtre ne doit pas
-                # marquer le premier message comme lu à la place du manager.
-                if hasattr(self,"msg_detail_hint"):
+                # Pas de selection automatique : ouvrir un filtre ne doit pas
+                # marquer le premier message comme lu a la place du manager.
+                if hasattr(self, "msg_detail_hint"):
                     self.msg_detail_hint.setText("Sélectionne un message")
                 self.action_message_detail.setHtml(
-                    "<div style='color:#93a6bf;padding:28px;text-align:center;font-family:Segoe UI'>"
-                    "<h3 style='color:#e6eef8'>Sélectionne un message</h3>"
-                    "<p>Clique une ligne à gauche pour lire le courrier et afficher ses actions.</p></div>")
+                    self._message_placeholder_html("Sélectionne un message", "Choisis un courrier dans la liste pour le lire."))
+            try: QTimer.singleShot(60, self._center_message_placeholder)
+            except Exception: pass
+        if preserve_scroll is not None:
+            try:
+                bar = self.action_message_list.verticalScrollBar()
+                bar.setValue(min(int(preserve_scroll), bar.maximum()))
+            except Exception:
+                pass
+
+    def _message_placeholder_html(self, title, subtitle):
+        """Bloc d'attente CENTRÉ verticalement dans le panneau de lecture.
+
+        Qt ignore padding/margin dans le HTML riche : seuls les <br/> répétés
+        décalent réellement le texte (mesuré). Le nombre est calculé sur la
+        hauteur courante du panneau ; un recalcul différé (60 ms) corrige la
+        première ouverture, quand la géométrie n'est pas encore stabilisée."""
+        try:
+            _h = int(self.action_message_detail.height())
+        except Exception:
+            _h = 0
+        _lines = max(0, int(round(((_h / 2.0) - 34.0) / 19.0))) if _h > 220 else 3
+        return ("<body style='background:#0b1523'>" + "<br/>" * _lines +
+                "<div style='color:#8ea2ba;text-align:center;font-family:Segoe UI'>"
+                f"<div style='font-size:12pt;font-weight:700;color:#dce8f5;margin-bottom:6px'>{title}</div>"
+                f"<div style='font-size:9pt'>{subtitle}</div></div>")
+
+    def _center_message_placeholder(self):
+        """Recalcule le centrage du bloc d'attente une fois la page posée."""
+        try:
+            if not hasattr(self, "action_message_detail"):
+                return
+            if self.action_message_list.count() and self.action_message_list.currentItem():
+                return
+            if self.action_message_list.count() == 0:
+                self.action_message_detail.setHtml(
+                    self._message_placeholder_html("Aucun message ici",
+                                                   "Essaie un autre dossier ou efface la recherche."))
+            else:
+                self.action_message_detail.setHtml(
+                    self._message_placeholder_html("Sélectionne un message",
+                                                   "Choisis un courrier dans la liste pour le lire."))
+        except Exception:
+            pass
 
     def _on_message_selected(self, row):
-
         if getattr(self, "_mail_refresh_guard", False):
-
             return
-
         if row < 0 or not hasattr(self, "action_message_list"):
-
             return
-
         item = self.action_message_list.item(row)
-
         if not item:
-
             return
-
         msg_id = item.data(Qt.UserRole)
-
         conn = db()
-
         msg = conn.execute("SELECT * FROM manager_message WHERE id=?", (msg_id,)).fetchone()
-
         conn.close()
-
         if not msg:
-
             return
 
         # Marquer comme lu (option de lecture + compteur resynchronise en fin de lecture).
         _skip_read = getattr(self, "_skip_read_once", None)
-
         if _skip_read is not None and int(msg_id) == int(_skip_read):
-
             self._skip_read_once = None
-
         elif not msg["is_read"] and bool((getattr(self, "game_options", None) or {}).get("msg_mark_read", True)):
-
             conn = db()
-
             conn.execute("UPDATE manager_message SET is_read=1 WHERE id=?", (msg_id,))
-
             conn.commit(); conn.close()
-
             msg = dict(msg); msg["is_read"] = 1
-
             item.setData(MessageListDelegate.ROLE_UNREAD, False)
 
         kind = msg.get("kind", "")
-
         badge, kind_color, kind_label = self._message_kind_meta(kind, msg.get("status", ""))
-
         status_value = msg.get("status", "")
-
         outcome = self._message_outcome(msg)
-
+        chip = "padding:2px 8px;font-size:8px;font-weight:900;letter-spacing:.9px"
         if outcome == "rival":
-
-            status_html="<span style='background:#3a1b22;color:#ff9daa;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>SIGNÉ AILLEURS</span>"
-
+            status_html = f"<span style='background:#3a2027;color:#f2a6b0;{chip}'>SIGNÉ AILLEURS</span>"
         elif outcome in ("accepted", "joined"):
-
-            status_html="<span style='background:#12251c;color:#7de0aa;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>ACCEPTÉ</span>"
-
+            status_html = f"<span style='background:#163023;color:#86d9a6;{chip}'>ACCEPTÉ</span>"
         elif outcome in ("refused", "rejected"):
-
-            status_html="<span style='background:#1a2436;color:#9fb0c8;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>REFUSÉ</span>"
-
+            status_html = f"<span style='background:#1c2a3c;color:#9eb1c9;{chip}'>REFUSÉ</span>"
         elif outcome in ("unavailable", "already_sold", "cancelled", "closed", "expired"):
-
-            status_html="<span style='background:#1a2436;color:#9fb0c8;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>DOSSIER CLOS</span>"
-
+            status_html = f"<span style='background:#1a2637;color:#93a4ba;{chip}'>DOSSIER CLOS</span>"
         elif outcome in ("counter", "player_counter"):
-
-            status_html="<span style='background:#3a3413;color:#e0b25c;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>CONTRE-OFFRE</span>"
-
+            status_html = f"<span style='background:#373019;color:#e3bb6c;{chip}'>CONTRE-OFFRE</span>"
         elif str(kind or "") == "job_offer":
-
-            status_html="<span style='background:#3a2c12;color:#f0c674;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>CONFIDENTIEL</span>"
-
+            status_html = f"<span style='background:#382c18;color:#eac57e;{chip}'>CONFIDENTIEL</span>"
         elif str(kind or "") == "scout_digest":
-            status_html="<span style='background:#1c2536;color:#a9bccc;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>RAPPORT MENSUEL</span>"
-
+            status_html = f"<span style='background:#1e2a40;color:#aabdd6;{chip}'>RAPPORT MENSUEL</span>"
+        elif str(kind or "") == "media":
+            status_html = f"<span style='background:#30243a;color:#d8c2e0;{chip}'>PRESSE</span>"
+        elif str(kind or "") == "match_report":
+            status_html = f"<span style='background:#202a40;color:#b7c5e6;{chip}'>RAPPORT DE MATCH</span>"
+        elif str(kind or "") == "scout_report":
+            status_html = f"<span style='background:#202a40;color:#b7c5e6;{chip}'>RAPPORT DE SCOUTING</span>"
+        elif str(kind or "") in INFORMATIONAL_MESSAGE_KINDS:
+            status_html = f"<span style='background:#1a2739;color:#a9bdd5;{chip}'>INFO</span>"
         elif status_value == "ready":
-
-            status_html="<span style='background:#3a3413;color:#e0b25c;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>À TRAITER</span>"
-
+            status_html = f"<span style='background:#373019;color:#e3bb6c;{chip}'>À TRAITER</span>"
         elif status_value == "waiting":
-
-            status_html="<span style='background:#152a3f;color:#9fc4ff;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>EN ATTENTE</span>"
-
+            status_html = f"<span style='background:#183048;color:#a3c9f7;{chip}'>EN ATTENTE</span>"
         else:
-
-            status_html="<span style='background:#1a2436;color:#8b96af;padding:3px 11px;border-radius:9px;font-size:9px;font-weight:900;letter-spacing:1px'>LU</span>"
+            status_html = f"<span style='background:#1a2739;color:#8c9bb0;{chip}'>LU</span>"
 
         data = {}
-
         try:
-
             data = json.loads(msg.get("action_data", "{}") or "{}")
-
         except Exception:
-
             data = {}
 
         body_html = html.escape(clean_message_text(msg.get("body", ""))).replace("\n", "<br>")
         if str(kind or "") == "scout_digest" and isinstance(data.get("players_info"), list) and data["players_info"]:
             body_html += self._scout_digest_table(data["players_info"])
 
-        facts=[]
-
-        def fact(label,value):
-            if value not in (None,"",0):
-                facts.append((str(label),str(value)))
-
-        fact("JOUEUR",data.get("player_name"))
-        fact("CLUB",data.get("buyer_name"))
-        if data.get("fee"): fact("MONTANT",f"{int(data['fee']):,} €".replace(","," "))
-        if data.get("buyer_limit"): fact("PLAFOND ACHETEUR",f"{int(data['buyer_limit']):,} €".replace(","," "))
-        if data.get("offer_salary"): fact("SALAIRE PROPOSÉ",f"{int(data['offer_salary']):,} €/mois".replace(","," "))
-        if data.get("offer_years"): fact("DURÉE",f"{int(data['offer_years'])} an(s)")
-        if data.get("premium_pct"): fact("PRIME SUR VALEUR",f"+{int(data['premium_pct'])} %")
-        if data.get("interest_reason"): fact("PROJET DU CLUB",data.get("interest_reason"))
-        facts_html=""
+        facts = []
+        def fact(label, value):
+            if value not in (None, "", 0):
+                facts.append((str(label), str(value)))
+        fact("JOUEUR", data.get("player_name"))
+        fact("CLUB", data.get("buyer_name"))
+        if str(kind or "") == "media":
+            fact("SIGNATURE", data.get("journalist"))
+            fact("RÉDACTION", data.get("outlet"))
+            if data.get("article_type"):
+                _article_key=str(data.get("article_type"))
+                fact("RUBRIQUE", PRESS_ARTICLE_LABELS.get(_article_key,_article_key.upper()))
+            if data.get("relation") is not None:
+                _rel_value=int(data.get("relation") or 0)
+                fact("RELATION PRESSE", f"{_rel_value}/100 • {self._press_relation_label(_rel_value)}")
+        if data.get("fee"):
+            fact("MONTANT", f"{int(data['fee']):,} €".replace(",", " "))
+        if data.get("buyer_limit"):
+            fact("PLAFOND ACHETEUR", f"{int(data['buyer_limit']):,} €".replace(",", " "))
+        if data.get("offer_salary"):
+            fact("SALAIRE PROPOSÉ", f"{int(data['offer_salary']):,} €/mois".replace(",", " "))
+        if data.get("offer_years"):
+            fact("DURÉE", f"{int(data['offer_years'])} an(s)")
+        if data.get("premium_pct"):
+            fact("PRIME SUR VALEUR", f"+{int(data['premium_pct'])} %")
+        if data.get("interest_reason"):
+            fact("PROJET DU CLUB", data.get("interest_reason"))
+        facts_html = ""
         if facts:
-            rows="".join(f"<tr><td style='color:#7f93ad;font-size:8.5px;font-weight:900;padding:4px 12px 4px 0'>{html.escape(k)}</td>"
-                         f"<td style='color:#dce7f4;font-size:9.5px;padding:4px 0'>{html.escape(v)}</td></tr>" for k,v in facts)
-            facts_html=("<table cellspacing='0' cellpadding='0' style='margin:12px 0;background:#0d1927;"
-                        "border:1px solid #22344c;border-radius:8px;padding:8px 12px'>"+rows+"</table>")
+            rows = "".join(
+                "<tr>"
+                f"<td width='36%' valign='top' style='color:#8297b0;font-size:7.8pt;font-weight:700;"
+                f"letter-spacing:.6px;padding:5px 10px 5px 0'>{html.escape(k)}</td>"
+                f"<td valign='top' style='color:#e3edf8;font-size:9.2pt;padding:5px 0'>{html.escape(v)}</td>"
+                "</tr>" for k, v in facts)
+            facts_html = ("<table width='100%' cellspacing='0' cellpadding='0' bgcolor='#0f1c2c' "
+                          "style='margin:14px 0 2px 0'><tr><td style='padding:6px 14px'>"
+                          "<table width='100%' cellspacing='0' cellpadding='0'>" + rows +
+                          "</table></td></tr></table>")
 
-        due_line=""
-        if msg.get("due_date") and (status_value=="waiting" or self._message_is_actionable(msg)):
-            due_line=f"  •  échéance : {fmt_date_fr(msg.get('due_date',''))}"
+        due_line = ""
+        if msg.get("due_date") and (status_value == "waiting" or self._message_is_actionable(msg)):
+            due_line = f"&nbsp;•&nbsp; échéance : {fmt_date_fr(msg.get('due_date', ''))}"
 
-        sender_name, sender_address, _sender_initials, sender_color = self._message_sender(msg)
-
+        sender_name, sender_address, _sender_initials, _sender_color = self._message_sender(msg)
         club_address = getattr(self, "mail_club_address", "boite@club.fm")
-
+        date_fr = fmt_date_fr(msg.get("created_date", ""))
         html_content = f"""
-        <body style='background:#0c1622;color:#dce7f3'>
+        <body style='background:#0b1523;color:#d9e5f1'>
         <table width='100%' cellspacing='0' cellpadding='0'><tr>
-          <td width='4' bgcolor='{sender_color}'></td>
-          <td style='padding-left:12px'>
-            <div style='font-size:11.5pt;font-weight:700;color:#f4f8fd'>{html.escape(sender_name)}</div>
-            <div style='font-size:8pt;color:#8296ad;margin-top:2px'>{html.escape(sender_address)}
-              &nbsp;•&nbsp; à {html.escape(club_address)}</div>
+          <td valign='top'>
+            <div style='font-size:11pt;font-weight:700;color:#f3f8fd'>{html.escape(sender_name)}</div>
+            <div style='font-size:8pt;color:#7f93ad;margin-top:2px'>{html.escape(sender_address)}</div>
           </td>
-          <td align='right' valign='top' style='padding-left:10px'>
-            <div style='font-size:8pt;color:#8296ad'>{fmt_date_fr(msg.get('created_date',''))}</div>
-            <div style='margin-top:6px'>{status_html}</div>
-          </td>
+          <td align='right' valign='top' style='font-size:7.8pt;color:#7f93ad'>{date_fr}</td>
         </tr></table>
-        <h1 style='font-size:16pt;color:#f6f9fd;margin:14px 0 5px 0'>{html.escape(msg.get('title',''))}</h1>
-        <div style='font-size:8pt;color:#7f93ad;margin-bottom:4px'>{kind_label}  •  reçu le {fmt_date_fr(msg.get('created_date',''))}{due_line}</div>
-        {facts_html}
-        <hr style='border:0;border-top:1px solid #22344c;margin:14px 0'>
-        <p style='line-height:1.7;margin:8px 0;font-size:10.5pt'>{body_html}</p>
-        <hr style='border:0;border-top:1px solid #1e2e44;margin:20px 0 10px 0'>
-        <div style='font-size:8pt;color:#7f93ad;line-height:1.55'>
-          <b style='color:#9fb2c8'>{html.escape(sender_name)}</b><br>
-          {html.escape(sender_address)}<br>
-          Envoyé à {html.escape(club_address)}
+        <h1 style='font-size:13.5pt;font-weight:700;color:#f5f9fe;margin:16px 0 6px 0'>{html.escape(msg.get('title', ''))}</h1>
+        <div style='font-size:7.8pt;color:#8094ad;margin-bottom:2px'>
+          <span style='color:{kind_color};font-weight:700'>{html.escape(kind_label)}</span>{due_line}
+          &nbsp;&nbsp;{status_html}
         </div>
+        {facts_html}
+        <hr style='border:0;border-top:1px solid #1c2e44;margin:16px 0 2px 0'>
+        <p style='line-height:1.62;margin:10px 0 6px 0;font-size:10pt;color:#d3e0ed'>{body_html}</p>
+        <div style='font-size:7.6pt;color:#6e829b;margin-top:14px'>Envoyé à {html.escape(club_address)}</div>
         </body>
         """
 
         self.action_message_detail.setHtml(html_content)
-
         try:
-
             self.action_message_detail.verticalScrollBar().setValue(0)
-
             self.action_message_detail.repaint()
-
         except Exception:
-
             pass
-
-        if hasattr(self,"msg_detail_hint"):
-            self.msg_detail_hint.setText(f"{kind_label}  •  {fmt_date_fr(msg.get('created_date',''))}")
+        if hasattr(self, "msg_detail_hint"):
+            self.msg_detail_hint.setText(f"{kind_label}")
 
         # Boutons d'action contextuels.
         while self.msg_action_bar.count():
-
             it = self.msg_action_bar.takeAt(0)
-
             w = it.widget()
-
             if w is not None:
-
                 w.setParent(None); w.deleteLater()
-
         ready = self._message_is_actionable(msg)
-
         player_id = data.get("player_id")
-
         if kind in ("market_offer", "transfer_sale", "transfer_sale_counter") and ready:
-
-            _accept_label="ACCEPTER LE PRIX" if outcome == "counter" else "ACCEPTER"
-
+            _accept_label = "ACCEPTER LE PRIX" if outcome == "counter" else "ACCEPTER"
             btn_accepter = QPushButton(_accept_label); btn_accepter.setObjectName("Primary"); btn_accepter.setMinimumHeight(34)
-
             btn_accepter.clicked.connect(lambda: self._resolve_message(msg_id, "accept"))
-
             self.msg_action_bar.addWidget(btn_accepter)
-
             btn_refuser = QPushButton("REFUSER"); btn_refuser.setMinimumHeight(34)
-
             btn_refuser.clicked.connect(lambda: self._resolve_message(msg_id, "reject"))
-
             self.msg_action_bar.addWidget(btn_refuser)
-
         elif kind in ("contract_offer", "free_agent_contract") and ready:
-
-            _sign_label="ACCEPTER LA CONTRE-OFFRE" if outcome == "counter" else "SIGNER"
-
+            _sign_label = "ACCEPTER LA CONTRE-OFFRE" if outcome == "counter" else "SIGNER"
             btn_signer = QPushButton(_sign_label); btn_signer.setObjectName("Primary"); btn_signer.setMinimumHeight(34)
-
             btn_signer.clicked.connect(lambda: self._resolve_message(msg_id, "accept"))
-
             self.msg_action_bar.addWidget(btn_signer)
-
             btn_refuser = QPushButton("REFUSER"); btn_refuser.setMinimumHeight(34)
-
             btn_refuser.clicked.connect(lambda: self._resolve_message(msg_id, "reject"))
-
             self.msg_action_bar.addWidget(btn_refuser)
-
         elif kind == "scout_report" and ready:
-
             btn_voir = QPushButton("VOIR LE RAPPORT"); btn_voir.setObjectName("Primary"); btn_voir.setMinimumHeight(34)
-
             btn_voir.clicked.connect(lambda: self.show_page(7))
-
             self.msg_action_bar.addWidget(btn_voir)
-
         elif kind == "match_report" and ready:
-
             btn_voir = QPushButton("VOIR LE RAPPORT"); btn_voir.setObjectName("Primary"); btn_voir.setMinimumHeight(34)
-
             btn_voir.clicked.connect(lambda: self.show_page(8))
-
             self.msg_action_bar.addWidget(btn_voir)
-
         elif kind == "job_offer":
-
             btn_offres = QPushButton("VOIR LES OFFRES DE CLUB"); btn_offres.setObjectName("Primary"); btn_offres.setMinimumHeight(34)
-
             btn_offres.clicked.connect(lambda: self.show_page(0))
-
             self.msg_action_bar.addWidget(btn_offres)
-
         self.msg_action_bar.addStretch()
-
         more = QToolButton(); more.setText("PLUS"); more.setPopupMode(QToolButton.InstantPopup)
         more.setMinimumHeight(34); more.setCursor(Qt.PointingHandCursor)
-        more.setStyleSheet("QToolButton{background:#152238;color:#cfe0f5;border:1px solid #2c3d57;"
-                           "border-radius:8px;padding:6px 12px;font-weight:900;}"
-                           "QToolButton:hover{background:#1b2b45;border-color:#3f5f8a;}")
+        more.setStyleSheet("QToolButton{background:transparent;color:#a9bcd1;border:1px solid #283c55;"
+                           "border-radius:8px;padding:6px 12px;font-weight:800;font-size:7.5pt;letter-spacing:.4px;}"
+                           "QToolButton:hover{background:#142338;color:#edf4fc;border-color:#3f5d80;}")
         more_menu = QMenu(more)
         if ready and kind in ("market_offer", "transfer_sale", "transfer_sale_counter",
                               "contract_offer", "free_agent_contract"):
@@ -25329,42 +27314,30 @@ class MainWindow(QMainWindow):
         more.setMenu(more_menu)
         self.msg_action_bar.addWidget(more)
 
-        # Resynchronise compteurs et pastilles sans relancer la lecture.
+        # Resynchronise compteurs et pastilles sans relancer la lecture ni perdre le defilement.
         self._mail_refresh_guard = True
-
+        self._mail_preserve_scroll = self.action_message_list.verticalScrollBar().value()
         try:
-
             self._refresh_messages_ui()
-
         finally:
-
+            self._mail_preserve_scroll = None
             self._mail_refresh_guard = False
 
-
-
     def _mark_message_unread(self, msg_id):
-
         try:
-
             conn = db()
-
             conn.execute("UPDATE manager_message SET is_read=0 WHERE id=?", (int(msg_id),))
-
             conn.commit(); conn.close()
-
             self._skip_read_once = int(msg_id)
-
-            self._refresh_messages_ui()
-
-            if hasattr(self,"msg_detail_hint"):
-
+            self._mail_preserve_scroll = self.action_message_list.verticalScrollBar().value()
+            try:
+                self._refresh_messages_ui()
+            finally:
+                self._mail_preserve_scroll = None
+            if hasattr(self, "msg_detail_hint"):
                 self.msg_detail_hint.setText("Marqué non lu")
-
         except Exception as exc:
-
             self.log_error("mark_message_unread", exc)
-
-
 
     def _delete_message(self, msg_id):
 
@@ -25450,100 +27423,120 @@ class MainWindow(QMainWindow):
 
 
 
+    def _build_message_archive_dialog(self, rows):
+        """Lecteur d'historique : recherche, liste et lecture, sans emoji."""
+        dialog=QDialog(self)
+        dialog.setWindowTitle("Historique de la messagerie")
+        dialog.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
+        dialog.setModal(True); dialog.setFixedWidth(760)
+        dialog.setAttribute(Qt.WA_StyledBackground,True)
+        root=QVBoxLayout(dialog); root.setContentsMargins(18,16,18,16); root.setSpacing(10)
+        panel=QFrame(); panel.setObjectName("HeroPanel")
+        pl=QHBoxLayout(panel); pl.setContentsMargins(16,12,16,12); pl.setSpacing(10)
+        mark=QLabel(); mark.setAlignment(Qt.AlignCenter); mark.setFixedSize(42,42)
+        mark.setPixmap(self._make_icon(14,25,"#e9f2ff"))
+        mark.setStyleSheet("background:#20273f;border:1px solid #4d6fb0;border-radius:13px;font-size:15pt;")
+        pl.addWidget(mark)
+        hcol=QVBoxLayout(); hcol.setSpacing(3)
+        head=QLabel(f"HISTORIQUE  •  {len(rows)} MESSAGE(S) ARCHIVÉ(S)")
+        hcol.addWidget(head,0)
+        sub=QLabel("Messages résolus depuis plus de 3 semaines, migrés vers la base de données.")
+        sub.setObjectName("Muted"); hcol.addWidget(sub); pl.addLayout(hcol,1)
+        close=QPushButton("×"); close.setFixedSize(34,32)
+        close.setStyleSheet("background:#17243a;color:#aebbd0;border:1px solid #2a3b58;border-radius:11px;font-size:12pt;font-weight:900;")
+        close.clicked.connect(dialog.reject); pl.addWidget(close)
+        root.addWidget(panel)
+        search=QLineEdit(); search.setObjectName("MailSearch")
+        search.setPlaceholderText("Rechercher dans l'historique…")
+        search.setClearButtonEnabled(True); search.setMinimumHeight(34)
+        attach_clear_button_tooltip(search,"Effacer la recherche")
+        root.addWidget(search)
+        split=QSplitter(Qt.Horizontal); split.setChildrenCollapsible(False)
+        view=QListWidget(); view.setSpacing(4); view.setMinimumWidth(280)
+        view.setStyleSheet("QListWidget{background:#0e1523;border:1px solid #243248;border-radius:12px;outline:0;}"
+                           "QListWidget::item{background:#131c2e;border:1px solid #202b42;border-radius:10px;margin:2px 4px;padding:9px 10px;color:#dfe6f2;}"
+                           "QListWidget::item:hover{border-color:#3d5170;}"
+                           "QListWidget::item:selected{background:#1b2c42;border-color:#4c739c;}")
+        detail=QTextBrowser(); detail.setObjectName("MailView"); detail.setOpenLinks(False)
+        detail.setMinimumHeight(300)
+        detail.setStyleSheet("QTextBrowser#MailView{background:#0b1523;border:1px solid #22344a;border-radius:10px;padding:0;}")
+        split.addWidget(view); split.addWidget(detail); split.setSizes([300,440])
+        root.addWidget(split,1)
+        count=QLabel(f"{len(rows)} message(s)"); count.setObjectName("Muted")
+        root.addWidget(count)
+        okb=QPushButton("FERMER"); okb.setMinimumHeight(40); okb.setDefault(True)
+        okb.clicked.connect(dialog.accept); root.addWidget(okb)
+        indexed=[]; visible_items=[]
+        for row in rows:
+            msg=dict(row)
+            indexed.append(msg)
+            sender,_address,_initials,_color=self._message_sender(msg)
+            date=str(msg.get("archived_date") or msg.get("created_date") or "")
+            label=self._message_kind_meta(str(msg.get("kind") or ""))[2]
+            item=QListWidgetItem()
+            item.setText(f"{msg.get('title','')}\n{sender}  •  {label}  •  {fmt_date_fr(date)}")
+            item.setData(Qt.UserRole,len(indexed)-1)
+            item.setToolTip(str(msg.get("body") or "")[:180])
+            view.addItem(item)
+            visible_items.append(item)
+        def _show_row(row):
+            if row<0 or row>=view.count():
+                detail.setHtml("<div style='color:#8ea2ba;padding:24px;text-align:center;font-size:10pt'>Sélectionne un message archivé.</div>")
+                return
+            idx=int(view.item(row).data(Qt.UserRole))
+            msg=indexed[idx]
+            kind=str(msg.get("kind") or "")
+            _badge,color,label=self._message_kind_meta(kind,msg.get("status",""))
+            sender,address,_initials,_scolor=self._message_sender(msg)
+            date_created=fmt_date_fr(str(msg.get("created_date") or ""))
+            date_arch=fmt_date_fr(str(msg.get("archived_date") or msg.get("created_date") or ""))
+            body=html.escape(clean_message_text(msg.get("body") or "")).replace("\n","<br>")
+            detail.setHtml(
+                "<body style='background:#0b1523;color:#d9e5f1'>"
+                f"<div style='color:{color};font-size:7.8pt;font-weight:900;letter-spacing:.9px'>{html.escape(label)}</div>"
+                f"<div style='font-size:11pt;font-weight:700;color:#f3f8fd;margin-top:8px'>{html.escape(sender)}</div>"
+                f"<div style='font-size:8pt;color:#7f93ad;margin-top:2px'>{html.escape(address)}</div>"
+                f"<h1 style='font-size:12.5pt;font-weight:700;color:#f5f9fe;margin:14px 0 4px 0'>{html.escape(str(msg.get('title') or ''))}</h1>"
+                f"<div style='font-size:7.8pt;color:#8094ad;margin-bottom:10px'>Reçu le {html.escape(date_created)} • Archivé le {html.escape(date_arch)}</div>"
+                "<hr style='border:0;border-top:1px solid #1c2e44;margin:10px 0'>"
+                f"<p style='line-height:1.62;margin:10px 0;font-size:10pt;color:#d3e0ed'>{body}</p></body>")
+        def _filter(text):
+            terms=[self._fold_search_text(part) for part in str(text or "").split() if part.strip()]
+            shown=0
+            for item in visible_items:
+                msg=indexed[int(item.data(Qt.UserRole))]
+                hay=self._message_search_haystack(msg)
+                match=all(term in hay for term in terms)
+                item.setHidden(not match)
+                if match: shown+=1
+            count.setText(f"{shown} message(s)")
+            if shown==0:
+                detail.setHtml("<div style='color:#8ea2ba;padding:24px;text-align:center;font-size:10pt'>Aucun message archivé ne correspond à cette recherche.</div>")
+        search.textChanged.connect(_filter)
+        view.currentRowChanged.connect(_show_row)
+        if rows:
+            view.setCurrentRow(0)
+        else:
+            detail.setHtml("<div style='color:#8ea2ba;padding:24px;text-align:center;font-size:10pt'>L'historique est vide pour l'instant.</div>")
+        dialog.archive_search=search
+        dialog.archive_list=view
+        dialog.archive_detail=detail
+        dialog.archive_count=count
+        return dialog
+
     def open_message_archive(self):
-
-        """HISTORIQUE EN DB (lecture sur demande) : messages resolus archives.
-
-        La fenetre charge 200 lignes d'un coup dans un lecteur transversal —
-
-        elle ne tient qu'a l'ouverture, la partie vivante ne la connait pas."""
-
+        """HISTORIQUE EN DB (lecture sur demande) : messages résolus archivés."""
         try:
-
             c=db()
-
             try:
-
-                rows=c.execute("SELECT kind,title,body,created_date,is_read,archived_date FROM manager_message_archive ORDER BY id DESC LIMIT 200").fetchall()
-
+                rows=c.execute("""SELECT id,kind,title,body,created_date,due_date,status,
+                                         action_data,is_read,archived_date
+                                  FROM manager_message_archive ORDER BY id DESC LIMIT 200""").fetchall()
             finally: c.close()
-
-            dialog=QDialog(self); dialog.setWindowTitle("Historique de la messagerie"); dialog.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dialog.setFixedWidth(640)
-
-            dialog.setAttribute(Qt.WA_StyledBackground,True)
-
-            root=QVBoxLayout(dialog); root.setContentsMargins(18,16,18,16); root.setSpacing(10)
-
-            panel=QFrame(); panel.setObjectName("HeroPanel"); pl=QHBoxLayout(panel); pl.setContentsMargins(16,12,16,12); pl.setSpacing(10)
-
-            mark=QLabel(); mark.setAlignment(Qt.AlignCenter); mark.setFixedSize(42,42); mark.setPixmap(self._make_icon(14,25,"#e9f2ff"))
-
-            mark.setStyleSheet("background:#20273f;border:1px solid #4d6fb0;border-radius:13px;font-size:15pt;")
-
-            pl.addWidget(mark)
-
-            hcol=QVBoxLayout(); hcol.setSpacing(3)
-
-            hcol.addWidget(QLabel(f"HISTORIQUE  •  {len(rows)} MESSAGE(S) ARCHIVE(S)"),0)
-
-            sub=QLabel("Messages resolus depuis plus de 3 semaines, migres vers la base de donnees.")
-
-            sub.setObjectName("Muted"); hcol.addWidget(sub)
-
-            pl.addLayout(hcol,1)
-
-            close=QPushButton("×"); close.setFixedSize(34,32)
-
-            close.setStyleSheet("background:#17243a;color:#aebbd0;border:1px solid #2a3b58;border-radius:11px;font-size:12pt;font-weight:900;")
-
-            close.clicked.connect(dialog.reject); pl.addWidget(close)
-
-            root.addWidget(panel)
-
-            if not rows:
-
-                empty=QLabel("L'historique est vide : les messages archives apparaitront au fil de la saison (au-dela de 3 semaines).")
-
-                empty.setObjectName("Muted"); empty.setWordWrap(True); empty.setAlignment(Qt.AlignCenter)
-
-                root.addWidget(empty,1)
-
-            else:
-
-                view=QListWidget(); view.setSpacing(4)
-
-                view.setStyleSheet("QListWidget{background:#0e1523;border:1px solid #243248;border-radius:12px;}"
-
-                                   "QListWidget::item{background:#131c2e;border:1px solid #202b42;border-radius:10px;margin:2px 4px;padding:9px 10px;color:#dfe6f2;}"
-
-                                   "QListWidget::item:hover{border-color:#3d5170;}")
-
-                ic={"contract_offer":"📄","free_agent_contract":"📄","market_offer":"⇄","transfer_sale":"💶",
-
-                    "transfer_sale_counter":"💶","transfer_arrival":"🛬","match_report":"📊","scout_report":" ",
-
-                    "club_news":"📰","media":"🗞","system":"⚙","training":" "}
-
-                for r in rows:
-
-                    icn=ic.get(str(r["kind"] or ""),"•")
-
-                    date=str(r["archived_date"] or r["created_date"] or "")
-
-                    item=QListWidgetItem(f"{icn}  {r['title']}   ·   {fmt_date_fr(date)}\n{(r['body'] or '')[:150].replace('\n','  ')}")
-
-                    view.addItem(item)
-
-                root.addWidget(view,1)
-
-            okb=QPushButton("FERMER"); okb.setMinimumHeight(40); okb.clicked.connect(dialog.accept); root.addWidget(okb)
-
+            dialog=self._build_message_archive_dialog(rows)
             dialog.exec()
-
         except Exception as exc:
-
             self.log_error("open_message_archive",exc)
-
 
 
     def _reject_message(self, msg_id):
@@ -25629,6 +27622,8 @@ class MainWindow(QMainWindow):
 
             conn.close(); self.show_game_message("Erreur", "Joueur introuvable.", "error"); return
 
+        _seller_id = int(player["club_id"] or 0)
+
         
 
         club = conn.execute("SELECT * FROM club WHERE id=1").fetchone()
@@ -25662,6 +27657,11 @@ class MainWindow(QMainWindow):
         record_player_history(conn,player_id,1,"transfer","Arrivée via le marché des transferts")
 
         conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)", (f"Transfert {player['first_name']} {player['last_name']}", -fee, career_timestamp(conn), "Transfert"))
+
+        from sell_on import apply_sell_on as _sell_on
+
+        if _seller_id and _seller_id!=1:
+            _sell_on(self,conn,player_id,fee,_seller_id,1)
 
         conn.execute("UPDATE manager_message SET status='handled', is_read=1 WHERE id=?", (msg["id"],))
 
@@ -25735,6 +27735,11 @@ class MainWindow(QMainWindow):
 
             conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)", (f"Vente {player['first_name']} {player['last_name']}", fee, career_timestamp(conn), "Transfert"))
 
+            from sell_on import apply_sell_on as _sell_on
+
+            _sell_on(self,conn,player_id,fee,1,buyer_id)
+            self._apply_negotiated_clause(conn,int(player_id),fee)
+
         conn.execute("UPDATE manager_message SET status='handled', is_read=1 WHERE id=?", (msg["id"],))
 
         add_news(conn, "Départ mercato", f"{player['first_name']} {player['last_name']} rejoint {buyer['name']} pour {fee:,} €.".replace(","," "))
@@ -25785,12 +27790,7 @@ class MainWindow(QMainWindow):
 
 
         self.mercato_tabs=ResponsiveTabWidget(); self.mercato_tabs.setDocumentMode(True)
-        self.mercato_tabs.setStyleSheet(
-            "QTabWidget::pane{border:0;background:transparent;margin-top:6px;}"
-            "QTabBar::tab{background:#101b2a;border:1px solid #26374d;border-radius:8px;"
-            "color:#9fb0c6;font-size:8pt;font-weight:900;letter-spacing:.5px;padding:6px 16px;margin-right:6px;}"
-            "QTabBar::tab:selected{background:#1b3045;border-color:#4f6c8b;color:#edf5fc;}"
-            "QTabBar::tab:hover{color:#eaf2fb;border-color:#3d5a7a;}")
+        # Onglets Marché : style global (STYLE) — cohérence avec toutes les pages.
 
         market_page=QWidget(); market_layout=QVBoxLayout(market_page); market_layout.setContentsMargins(0,8,0,0); market_layout.setSpacing(8)
 
@@ -25798,7 +27798,7 @@ class MainWindow(QMainWindow):
 
         search_row = QHBoxLayout(); search_row.setSpacing(8)
 
-        self.mercato_search = QLineEdit(); self.mercato_search.setPlaceholderText("Rechercher un joueur ou un club…"); self.mercato_search.setClearButtonEnabled(True); self.mercato_search.setMinimumHeight(38)
+        self.mercato_search = QLineEdit(); self.mercato_search.setPlaceholderText("Rechercher un joueur ou un club…"); self.mercato_search.setClearButtonEnabled(True); attach_clear_button_tooltip(self.mercato_search, "Effacer la recherche mercato"); self.mercato_search.setMinimumHeight(38)
 
         self.mercato_search.textChanged.connect(self._market_search_changed)
 
@@ -25967,6 +27967,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         rl.addLayout(target_header)
 
+        self.market_agent_label=QLabel("Agent : sélectionne une cible pour voir son agent.")
+        self.market_agent_label.setObjectName("Muted"); self.market_agent_label.setWordWrap(True)
+        rl.addWidget(self.market_agent_label)
+
         self.market_compare = QTextEdit(); self.market_compare.setReadOnly(True); self.market_compare.setMinimumHeight(150)
 
         rl.addWidget(self.market_compare,1)
@@ -25993,10 +27997,32 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self.offer_amount = QSpinBox(); self.offer_amount.setRange(0, 999999999); self.offer_amount.setSingleStep(10000); self.offer_amount.setSuffix(" €"); self.offer_amount.setMinimumHeight(38); self.offer_amount.setMinimumWidth(0)
 
+        self.offer_options_frame=QFrame(); self.offer_options_frame.setObjectName("Panel")
+        _opt_lay=QVBoxLayout(self.offer_options_frame); _opt_lay.setContentsMargins(8,5,8,5); _opt_lay.setSpacing(4)
+        _opt_title=QLabel("OPTIONS DE NÉGOCIATION"); _opt_title.setStyleSheet("font-size:7pt;font-weight:900;color:#8fa4bd;letter-spacing:.7px;")
+        _opt_lay.addWidget(_opt_title)
+        _opt_grid=QGridLayout(); _opt_grid.setHorizontalSpacing(6); _opt_grid.setVerticalSpacing(4)
+        _opt_grid.addWidget(QLabel("PAIEMENT"),0,0)
+        self.offer_installments=QComboBox()
+        self.offer_installments.addItem("Comptant",1); self.offer_installments.addItem("2 échéances",2); self.offer_installments.addItem("3 échéances",3)
+        self.offer_installments.setToolTip("Étale l'indemnité sur 2 ou 3 échéances mensuelles.")
+        _opt_grid.addWidget(self.offer_installments,0,1)
+        _opt_grid.addWidget(QLabel("CLAUSE DE REVENTE"),1,0)
+        self.offer_clause_spin=QSpinBox(); self.offer_clause_spin.setRange(0,25); self.offer_clause_spin.setSingleStep(1); self.offer_clause_spin.setSuffix(" %")
+        self.offer_clause_spin.setToolTip("Pourcentage de la future revente reversé au club vendeur (0 = aucune).")
+        _opt_grid.addWidget(self.offer_clause_spin,1,1)
+        _opt_grid.addWidget(QLabel("ÉCHANGE"),2,0)
+        self.offer_swap_combo=QComboBox(); self.offer_swap_combo.addItem("Aucun joueur en échange",0)
+        self.offer_swap_combo.setToolTip("Inclure un joueur de l'effectif pour réduire l'indemnité en cash.")
+        _opt_grid.addWidget(self.offer_swap_combo,2,1)
+        _opt_lay.addLayout(_opt_grid)
+        self.offer_options_frame.setVisible(False)
+
         self.offer_btn = QPushButton("ENVOYER L'OFFRE"); self.offer_btn.setObjectName("Primary"); self.offer_btn.setMinimumHeight(38); self.offer_btn.setMinimumWidth(0); self.offer_btn.clicked.connect(self.propose_market_offer)
 
         offer_box.addWidget(self.offer_type_label)
         offer_box.addWidget(self.offer_amount)
+        offer_box.addWidget(self.offer_options_frame)
         offer_box.addWidget(self.offer_btn); rl.addLayout(offer_box)
 
         self.offer_years_frame=QFrame(); self.offer_years_frame.setObjectName("Panel"); years_layout=QVBoxLayout(self.offer_years_frame); years_layout.setContentsMargins(8,4,8,4); years_layout.setSpacing(3)
@@ -26027,14 +28053,22 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.precontract_btn.setVisible(False)
         rl.addWidget(self.precontract_btn)
 
+        self.loan_option_btn = QPushButton("PRÊT + OPTION D'ACHAT")
+        self.loan_option_btn.setToolTip("Demander un prêt d'une saison avec une option d'achat fixée à l'avance.")
+        self.loan_option_btn.setMinimumHeight(36)
+        self.loan_option_btn.clicked.connect(self._request_loan_option_selected)
+        self.loan_option_btn.setVisible(False)
+        rl.addWidget(self.loan_option_btn)
+
 
 
         # Panneau étroit (300-380 px) : contrôles shrinkables et libellés qui s'adaptent
         # pour ne jamais déborder horizontalement, même avec une police large ou en 1360.
         for _w in (self.scout_report_btn, self.scout_deep_btn, self.shortlist_btn,
-                   self.market_inbox_btn, self.precontract_btn, self.offer_btn):
+                   self.market_inbox_btn, self.precontract_btn, self.loan_option_btn, self.offer_btn):
             _w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        for _w in (self.offer_amount, self.offer_years_spin, self.transfer_salary_spin):
+        for _w in (self.offer_amount, self.offer_years_spin, self.transfer_salary_spin,
+                   self.offer_installments, self.offer_clause_spin, self.offer_swap_combo):
             _w.setMinimumWidth(0); _w.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         for _lab in inner.findChildren(QLabel):
             _lab.setMinimumWidth(0)
@@ -26134,7 +28168,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.offers_out_cta.setObjectName("TileButton"); self.offers_out_cta.setCursor(Qt.PointingHandCursor)
         self.offers_out_cta.setMinimumHeight(28); self.offers_out_cta.setMaximumWidth(190)
         self.offers_out_cta.clicked.connect(lambda: self.mercato_tabs.setCurrentIndex(1))
-        self.offers_out_cards_layout.addWidget(self.offers_out_cta)
+        self.offers_out_cards_layout.addWidget(self.offers_out_cta,0,Qt.AlignCenter)
         lp.addWidget(left_scroll,1)
         # Bloc contrats conservé pour la compatibilité mais rendu dans la liste unique.
         contract_cap=QLabel("CONTRATS INTERNES"); contract_cap.setVisible(False)
@@ -26328,7 +28362,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self.shortlist_clear_btn.clicked.connect(self.shortlist_batch_clear)
 
-        shortlist_bar.addStretch(); shortlist_bar.addWidget(self.shortlist_remove_btn); shortlist_bar.addWidget(self.shortlist_clear_btn)
+        self.shortlist_compare_btn=QPushButton("COMPARER LA SÉLECTION")
+        self.shortlist_compare_btn.setToolTip("Comparer côte à côte les cibles épinglées : valeur, écart, agent et confiance.")
+        self.shortlist_compare_btn.clicked.connect(self.open_shortlist_compare_dialog)
+
+        shortlist_bar.addStretch(); shortlist_bar.addWidget(self.shortlist_compare_btn); shortlist_bar.addWidget(self.shortlist_remove_btn); shortlist_bar.addWidget(self.shortlist_clear_btn)
 
         shortlist_layout.addLayout(shortlist_bar)
 
@@ -26431,7 +28469,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         loans_layout.addWidget(self.loans_out_table,1)
 
         self.loans_in_label=QLabel("NOS PRÊTS ENTRANTS"); self.loans_in_label.setStyleSheet("font-size:9pt;font-weight:900;color:#c9b6ff;letter-spacing:.5px;")
-        loans_layout.addWidget(self.loans_in_label)
+        self.loans_option_btn=QPushButton("LEVER L'OPTION D'ACHAT"); self.loans_option_btn.setObjectName("TileButton")
+        self.loans_option_btn.setToolTip("Lever l'option d'achat du prêt entrant sélectionné.")
+        self.loans_option_btn.setEnabled(False)
+        self.loans_option_btn.clicked.connect(self.exercise_selected_loan_option)
+        loans_in_head=QHBoxLayout(); loans_in_head.setSpacing(8)
+        loans_in_head.addWidget(self.loans_in_label); loans_in_head.addStretch(); loans_in_head.addWidget(self.loans_option_btn)
+        loans_layout.addLayout(loans_in_head)
         self.loans_in_empty=QLabel("Aucun joueur prêté par un autre club. Les prêts entrants se demandent depuis la fiche d'un joueur adverse.")
         self.loans_in_empty.setObjectName("Muted"); self.loans_in_empty.setWordWrap(True); self.loans_in_empty.setMaximumHeight(36)
         loans_layout.addWidget(self.loans_in_empty)
@@ -26455,6 +28499,61 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.loans_in_table.cellDoubleClicked.connect(lambda row,col: self._open_loan_player(self.loans_in_table,row))
 
         self.mercato_tabs.addTab(loans_page,"PRÊTS")
+
+        # Onglet PARTENARIATS : clubs partenaires, aide financière et prêts facilités.
+        partnerships_page=QWidget(); partners_layout=QVBoxLayout(partnerships_page); partners_layout.setContentsMargins(10,10,10,10); partners_layout.setSpacing(8)
+        partners_head=QLabel("PARTENARIATS DE CLUBS  •  jusqu'à 3 clubs partenaires : prêts facilités (sportif / complet) et aide annuelle fixe versée automatiquement chaque fin de saison par le plus grand club au plus petit (un petit club est aidé par un grand, un grand club parraine un petit). Les prêts entrants des partenaires sont prioritaires.")
+        partners_head.setObjectName("Muted"); partners_head.setWordWrap(True); partners_layout.addWidget(partners_head)
+        partners_bar=QHBoxLayout(); partners_bar.setSpacing(8)
+        self.partners_count=QLabel("PARTENAIRES : 0 / 3"); self.partners_count.setStyleSheet("font-size:9pt;font-weight:900;color:#8fe0a3;letter-spacing:.5px;")
+        self.partners_aid_total=QLabel("AIDE VERSÉE : 0 €"); self.partners_aid_total.setStyleSheet("font-size:9pt;font-weight:900;color:#ffd166;letter-spacing:.5px;")
+        self.partners_new_btn=QPushButton("NOUVEAU PARTENARIAT"); self.partners_new_btn.setObjectName("Primary")
+        self.partners_new_btn.clicked.connect(self.open_partnership_dialog)
+        partners_bar.addWidget(self.partners_count); partners_bar.addWidget(self.partners_aid_total); partners_bar.addStretch()
+        partners_bar.addWidget(self.partners_new_btn); partners_layout.addLayout(partners_bar)
+
+        self.partners_table=QTableWidget(0,9); self.partners_table.setObjectName("SquadTable")
+        self.partners_table.setHorizontalHeaderLabels(["CLUB","LIGUE","TYPE","RELATION","AIDE / AN","AIDE VERSÉE","PRÊTS SORTIS","PRÊTS ENTRANTS","STATUT"])
+        self.partners_table.setSelectionBehavior(QAbstractItemView.SelectRows); self.partners_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.partners_table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.partners_table.verticalHeader().setVisible(False)
+        self.partners_table.verticalHeader().setDefaultSectionSize(32)
+        p_hdr=self.partners_table.horizontalHeader(); p_hdr.setSectionResizeMode(QHeaderView.ResizeToContents); p_hdr.setSectionResizeMode(0,QHeaderView.Stretch)
+        self.partners_table.setMinimumHeight(104); partners_layout.addWidget(self.partners_table,1)
+        self.partners_empty=QLabel("Aucun club partenaire. Crée un partenariat pour faciliter les prêts et aider financièrement un club.")
+        self.partners_empty.setObjectName("Muted"); self.partners_empty.setWordWrap(True); self.partners_empty.setAlignment(Qt.AlignCenter)
+        partners_layout.addWidget(self.partners_empty)
+
+        partners_actions=QHBoxLayout(); partners_actions.setSpacing(8)
+        # L'aide financière n'est plus un bouton manuel : elle est fixe et
+        # versée automatiquement chaque fin de saison (colonne AIDE / AN).
+        self.partners_aid_amount=QComboBox(); self.partners_aid_amount.setMinimumHeight(28)
+        for _amount in (25000,50000,100000):
+            self.partners_aid_amount.addItem(f"{_amount:,} €".replace(","," "), _amount)
+        self.partners_aid_btn=QPushButton("VERSER L'AIDE"); self.partners_aid_btn.setObjectName("TileButton"); self.partners_aid_btn.clicked.connect(self.send_selected_partner_aid)
+        self.partners_aid_amount.setVisible(False); self.partners_aid_btn.setVisible(False)
+        self.partners_aid_note=QLabel("AIDE ANNUELLE FIXE  •  versée automatiquement chaque fin de saison par le plus grand club")
+        self.partners_aid_note.setObjectName("Muted"); self.partners_aid_note.setStyleSheet("font-size:7pt;font-weight:800;letter-spacing:.4px;")
+        self.partners_loan_out_btn=QPushButton("PRÊTER UN JEUNE"); self.partners_loan_out_btn.setObjectName("TileButton"); self.partners_loan_out_btn.clicked.connect(lambda: self.open_loan_out_dialog())
+        self.partners_loan_in_btn=QPushButton("DEMANDER LE PRÊT"); self.partners_loan_in_btn.setObjectName("TileButton"); self.partners_loan_in_btn.clicked.connect(self.request_selected_partner_loan)
+        self.partners_end_btn=QPushButton("METTRE FIN"); self.partners_end_btn.setObjectName("TileButton"); self.partners_end_btn.clicked.connect(self.end_selected_partnership)
+        partners_actions.addWidget(self.partners_aid_note)
+        partners_actions.addStretch(); partners_actions.addWidget(self.partners_loan_out_btn); partners_actions.addWidget(self.partners_loan_in_btn); partners_actions.addWidget(self.partners_end_btn)
+        partners_layout.addLayout(partners_actions)
+
+        targets_title=QLabel("JOUEURS PRÊTABLES DES PARTENAIRES  •  sélectionne un jeune puis DEMANDER LE PRÊT")
+        targets_title.setStyleSheet("font-size:8.5pt;font-weight:900;color:#c9b6ff;letter-spacing:.5px;"); partners_layout.addWidget(targets_title)
+        self.partners_targets_table=QTableWidget(0,6); self.partners_targets_table.setObjectName("SquadTable")
+        self.partners_targets_table.setHorizontalHeaderLabels(["CLUB PARTENAIRE","JOUEUR","POSTE","ÂGE","NIVEAU","POTENTIEL"])
+        self.partners_targets_table.setSelectionBehavior(QAbstractItemView.SelectRows); self.partners_targets_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.partners_targets_table.setEditTriggers(QAbstractItemView.NoEditTriggers); self.partners_targets_table.verticalHeader().setVisible(False)
+        self.partners_targets_table.verticalHeader().setDefaultSectionSize(32)
+        t_hdr=self.partners_targets_table.horizontalHeader(); t_hdr.setSectionResizeMode(QHeaderView.ResizeToContents); t_hdr.setSectionResizeMode(1,QHeaderView.Stretch)
+        self.partners_targets_table.setMinimumHeight(104); partners_layout.addWidget(self.partners_targets_table,1)
+        self.partners_targets_empty=QLabel("Crée d'abord un partenariat pour voir les jeunes prêtables.")
+        self.partners_targets_empty.setObjectName("Muted"); self.partners_targets_empty.setWordWrap(True); self.partners_targets_empty.setAlignment(Qt.AlignCenter)
+        partners_layout.addWidget(self.partners_targets_empty)
+        self._partners_dirty=True
+        self.mercato_tabs.addTab(partnerships_page,"PARTENARIATS")
 
         self._transfer_history_dirty=True; self._history_built=False
 
@@ -26529,9 +28628,21 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self.finance_health_detail=QLabel("La trésorerie du club est surveillée au fil de la saison."); self.finance_health_detail.setObjectName("Muted"); self.finance_health_detail.setWordWrap(True)
 
-        finance_identity.addWidget(self.finance_health_label); finance_identity.addWidget(self.finance_health_detail); fh.addLayout(finance_identity,1)
+        finance_health_row=QHBoxLayout(); finance_health_row.setSpacing(8)
+        self.finance_alert_badge=QLabel("")
+        self.finance_alert_badge.setStyleSheet("font-size:7pt;font-weight:900;color:#9ce6bf;")
+        finance_health_row.addWidget(self.finance_health_label)
+        finance_health_row.addWidget(self.finance_alert_badge)
+        finance_health_row.addStretch(1)
+        finance_identity.addLayout(finance_health_row); finance_identity.addWidget(self.finance_health_detail); fh.addLayout(finance_identity,1)
 
         self.finance_hero_balance=QLabel("— €"); self.finance_hero_balance.setObjectName("BigNumber"); self.finance_hero_balance.setAlignment(Qt.AlignRight|Qt.AlignVCenter); self.finance_hero_balance.setStyleSheet("font-size:22pt;font-weight:900;color:#9ce6bf;"); fh.addWidget(self.finance_hero_balance)
+        self.finance_dashboard_btn=QPushButton("TABLEAU DE BORD MENSUEL")
+        self.finance_dashboard_btn.setMinimumHeight(28)
+        self.finance_dashboard_btn.setToolTip("Recettes et dépenses par mois, budget prévisionnel et alertes financières.")
+        self.finance_dashboard_btn.setStyleSheet("QPushButton{background:#121f2e;border:1px solid #2f4258;border-radius:7px;color:#dbe7f4;font-size:7pt;font-weight:900;padding:3px 9px;}QPushButton:hover{background:#1a2b3e;border-color:#8fc4a8;}")
+        self.finance_dashboard_btn.clicked.connect(self.open_finance_dashboard)
+        fh.addWidget(self.finance_dashboard_btn)
 
         l.addWidget(finance_hero)
 
@@ -26603,6 +28714,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.finance_table = QTableWidget(0,3)
 
         self.finance_table.setHorizontalHeaderLabels(["Date", "Opération", "Montant"])
+        self.finance_table.verticalHeader().setVisible(False)
 
         self.finance_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
 
@@ -26621,6 +28733,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.finance_category_table = QTableWidget(0,2)
 
         self.finance_category_table.setHorizontalHeaderLabels(["Catégorie", "Total récent"])
+        self.finance_category_table.verticalHeader().setVisible(False)
 
         self.finance_category_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
 
@@ -26751,6 +28864,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.fin_advice_use.clicked.connect(self._use_recommended_ticket_price)
         advice_row.addWidget(self.fin_advice_price,1); advice_row.addWidget(self.fin_advice_use)
         tp.addLayout(advice_row)
+        self.fin_dynamic_btn=QPushButton("PRIX DYNAMIQUE : OFF")
+        self.fin_dynamic_btn.setMinimumHeight(24)
+        self.fin_dynamic_btn.setToolTip("Ajuste le tarif conseillé selon l'affiche (niveau de l'adversaire) et l'applique avant chaque réception.")
+        self.fin_dynamic_btn.setStyleSheet("QPushButton{background:#16243a;border:1px solid #3d5a7a;border-radius:7px;color:#c6d6e8;font-size:7pt;font-weight:900;padding:3px 7px;}QPushButton:hover{background:#1e314a;}")
+        self.fin_dynamic_btn.clicked.connect(self.toggle_dynamic_ticket_pricing)
+        tp.addWidget(self.fin_dynamic_btn)
         self.fin_advice_fill=QProgressBar(); self.fin_advice_fill.setRange(0,100); self.fin_advice_fill.setTextVisible(False)
         self.fin_advice_fill.setFixedHeight(6); self.fin_advice_fill.setVisible(False)
         self.fin_advice_fill_label=QLabel("—"); self.fin_advice_fill_label.setVisible(False)
@@ -26857,6 +28976,51 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.fin_share_bars[key]=ShareBar(color)
             self.fin_share_values[key]=QLabel("—")
 
+        # ---------------- LEVIERS DE DÉVELOPPEMENT ----------------
+        levers=panel(); lvp=QVBoxLayout(levers); lvp.setContentsMargins(11,8,11,8); lvp.setSpacing(6)
+        panel_header(lvp,9,"LEVIERS DE DÉVELOPPEMENT","#c6b58e")
+        lever_row=QHBoxLayout(); lever_row.setSpacing(8); lever_row.setAlignment(Qt.AlignTop)
+
+        def lever_card(title,desc):
+            card=QFrame(); card.setObjectName("ProductRow")
+            card.setStyleSheet("QFrame#ProductRow{background:#0b1622;border:1px solid #22344a;border-radius:7px;}")
+            v=QVBoxLayout(card); v.setContentsMargins(9,7,9,7); v.setSpacing(4)
+            t=QLabel(title); t.setStyleSheet("font-size:7.8pt;font-weight:1000;color:#e4edf7;letter-spacing:.4px;")
+            d=QLabel(desc); d.setObjectName("Muted"); d.setWordWrap(True); d.setMinimumWidth(0)
+            d.setStyleSheet("font-size:6.8pt;color:#91a5bb;")
+            v.addWidget(t); v.addWidget(d)
+            status=QLabel("—"); status.setWordWrap(True); status.setMinimumWidth(0)
+            status.setStyleSheet("font-size:7pt;font-weight:800;color:#c6b58e;")
+            v.addWidget(status)
+            return card,v,status
+
+        st_card,st_v,self.fin_season_ticket_status=lever_card("Abonnements saison",
+            "Vends des abonnements pour toute la saison : revenu immédiat garanti et fidélisation des supporters.")
+        st_row=QHBoxLayout(); st_row.setSpacing(5)
+        st_cap=QLabel("PRIX ABONNÉ"); st_cap.setStyleSheet("font-size:6.2pt;font-weight:900;color:#91a5bb;letter-spacing:.6px;")
+        self.fin_season_ticket_spin=QSpinBox(); self.fin_season_ticket_spin.setRange(40,260); self.fin_season_ticket_spin.setSuffix(" €")
+        self.fin_season_ticket_spin.setFixedWidth(84); self.fin_season_ticket_spin.setFixedHeight(24)
+        self.fin_season_ticket_spin.setToolTip("Prix d'un abonnement pour la saison complète (tous les matchs à domicile).")
+        self.fin_season_ticket_spin.valueChanged.connect(self.update_finance_exploitation_preview)
+        st_row.addWidget(st_cap); st_row.addWidget(self.fin_season_ticket_spin); st_row.addStretch(1); st_v.addLayout(st_row)
+        self.fin_season_ticket_preview=QLabel("—"); self.fin_season_ticket_preview.setObjectName("Muted"); self.fin_season_ticket_preview.setWordWrap(True); self.fin_season_ticket_preview.setMinimumWidth(0)
+        self.fin_season_ticket_preview.setStyleSheet("font-size:6.8pt;color:#9fb0c8;"); st_v.addWidget(self.fin_season_ticket_preview)
+        self.fin_season_ticket_btn=QPushButton("LANCER LA CAMPAGNE"); self.fin_season_ticket_btn.setMinimumHeight(25)
+        self.fin_season_ticket_btn.clicked.connect(self.launch_season_ticket_campaign); st_v.addWidget(self.fin_season_ticket_btn)
+        st_v.addStretch(1); lever_row.addWidget(st_card,1)
+
+        so_card,so_v,self.fin_shop_online_status=lever_card("Boutique en ligne",
+            "Ouvre une vitrine web si la boutique est construite : ventes hebdomadaires toute la saison.")
+        self.fin_shop_online_btn=QPushButton("OUVRIR LA BOUTIQUE EN LIGNE"); self.fin_shop_online_btn.setMinimumHeight(25)
+        self.fin_shop_online_btn.clicked.connect(self.open_online_shop); so_v.addWidget(self.fin_shop_online_btn)
+        so_v.addStretch(1); lever_row.addWidget(so_card,1)
+
+        gl_card,gl_v,self.fin_gala_status=lever_card("Événement de la salle",
+            "Organise un gala dans la salle d'événements : billetterie, prestige et recette nette ponctuelle.")
+        self.fin_gala_btn=QPushButton("ORGANISER UN GALA"); self.fin_gala_btn.setMinimumHeight(25)
+        self.fin_gala_btn.clicked.connect(self.organize_events_gala); gl_v.addWidget(self.fin_gala_btn)
+        gl_v.addStretch(1); lever_row.addWidget(gl_card,1)
+        lvp.addLayout(lever_row); l.addWidget(levers)
         summary=QFrame(); summary.setObjectName("Panel"); sv=QVBoxLayout(summary); sv.setContentsMargins(10,5,10,5); sv.setSpacing(1)
         self.fin_exploit_summary=QLabel("—"); self.fin_exploit_summary.setWordWrap(True); self.fin_exploit_summary.setStyleSheet("font-size:7.8pt;font-weight:800;color:#dfe9f5;")
         self.fin_exploit_season=QLabel("—"); self.fin_exploit_season.setObjectName("Muted"); self.fin_exploit_season.setWordWrap(True)
@@ -27020,6 +29184,318 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.fin_exploit_summary.setText(
             f"Billetterie {money(parts['tickets'])}  •  bar {money(parts['bar'])}  •  boutique {money(parts['shop'])}  •  autres {money(other_total)}  =  {money(parts['total'])} / match")
         self.fin_exploit_season.setText(f"Projection sur 19 matchs à domicile : {money(season_total)}")
+        try:
+            _conn=db()
+            try:
+                _meta={str(r["key"]):str(r["value"] or "") for r in _conn.execute(
+                    "SELECT key,value FROM meta WHERE key IN ('fan_confidence','dynamic_ticket_pricing','shop_online','season_ticket_season','events_gala_season')").fetchall()}
+            finally:
+                _conn.close()
+            _season=int(club["season"] or 1)
+            _fan=int(_meta.get("fan_confidence") or 55)
+            _rep=int(club["reputation"] or 20)
+            _mk=int(facility_value(facility,"marketing_level",1))
+            _dynamic=_meta.get("dynamic_ticket_pricing")=="1"
+            if hasattr(self,"fin_dynamic_btn"):
+                self.fin_dynamic_btn.setText("PRIX DYNAMIQUE : ON" if _dynamic else "PRIX DYNAMIQUE : OFF")
+                self.fin_dynamic_btn.setStyleSheet(
+                    "QPushButton{background:#193129;border:1px solid #4f8a6b;border-radius:7px;color:#dff6e8;font-size:7pt;font-weight:900;padding:3px 7px;}"
+                    if _dynamic else
+                    "QPushButton{background:#16243a;border:1px solid #3d5a7a;border-radius:7px;color:#c6d6e8;font-size:7pt;font-weight:900;padding:3px 7px;}")
+            if _dynamic:
+                try:
+                    _c2=db()
+                    _fx=_c2.execute("""SELECT ac.reputation opp_rep FROM fixture f JOIN club ac ON ac.id=f.away_club_id
+                                       WHERE f.home_club_id=1 AND f.played=0 AND f.fixture_date>=?
+                                       ORDER BY f.fixture_date LIMIT 1""",(self._career_day(),)).fetchone()
+                    _c2.close()
+                except Exception:
+                    _fx=None
+                if _fx is not None:
+                    _recommended=economy_plus.dynamic_ticket_price(recommended,_rep,int(_fx["opp_rep"] or 20),False)
+                    self.fin_recommended_price=_recommended
+                    if hasattr(self,"fin_advice_price"):
+                        self.fin_advice_price.setText(f"Prix conseillé dynamique : {_recommended} € / place")
+            if hasattr(self,"fin_season_ticket_spin"):
+                _price=int(self.fin_season_ticket_spin.value())
+                _offer=economy_plus.season_ticket_offer(capacity,_rep,_fan,_mk,_price)
+                _done=str(_meta.get("season_ticket_season") or "")==str(_season)
+                if _done:
+                    _holders=int(_meta.get("season_ticket_holders") or 0) or _offer["holders"]
+                    _rev=int(_meta.get("season_ticket_revenue") or 0) or _offer["revenue"]
+                    self.fin_season_ticket_preview.setText(f"Campagne terminée cette saison : {_holders} abonné(s) • {money(_rev)} encaissés.")
+                    self.fin_season_ticket_btn.setText("CAMPAGNE TERMINÉE"); self.fin_season_ticket_btn.setEnabled(False)
+                    self.fin_season_ticket_spin.setEnabled(False)
+                    self.fin_season_ticket_status.setText("Revenu garanti actif • soutien supporters +5")
+                else:
+                    self.fin_season_ticket_preview.setText(f"Estimation : {_offer['holders']} abonné(s) • {money(_offer['revenue'])} encaissés ({_offer['fill_pct']} % de la salle).")
+                    self.fin_season_ticket_btn.setText("LANCER LA CAMPAGNE"); self.fin_season_ticket_btn.setEnabled(_offer["holders"]>0)
+                    self.fin_season_ticket_spin.setEnabled(True)
+                    self.fin_season_ticket_status.setText("Prix conseillé : %d € / saison" % economy_plus.suggested_season_ticket_price(capacity,_rep,_mk))
+            if hasattr(self,"fin_shop_online_btn"):
+                _has_shop=bool(facility_value(facility,"has_shop",0))
+                _online=_meta.get("shop_online")=="1"
+                if not _has_shop:
+                    self.fin_shop_online_status.setText("Boutique physique requise (Infrastructure → Services).")
+                    self.fin_shop_online_btn.setText("BOUTIQUE FERMÉE"); self.fin_shop_online_btn.setEnabled(False)
+                elif _online:
+                    _wk=economy_plus.online_shop_weekly(_mk,_rep)
+                    self.fin_shop_online_status.setText(f"En ligne • +{money(_wk)} / semaine")
+                    self.fin_shop_online_btn.setText("BOUTIQUE EN LIGNE ACTIVE"); self.fin_shop_online_btn.setEnabled(False)
+                else:
+                    _cost=economy_plus.division_cost(economy_plus.ONLINE_SHOP_SETUP_COST,int(club["division"] or 3))
+                    self.fin_shop_online_status.setText(f"Hors ligne • lancement {money(_cost)} • +{money(economy_plus.online_shop_weekly(_mk,_rep))} / semaine")
+                    self.fin_shop_online_btn.setText("OUVRIR LA BOUTIQUE EN LIGNE"); self.fin_shop_online_btn.setEnabled(True)
+            if hasattr(self,"fin_gala_btn"):
+                _has_hall=bool(facility_value(facility,"has_events_hall",0))
+                _gala_done=str(_meta.get("events_gala_season") or "")==str(_season)
+                if not _has_hall:
+                    self.fin_gala_status.setText("Salle d'événements requise (Infrastructure → Revenus).")
+                    self.fin_gala_btn.setText("SALLE FERMÉE"); self.fin_gala_btn.setEnabled(False)
+                elif _gala_done:
+                    self.fin_gala_status.setText("Gala déjà organisé cette saison.")
+                    self.fin_gala_btn.setText("GALA ORGANISÉ"); self.fin_gala_btn.setEnabled(False)
+                else:
+                    _g=economy_plus.events_gala_offer(facility_value(facility,"arena_level",1),_mk,_rep)
+                    self.fin_gala_status.setText(f"Gala : {_g['attendees']} participants • brut {money(_g['gross'])} • net {money(_g['net'])}")
+                    self.fin_gala_btn.setText("ORGANISER UN GALA"); self.fin_gala_btn.setEnabled(True)
+        except Exception as exc:
+            self.log_error("finance_levers_preview",exc)
+
+    def finance_dashboard_data(self,conn=None):
+        """Données du tableau de bord financier : mois, prévisionnel, alertes."""
+        own=conn is None
+        if own: conn=db()
+        try:
+            club=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+            facility=conn.execute("SELECT * FROM facility WHERE id=1").fetchone()
+            rows=conn.execute("SELECT created_at,amount,category FROM finance_tx WHERE club_id=1 ORDER BY id").fetchall()
+            current=conn.execute('SELECT "current_date" FROM career WHERE id=1').fetchone()
+            if club is None:
+                return {"months":[],"forecast":{},"alerts":[],"estimate":{},"budget":0}
+            try:
+                est=self.estimate_monthly_finance(conn,club,facility)
+            except Exception:
+                est={"income":0,"expense":0,"net":0,"payroll":0,"staff":0,"runway":99.0}
+            budget=int(club["budget"] or 0)
+            today=str(current["current_date"] if current else self._career_day())
+            months=economy_plus.monthly_breakdown(rows,6)
+            left=economy_plus.months_to_season_end(today)
+            forecast=economy_plus.budget_forecast(budget,est.get("net",0),left)
+            alerts=economy_plus.finance_alerts(est,budget,left)
+            return {"months":months,"forecast":forecast,"alerts":alerts,"estimate":est,
+                    "budget":budget,"months_left":left}
+        except Exception as exc:
+            self.log_error("finance_dashboard_data",exc)
+            return {"months":[],"forecast":{},"alerts":[],"estimate":{},"budget":0}
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    def _build_finance_dashboard_dialog(self):
+        data=self.finance_dashboard_data()
+        dlg=QDialog(self); dlg.setWindowTitle("Tableau de bord financier"); dlg.setMinimumWidth(620)
+        dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
+        lay=QVBoxLayout(dlg); lay.setContentsMargins(16,14,16,14); lay.setSpacing(8)
+        money=lambda v: f"{int(v):,} €".replace(","," ")
+        title=QLabel("TABLEAU DE BORD FINANCIER"); title.setStyleSheet("font-size:11pt;font-weight:1000;letter-spacing:.8px;color:#eef4fb;")
+        lay.addWidget(title)
+        forecast=data.get("forecast") or {}
+        est=data.get("estimate") or {}
+        net_est=int(est.get("net",0) or 0)
+        summary=QLabel(
+            f"Budget actuel : {money(data.get('budget',0))}  •  Net estimé : {'+' if net_est>=0 else ''}{money(net_est)} / mois  •  "
+            f"Projection fin de saison ({int(forecast.get('months_left',0) or 0)} mois) : {money(forecast.get('end_budget',0))}")
+        summary.setObjectName("Muted"); summary.setWordWrap(True); summary.setMinimumWidth(0); lay.addWidget(summary)
+        alerts=data.get("alerts") or []
+        alert_lines=[f"{'CRITIQUE' if a.get('level')=='critical' else 'ATTENTION'} — {a.get('label')} : {a.get('detail')}" for a in alerts]
+        alert_text="\n".join(alert_lines) if alert_lines else "Aucune alerte : trésorerie et flux mensuels sous contrôle."
+        alert_lbl=QLabel(alert_text); alert_lbl.setWordWrap(True); alert_lbl.setMinimumWidth(0)
+        alert_lbl.setStyleSheet("font-size:7.5pt;font-weight:800;color:%s;" % ("#ff8d8d" if any(a.get("level")=="critical" for a in alerts) else "#d9b46a" if alerts else "#9ce6bf"))
+        lay.addWidget(alert_lbl)
+        table=QTableWidget(0,4)
+        table.setHorizontalHeaderLabels(["MOIS","RECETTES","DÉPENSES","NET"])
+        table.verticalHeader().setVisible(False); table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
+        table.setMinimumHeight(170)
+        months=data.get("months") or []
+        table.setRowCount(max(1,len(months)))
+        if months:
+            for r,entry in enumerate(reversed(months)):
+                vals=[economy_plus.month_label(entry["month"]),money(entry["income"]),money(entry["expense"]),("+" if entry["net"]>=0 else "")+money(entry["net"])]
+                for cc,val in enumerate(vals):
+                    it=QTableWidgetItem(val)
+                    if cc: it.setTextAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                    table.setItem(r,cc,it)
+        else:
+            table.setItem(0,0,QTableWidgetItem("Aucun mouvement enregistré"))
+        lay.addWidget(table)
+        foot=QHBoxLayout(); foot.addStretch()
+        close=QPushButton("FERMER"); close.setAutoDefault(False); close.clicked.connect(dlg.reject); foot.addWidget(close); lay.addLayout(foot)
+        dlg.dashboard_table=table; dlg.dashboard_summary=summary; dlg.dashboard_alerts=alert_lbl; dlg.dashboard_data=data
+        return dlg
+
+    def open_finance_dashboard(self):
+        try:
+            dlg=self._build_finance_dashboard_dialog(); dlg.exec()
+        except Exception as exc:
+            self.log_error("finance_dashboard_dialog",exc)
+
+    def toggle_dynamic_ticket_pricing(self):
+        conn=db()
+        try:
+            row=conn.execute("SELECT value FROM meta WHERE key='dynamic_ticket_pricing'").fetchone()
+            new="0" if row and str(row["value"] or "")=="1" else "1"
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('dynamic_ticket_pricing',?)",(new,))
+            conn.commit()
+        except Exception as exc:
+            try: conn.close()
+            except Exception: pass
+            self.log_error("toggle_dynamic_pricing",exc); return False
+        conn.close()
+        try:
+            c=db(); self.apply_dynamic_ticket_price(c,self._career_day()); c.commit(); c.close()
+        except Exception:
+            pass
+        try: self.refresh_finance_exploitation()
+        except Exception: pass
+        on=new=="1"
+        self.show_game_message("Billetterie dynamique",
+            "Prix dynamique activé : le tarif conseillé s'adapte à l'affiche avant chaque réception." if on
+            else "Prix dynamique désactivé : le tarif conseillé reste fixe.","info")
+        return on
+
+    def apply_dynamic_ticket_price(self,conn,current_date=None):
+        try:
+            row=conn.execute("SELECT value FROM meta WHERE key='dynamic_ticket_pricing'").fetchone()
+            if not (row and str(row["value"] or "")=="1"): return False
+            today=str(current_date or self._career_day())
+            fixture=conn.execute("""SELECT f.id,f.fixture_date,ac.id opp_id,ac.reputation opp_rep
+                                    FROM fixture f JOIN club ac ON ac.id=f.away_club_id
+                                    WHERE f.home_club_id=1 AND f.played=0 AND f.fixture_date>=?
+                                    ORDER BY f.fixture_date LIMIT 1""",(today,)).fetchone()
+            if not fixture: return False
+            marker=conn.execute("SELECT value FROM meta WHERE key='dynamic_price_fixture'").fetchone()
+            if marker and str(marker["value"] or "")==str(fixture["id"]): return False
+            club=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+            facility=conn.execute("SELECT * FROM facility WHERE id=1").fetchone()
+            if not club or not facility: return False
+            base=max(5,min(35,10+int(club["reputation"] or 20)//16+int(facility_value(facility,"marketing_level",1))//2))
+            price=economy_plus.dynamic_ticket_price(base,int(club["reputation"] or 20),int(fixture["opp_rep"] or 20),False)
+            conn.execute("UPDATE facility SET ticket_price=? WHERE id=1",(int(price),))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('dynamic_price_fixture',?)",(str(fixture["id"]),))
+            return True
+        except Exception as exc:
+            self.log_error("apply_dynamic_ticket_price",exc); return False
+
+    def launch_season_ticket_campaign(self):
+        conn=db()
+        try:
+            club=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+            facility=conn.execute("SELECT * FROM facility WHERE id=1").fetchone()
+            season=int(club["season"] or 1)
+            done=conn.execute("SELECT value FROM meta WHERE key='season_ticket_season'").fetchone()
+            if done and str(done["value"] or "")==str(season):
+                conn.close(); self.show_game_message("Abonnements","La campagne d'abonnements est déjà terminée pour cette saison.","info"); return False
+            capacity=facility_capacity(int(facility["arena_level"] or 1),int(club["reputation"] or 20))
+            suggested=economy_plus.suggested_season_ticket_price(capacity,int(club["reputation"] or 20),int(facility["marketing_level"] or 1))
+            price=max(40,min(260,int(self.fin_season_ticket_spin.value()))) if hasattr(self,"fin_season_ticket_spin") else suggested
+            fan_row=conn.execute("SELECT value FROM meta WHERE key='fan_confidence'").fetchone()
+            fan=int(fan_row["value"] or 55) if fan_row else 55
+            offer=economy_plus.season_ticket_offer(capacity,int(club["reputation"] or 20),fan,int(facility["marketing_level"] or 1),price)
+            if offer["holders"]<=0:
+                conn.close(); self.show_game_message("Abonnements","Aucun abonné estimé : ajuste le prix ou développe ton club.","warning"); return False
+            revenue=int(offer["revenue"])
+            conn.execute("UPDATE club SET budget=budget+? WHERE id=1",(revenue,))
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                         (f"Campagne d'abonnements • {offer['holders']} abonnés à {price} €",revenue,career_timestamp(conn),"Abonnements"))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('season_ticket_season',?)",(str(season),))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('season_ticket_holders',?)",(str(offer["holders"]),))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('season_ticket_price',?)",(str(price),))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('season_ticket_revenue',?)",(str(revenue),))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fan_confidence',?)",(str(min(100,fan+5)),))
+            add_news(conn,"Abonnements",f"Campagne d'abonnements : {offer['holders']} abonnés à {price} €, {revenue:,} € encaissés.".replace(","," "))
+            conn.commit(); club_row=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+        except Exception as exc:
+            try: conn.rollback()
+            except Exception: pass
+            try: conn.close()
+            except Exception: pass
+            self.log_error("season_ticket_campaign",exc); return False
+        conn.close()
+        try:
+            self.refresh_finance_exploitation(club_row); self.refresh_finance_visuals([],club_row)
+        except Exception: pass
+        self.show_game_message("Abonnements",f"{offer['holders']} abonnés • {revenue:,} € encaissés pour la saison.".replace(","," "),"success")
+        return True
+
+    def open_online_shop(self):
+        conn=db()
+        try:
+            club=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+            facility=conn.execute("SELECT * FROM facility WHERE id=1").fetchone()
+            if not facility_value(facility,"has_shop",0):
+                conn.close(); self.show_game_message("Boutique en ligne","La boutique physique doit être construite avant d'ouvrir la vitrine en ligne.","warning"); return False
+            active=conn.execute("SELECT value FROM meta WHERE key='shop_online'").fetchone()
+            if active and str(active["value"] or "")=="1":
+                conn.close(); self.show_game_message("Boutique en ligne","La boutique en ligne est déjà active.","info"); return False
+            cost=economy_plus.division_cost(economy_plus.ONLINE_SHOP_SETUP_COST,int(club["division"] or 3))
+            budget=int(club["budget"] or 0)
+            if budget<cost:
+                conn.close(); self.show_game_message("Budget insuffisant",f"Le lancement de la boutique en ligne coûte {cost:,} €.".replace(","," "),"warning"); return False
+            conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(cost,))
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                         ("Boutique en ligne • lancement",-cost,career_timestamp(conn),"Infrastructure"))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('shop_online','1')")
+            weekly=economy_plus.online_shop_weekly(int(facility["marketing_level"] or 1),int(club["reputation"] or 20))
+            add_news(conn,"Boutique en ligne",f"La boutique en ligne est ouverte : environ {weekly:,} € de ventes par semaine.".replace(","," "))
+            conn.commit(); club_row=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+        except Exception as exc:
+            try: conn.rollback()
+            except Exception: pass
+            try: conn.close()
+            except Exception: pass
+            self.log_error("open_online_shop",exc); return False
+        conn.close()
+        try:
+            self.refresh_finance_exploitation(club_row); self.refresh_finance_visuals([],club_row)
+        except Exception: pass
+        self.show_game_message("Boutique en ligne",f"Boutique en ligne ouverte pour {cost:,} € : ventes hebdomadaires activées.".replace(","," "),"success")
+        return True
+
+    def organize_events_gala(self):
+        conn=db()
+        try:
+            club=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+            facility=conn.execute("SELECT * FROM facility WHERE id=1").fetchone()
+            if not facility_value(facility,"has_events_hall",0):
+                conn.close(); self.show_game_message("Événement de la salle","La salle d'événements doit être construite avant d'organiser un gala.","warning"); return False
+            season=int(club["season"] or 1)
+            done=conn.execute("SELECT value FROM meta WHERE key='events_gala_season'").fetchone()
+            if done and str(done["value"] or "")==str(season):
+                conn.close(); self.show_game_message("Événement de la salle","Un gala a déjà été organisé cette saison.","info"); return False
+            offer=economy_plus.events_gala_offer(int(facility["arena_level"] or 1),int(facility["marketing_level"] or 1),int(club["reputation"] or 20))
+            net=int(offer["net"])
+            conn.execute("UPDATE club SET budget=budget+? WHERE id=1",(net,))
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                         (f"Gala de la salle • {offer['attendees']} participants (net {net} €)",net,career_timestamp(conn),"Événements"))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('events_gala_season',?)",(str(season),))
+            add_news(conn,"Événement de la salle",f"Gala organisé : {offer['attendees']} participants, recette nette {net:,} €.".replace(","," "))
+            conn.commit(); club_row=conn.execute("SELECT * FROM club WHERE id=1").fetchone()
+        except Exception as exc:
+            try: conn.rollback()
+            except Exception: pass
+            try: conn.close()
+            except Exception: pass
+            self.log_error("organize_events_gala",exc); return False
+        conn.close()
+        try:
+            self.refresh_finance_exploitation(club_row); self.refresh_finance_visuals([],club_row)
+        except Exception: pass
+        self.show_game_message("Événement de la salle",f"Gala réussi : {offer['attendees']} participants, {net:,} € nets.".replace(","," "),"success")
+        return True
+
 
     def _use_recommended_ticket_price(self):
         price=int(getattr(self,"fin_recommended_price",12))
@@ -27437,6 +29913,17 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             for attr in ("delegation_all_btn","delegation_none_btn"):
                 btn=getattr(self,attr,None)
                 if btn is not None: btn.setEnabled(any(roles.values()))
+            if hasattr(self,"delegation_report_label"):
+                try:
+                    row=conn.execute("SELECT value FROM meta WHERE key='delegation_report_last'").fetchone()
+                    report=json.loads(row["value"]) if row and row["value"] else None
+                except Exception:
+                    report=None
+                if report and report.get("lines"):
+                    self.delegation_report_label.setText(
+                        "Semaine du "+fmt_date_fr(str(report.get("date") or ""))+" — "+" • ".join(report["lines"]))
+                else:
+                    self.delegation_report_label.setText("Aucun compte-rendu pour l'instant — il est publié chaque lundi dès qu'une tâche est déléguée.")
         finally:
             if own:
                 try: conn.close()
@@ -27459,6 +29946,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         sub.setStyleSheet("font-size:7.5pt;color:#8fa4bf;"); sub.setWordWrap(True); hv.addWidget(sub)
         l.addWidget(hero)
 
+        report_panel=QFrame(); report_panel.setObjectName("InnerPanel")
+        rp=QVBoxLayout(report_panel); rp.setContentsMargins(10,6,10,6); rp.setSpacing(2)
+        rcap=QLabel("DERNIER COMPTE-RENDU"); rcap.setStyleSheet("font-size:6.5pt;font-weight:900;letter-spacing:.8px;color:#8fa4bf;")
+        self.delegation_report_label=QLabel("Aucun compte-rendu pour l'instant — il est publié chaque lundi dès qu'une tâche est déléguée.")
+        self.delegation_report_label.setObjectName("Muted"); self.delegation_report_label.setWordWrap(True); self.delegation_report_label.setMinimumWidth(0)
+        self.delegation_report_label.setStyleSheet("font-size:7.5pt;color:#a9bdd4;")
+        rp.addWidget(rcap); rp.addWidget(self.delegation_report_label)
+        l.addWidget(report_panel)
         self.delegation_buttons={}; self.delegation_role_labels={}
         for key,title,desc,meta_key,role,default in self.DELEGATION_TASKS:
             card=QFrame(); card.setObjectName("Panel")
@@ -27604,6 +30099,29 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             staff_grid.addWidget(card,slot//2,slot%2)
         staff_grid.setColumnStretch(0,1); staff_grid.setColumnStretch(1,1)
         sl.addLayout(staff_grid)
+        role_sheet=QFrame(); role_sheet.setObjectName("InnerPanel")
+        rsh=QVBoxLayout(role_sheet); rsh.setContentsMargins(10,7,10,7); rsh.setSpacing(3)
+        rtop=QHBoxLayout(); rtop.setSpacing(8)
+        rcap=QLabel("FICHE DE RÔLE"); rcap.setStyleSheet("font-size:7.5pt;font-weight:1000;letter-spacing:.8px;color:#9cc9ff;")
+        rtop.addWidget(rcap); rtop.addStretch()
+        self.staff_role_combo=QComboBox(); self.staff_role_combo.setMinimumHeight(26); self.staff_role_combo.setMinimumWidth(190)
+        self.staff_role_combo.setToolTip("Choisir un rôle pour lire ses missions, ses effets chiffrés et sa formation continue.")
+        for _rk in ("scout_staff_hired","physio_hired","preparateur_physique_hired","comptable_hired",
+                    "directeur_sportif_hired","adjoint_hired","marketing_hired","architecte_hired"):
+            self.staff_role_combo.addItem(self.STAFF_TITLES.get(_rk,_rk),_rk)
+        self.staff_role_combo.currentIndexChanged.connect(lambda *_: self._refresh_staff_role_sheet())
+        rtop.addWidget(self.staff_role_combo); rsh.addLayout(rtop)
+        self.staff_role_title=QLabel("—"); self.staff_role_title.setStyleSheet("font-size:8.5pt;font-weight:900;color:#e8f0f9;")
+        self.staff_role_title.setWordWrap(True)
+        self.staff_role_missions=QLabel("—"); self.staff_role_missions.setObjectName("Muted"); self.staff_role_missions.setWordWrap(True); self.staff_role_missions.setMinimumWidth(0)
+        self.staff_role_missions.setStyleSheet("font-size:7.2pt;color:#9fb4ca;")
+        self.staff_role_effect=QLabel("—"); self.staff_role_effect.setWordWrap(True); self.staff_role_effect.setMinimumWidth(0)
+        self.staff_role_effect.setStyleSheet("font-size:7.2pt;color:#a9bdd4;")
+        self.staff_role_training=QLabel("—"); self.staff_role_training.setWordWrap(True); self.staff_role_training.setMinimumWidth(0)
+        self.staff_role_training.setStyleSheet("font-size:7.2pt;color:#d9b46a;")
+        rsh.addWidget(self.staff_role_title); rsh.addWidget(self.staff_role_missions)
+        rsh.addWidget(self.staff_role_effect); rsh.addWidget(self.staff_role_training)
+        sl.addWidget(role_sheet)
         guide=QFrame(); guide.setObjectName("Panel")
         gl=QHBoxLayout(guide); gl.setContentsMargins(12,8,12,8); gl.setSpacing(12)
         def staff_step(num,title,sub):
@@ -27631,6 +30149,290 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         l.addWidget(self.staff_tabs,1)
 
         return w
+
+    def _refresh_staff_role_sheet(self,conn=None):
+        """Remplit la fiche de rôle : missions, effets chiffrés actuel/suivant, formation."""
+        combo=getattr(self,"staff_role_combo",None)
+        if combo is None: return
+        own=conn is None
+        if conn is None: conn=db()
+        try:
+            key=str(combo.currentData() or "scout_staff_hired")
+            title=self.STAFF_TITLES.get(key,key)
+            if key=="scout_staff_hired":
+                srow=conn.execute("SELECT value FROM meta WHERE key='scout_level'").fetchone()
+                hired=bool(srow and int(srow["value"] or 0)>0)
+            else:
+                hrow=conn.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+                hired=bool(hrow and str(hrow["value"] or "")=="1")
+            level=self.staff_level(conn,key) if hired else 0
+            if hasattr(self,"staff_role_title"):
+                state=(f"EN POSTE  •  {self._staff_rank(level)}" if hired else "VACANT  •  effet dès l'embauche")
+                self.staff_role_title.setText(f"{title} — {state}")
+            if hasattr(self,"staff_role_missions"):
+                self.staff_role_missions.setText("Missions : " + "  •  ".join(staff_plus.role_missions(key)))
+            now_txt,next_txt=self._staff_effect_texts(key,level if hired else 1,conn)
+            salary=self.staff_effective_salary(conn,key,level=level if hired else 1)
+            if hasattr(self,"staff_role_effect"):
+                line=f"Effets chiffrés — maintenant : {now_txt} • salaire {salary:,} €/mois".replace(","," ")
+                if hired and level<5:
+                    line+=f" • niveau {level+1} : {next_txt}"
+                elif not hired:
+                    line+=f" • après embauche niveau 2 : {next_txt}"
+                else:
+                    line+=" • niveau maximal atteint"
+                self.staff_role_effect.setText(line)
+            if hasattr(self,"staff_role_training"):
+                if not hired:
+                    card_cost=int(getattr(self,"staff_cards",{}).get(key,{}).get("cost",20000) or 20000)
+                    hire_cost=self._staff_scaled_cost(conn,card_cost)
+                    txt=f"Embauche : {hire_cost:,} € (tarif adapté à la division). Formation continue ensuite par niveaux.".replace(","," ")
+                elif level>=5:
+                    txt="Formation continue : niveau maximal 5/5 atteint."
+                elif key=="scout_staff_hired":
+                    cost=self._staff_scaled_cost(conn,self.SCOUT_LEVEL_COSTS[min(4,level-1)])
+                    txt=f"Formation continue : mise à niveau immédiate vers le niveau {level+1} pour {cost:,} €.".replace(","," ")
+                else:
+                    fcost=self._staff_formation_cost(key,level); fdays=self._staff_formation_days(key,level)
+                    txt=f"Formation continue : {fcost:,} € pour {fdays} jours (niveau {level+1}/5, effet renforcé à l'échéance).".replace(","," ")
+                try:
+                    frow=conn.execute("SELECT value FROM meta WHERE key=?",(f"staff_formations_done_{key}",)).fetchone()
+                    done=int(frow["value"] or 0) if frow else 0
+                except Exception:
+                    done=0
+                if done: txt+=f" • {done} formation(s) suivie(s)."
+                note=staff_plus.STAFF_FORMATION_NOTES.get(key)
+                if note: txt+=" "+note
+                self.staff_role_training.setText(txt)
+        except Exception as exc:
+            self.log_error("staff_role_sheet",exc)
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    def build_delegation_report(self,conn,current_iso_date):
+        """Construit le compte-rendu hebdomadaire des tâches déléguées."""
+        try:
+            day=parse_iso(str(current_iso_date))
+        except Exception:
+            return None
+        active=[task for task in self.DELEGATION_TASKS if self._delegation_active(task[0],conn)]
+        if not active: return None
+        tasks_keys={task[0] for task in active}
+        lines=[]
+        adjoint=[task[1] for task in active if task[3]=="adjoint_hired"]
+        if adjoint:
+            lines.append("Adjoint : "+", ".join(label.lower() for label in adjoint)+" délégué(s)")
+        if "training" in tasks_keys:
+            end=day+timedelta(days=6)
+            row=conn.execute("SELECT COUNT(*) n FROM training_session WHERE completed=0 AND planned_date BETWEEN ? AND ?",
+                             (day.isoformat(),end.isoformat())).fetchone()
+            lines.append(f"Entraînement : {int(row['n'] or 0)} séance(s) programmée(s) pour la semaine")
+        if "ticketing" in tasks_keys:
+            fac=conn.execute("SELECT ticket_price FROM facility WHERE id=1").fetchone()
+            price=int(fac["ticket_price"] or 0) if fac else 0
+            lines.append(f"Billetterie : tarif conseillé {price} € en place")
+        if "scouting" in tasks_keys:
+            since=(day-timedelta(days=7)).isoformat()
+            added=conn.execute("SELECT COUNT(*) n FROM shortlist WHERE added_date>=?",(since,)).fetchone()
+            total=conn.execute("SELECT COUNT(*) n FROM shortlist").fetchone()
+            lines.append(f"Veille du marché : {int(added['n'] or 0)} cible(s) ajoutée(s), {int(total['n'] or 0)} en shortlist")
+        return {"date":day.isoformat(),"lines":lines,"tasks":[task[0] for task in active]}
+
+    def process_delegation_weekly_report(self,conn,current_iso_date):
+        """Publie chaque lundi un compte-rendu des tâches confiées au staff."""
+        try:
+            day=parse_iso(str(current_iso_date))
+            if day.weekday()!=0: return False
+            report=self.build_delegation_report(conn,day.isoformat())
+            if not report: return False
+            iso_year,iso_week,_=day.isocalendar(); marker=f"{iso_year}-W{iso_week:02d}"
+            row=conn.execute("SELECT value FROM meta WHERE key='delegation_report_week'").fetchone()
+            if row and str(row["value"] or "")==marker: return False
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('delegation_report_week',?)",(marker,))
+            body="Semaine du "+fmt_date_fr(day.isoformat())+" : "+" • ".join(report["lines"])+"."
+            queue_manager_message(conn,"club_news","Compte-rendu du staff",body,day.isoformat(),day.isoformat(),
+                                  {"delegations":report["tasks"]},is_read=False)
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('delegation_report_last',?)",
+                         (json.dumps({"date":day.isoformat(),"week":marker,"lines":report["lines"]},ensure_ascii=False),))
+            return True
+        except Exception as exc:
+            self.log_error("delegation_weekly_report",exc); return False
+
+    def list_training_week_templates(self,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            row=conn.execute("SELECT value FROM meta WHERE key='training_week_templates'").fetchone()
+            return staff_plus.parse_templates(row["value"] if row else "")
+        except Exception:
+            return []
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    def save_training_week_template(self,name):
+        """Enregistre la semaine sélectionnée (lundi→dimanche) comme semaine type."""
+        try:
+            entries=self._training_week_entries()
+            start,_end=self._training_week_bounds()
+            pattern=[list(entries.get((start+timedelta(days=i)).isoformat(),("", "Faible"))) for i in range(7)]
+        except Exception:
+            self.show_game_message("Semaine type","Impossible de lire la semaine affichée.","warning"); return False
+        pattern=staff_plus.clean_pattern(pattern)
+        templates=self.list_training_week_templates()
+        clean,error=staff_plus.validate_template_name(name,[t["name"] for t in templates])
+        if error:
+            self.show_game_message("Semaine type",error,"warning"); return False
+        updated,created=staff_plus.upsert_template(templates,clean,pattern)
+        if created is None:
+            self.show_game_message("Semaine type",f"Limite de {staff_plus.TEMPLATE_LIMIT} semaines types atteinte : supprime-en une.","warning"); return False
+        conn=db()
+        try:
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('training_week_templates',?)",(staff_plus.dump_templates(updated),))
+            conn.commit()
+        finally:
+            conn.close()
+        if hasattr(self,"training_status"):
+            self.training_status.setText(f"Semaine type « {clean} » enregistrée ({len(updated)} modèle(s)).")
+        return True
+
+    def apply_training_week_template(self,name):
+        """Applique une semaine type à la semaine sélectionnée (jours futurs non terminés)."""
+        templates=self.list_training_week_templates()
+        target=staff_plus.normalize_template_name(name).lower()
+        template=next((t for t in templates if t["name"].lower()==target),None)
+        if template is None:
+            self.show_game_message("Semaine type","Modèle introuvable.","warning"); return 0
+        pattern=staff_plus.clean_pattern(template["pattern"])
+        start,end=self._training_week_bounds()
+        try: today=parse_iso(self._career_day())
+        except Exception: today=start
+        conn=db()
+        try:
+            completed={str(r["planned_date"]) for r in conn.execute(
+                "SELECT planned_date FROM training_session WHERE completed=1 AND planned_date BETWEEN ? AND ?",
+                (start.isoformat(),end.isoformat())).fetchall()}
+        finally:
+            conn.close()
+        applied=0
+        for offset in range(7):
+            day=start+timedelta(days=offset); iso=day.isoformat()
+            if day<today or iso in completed: continue
+            activity,intensity=pattern[offset]
+            self.training_pending[iso]=(activity,intensity)
+            applied+=1
+        if applied:
+            self.save_training_plan()
+            if hasattr(self,"training_status"):
+                self.training_status.setText(f"Semaine type « {template['name']} » appliquée : {applied} jour(s) programmé(s).")
+        elif hasattr(self,"training_status"):
+            self.training_status.setText(f"Semaine type « {template['name']} » : aucun jour modifiable sur cette semaine.")
+        self.refresh_training_calendar(); self._update_training_load_ui()
+        return applied
+
+    def delete_training_week_template(self,name):
+        templates=self.list_training_week_templates()
+        updated,removed=staff_plus.delete_template(templates,name)
+        if not removed: return False
+        conn=db()
+        try:
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('training_week_templates',?)",(staff_plus.dump_templates(updated),))
+            conn.commit()
+        finally:
+            conn.close()
+        if hasattr(self,"training_status"):
+            self.training_status.setText(f"Semaine type supprimée ({len(updated)} modèle(s) restant(s)).")
+        return True
+
+    def _build_training_templates_dialog(self):
+        dlg=QDialog(self); dlg.setWindowTitle("Semaines types d'entraînement"); dlg.setMinimumWidth(520)
+        dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
+        lay=QVBoxLayout(dlg); lay.setContentsMargins(16,14,16,14); lay.setSpacing(8)
+        info=QLabel("Une semaine type conserve les 7 jours (activité + intensité) de la semaine sélectionnée. Applique-la ensuite à une semaine en respectant les jours passés ou déjà terminés.")
+        info.setObjectName("Muted"); info.setWordWrap(True); info.setMinimumWidth(0); lay.addWidget(info)
+        dlg.template_combo=QComboBox(); dlg.template_combo.setMinimumHeight(30); lay.addWidget(dlg.template_combo)
+        dlg.template_summary=QLabel("—"); dlg.template_summary.setObjectName("Muted"); dlg.template_summary.setWordWrap(True); dlg.template_summary.setMinimumWidth(0); lay.addWidget(dlg.template_summary)
+        dlg.name_edit=QLineEdit(); dlg.name_edit.setPlaceholderText("Nom de la semaine type (ex. Bloc technique)")
+        dlg.name_edit.setMaxLength(staff_plus.TEMPLATE_NAME_MAX); lay.addWidget(dlg.name_edit)
+        row=QHBoxLayout(); row.setSpacing(6)
+        dlg.save_btn=QPushButton("ENREGISTRER LA SEMAINE"); dlg.save_btn.setObjectName("Primary"); dlg.save_btn.setMinimumHeight(32)
+        dlg.apply_btn=QPushButton("APPLIQUER"); dlg.apply_btn.setMinimumHeight(32)
+        dlg.delete_btn=QPushButton("SUPPRIMER"); dlg.delete_btn.setMinimumHeight(32)
+        row.addWidget(dlg.save_btn); row.addWidget(dlg.apply_btn); row.addWidget(dlg.delete_btn); row.addStretch(); lay.addLayout(row)
+        foot=QHBoxLayout(); foot.addStretch()
+        close=QPushButton("FERMER"); close.setAutoDefault(False); close.clicked.connect(dlg.reject); foot.addWidget(close); lay.addLayout(foot)
+        def _refresh_summary(*_):
+            name=dlg.template_combo.currentData()
+            templates=self.list_training_week_templates()
+            tpl=next((t for t in templates if t["name"]==name),None)
+            if tpl is None:
+                dlg.template_summary.setText("Aucune semaine type enregistrée. Compose une semaine puis enregistre-la.")
+                dlg.apply_btn.setEnabled(False); dlg.delete_btn.setEnabled(False)
+            else:
+                summary=tpl.get("summary") or staff_plus.template_summary(tpl["pattern"])
+                days=[f"{TrainingFortnightCalendar.WEEKDAYS_FR[i][:3].capitalize()} {a.lower() if a else 'repos'}" for i,(a,_inten) in enumerate(tpl["pattern"])]
+                dlg.template_summary.setText(f"{summary['sessions']} séance(s) • charge {summary['load20']}/20 • " + " / ".join(days))
+                dlg.apply_btn.setEnabled(True); dlg.delete_btn.setEnabled(True)
+        def _refresh(*_):
+            templates=self.list_training_week_templates()
+            current=dlg.template_combo.currentData()
+            dlg.template_combo.blockSignals(True); dlg.template_combo.clear()
+            for tpl in templates:
+                summary=tpl.get("summary") or staff_plus.template_summary(tpl["pattern"])
+                dlg.template_combo.addItem(f"{tpl['name']} — {summary['sessions']} séance(s) • charge {summary['load20']}/20",tpl["name"])
+            dlg.template_combo.blockSignals(False)
+            idx=dlg.template_combo.findData(current)
+            dlg.template_combo.setCurrentIndex(idx if idx>=0 else (0 if dlg.template_combo.count() else -1))
+            _refresh_summary()
+        def _save(*_):
+            if self.save_training_week_template(dlg.name_edit.text()):
+                dlg.name_edit.clear(); _refresh()
+        def _apply(*_):
+            name=dlg.template_combo.currentData()
+            if name:
+                self.apply_training_week_template(name); _refresh()
+        def _delete(*_):
+            name=dlg.template_combo.currentData()
+            if name:
+                self.delete_training_week_template(name); _refresh()
+        dlg.template_combo.currentIndexChanged.connect(_refresh_summary)
+        dlg.save_btn.clicked.connect(_save); dlg.apply_btn.clicked.connect(_apply); dlg.delete_btn.clicked.connect(_delete)
+        _refresh()
+        return dlg
+
+    def open_training_week_templates_dialog(self):
+        try:
+            dlg=self._build_training_templates_dialog()
+            dlg.exec()
+            self.refresh_training_calendar(); self._update_training_load_ui()
+        except Exception as exc:
+            self.log_error("training_templates_dialog",exc)
+
+    def training_alerts_info(self):
+        """Charge de la semaine et alertes blessure/fatigue par joueur."""
+        try:
+            entries=self._training_week_entries()
+        except Exception:
+            entries={}
+        loaded=0.0
+        for activity,intensity in entries.values():
+            loaded+=TRAINING_LOAD_POINTS.get(str(intensity),2)*{"Repos":0.0,"Récupération":0.3}.get(str(activity),1.0)
+        load20=max(0,min(20,int(round(loaded/21*20))))
+        try:
+            conn=db()
+            players=conn.execute("SELECT id,first_name,last_name,age,condition,injury_days FROM player "
+                                 "WHERE club_id=1 AND COALESCE(is_free_agent,0)=0").fetchall()
+            conn.close()
+        except Exception:
+            players=[]
+        loads=staff_plus.team_player_loads(players,load20)
+        summary=staff_plus.alerts_summary(loads)
+        summary["load20"]=load20; summary["loads"]=loads
+        return summary
+
 
     def _staff_refresh_impl(self):
         """Met à jour noms, niveaux, effets réels (actuel → suivant), salaires,
@@ -27705,7 +30507,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     if level>=5:
                         info["cost_lbl"].setText(f"{eff_salary:,} €/mois  •  niveau max".replace(","," "))
                     elif meta_key=="scout_staff_hired":
-                        info["cost_lbl"].setText(f"{eff_salary:,} €/mois  •  mise à niveau {self.SCOUT_LEVEL_COSTS[level]:,} € (immédiate)".replace(","," "))
+                        info["cost_lbl"].setText(f"{eff_salary:,} €/mois  •  mise à niveau {self._staff_scaled_cost(conn,self.SCOUT_LEVEL_COSTS[level]):,} € (immédiate)".replace(","," "))
                     else:
                         fcost=self._staff_formation_cost(meta_key,level)
                         fdays=self._staff_formation_days(meta_key,level)
@@ -27718,7 +30520,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     info["eff_next"].setText("")
                     info["eff_next"].setVisible(False)
                     info["eff_now"].setToolTip("Effet dès l'embauche : "+now_txt)
-                    info["cost_lbl"].setText(f"Embauche {info['cost']:,} €  •  {self.STAFF_BASE_SALARY.get(meta_key,2000):,} €/mois".replace(","," "))
+                    info["cost_lbl"].setText(f"Embauche {self._staff_scaled_cost(conn,info['cost']):,} €  •  {self.staff_effective_salary(conn,meta_key,level=1):,} €/mois".replace(","," "))
                 info["status"].setStyleSheet(f"color:{'#8fc4a8' if hired_now else '#8fa4bf'};font-size:6.5pt;font-weight:900;")
                 if meta_key=="scout_staff_hired":
                     # Le recruteur s'améliore au tarif officiel du scouting (pas de formation à 3 200 €).
@@ -27736,6 +30538,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 else:
                     info["train"].setText("NIV. MAX" if hired_now else "FORMER")
 
+            self._refresh_staff_role_sheet(conn)
             self._refresh_staff_delegations(conn)
 
             if hasattr(self,"staff_training_frame"):
@@ -27751,15 +30554,36 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         finally:
             conn.close()
 
+    # Rééquilibrage staff : les prix (embauche, formation, salaire) sont
+    # dégressifs selon la division — un petit club ne paie pas le tarif d'un
+    # club de L1, comme pour l'académie et les structures.
+    STAFF_DIVISION_SCALE={1:1.0,2:0.92,3:0.84,4:0.76,5:0.68,6:0.60}
+
+    def _staff_division_scale(self,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            row=conn.execute("SELECT division FROM club WHERE id=1").fetchone()
+            div=max(1,min(6,int((row["division"] if row else 3) or 3)))
+        except Exception:
+            div=3
+        finally:
+            if own: conn.close()
+        return self.STAFF_DIVISION_SCALE.get(div,0.84)
+
+    def _staff_scaled_cost(self,conn,amount,step=500):
+        scaled=float(amount)*self._staff_division_scale(conn)
+        return max(int(step),int(round(scaled/float(step)))*int(step))
+
     STAFF_BASE_SALARY={"scout_staff_hired":1800,"physio_hired":2600,"preparateur_physique_hired":2800,"comptable_hired":2200,"directeur_sportif_hired":3500,"adjoint_hired":2500,"marketing_hired":2400,"architecte_hired":3200}
 
     # Tarif officiel d'une mise à niveau du service de scouting (niveau → niveau+1).
     SCOUT_LEVEL_COSTS=(18000,30000,45000,65000,90000)
 
-    # COMPTABLE : place la trésorerie positive (0,15 %/niveau et par mois, plafonné).
+    # COMPTABLE : place la trésorerie positive (0,22 %/niveau et par mois, plafonné).
     # Sans ce levier, sa remise sur la paie du staff ne couvrait jamais son salaire.
-    COMPTABLE_PLACEMENT_RATE=0.0015
-    COMPTABLE_PLACEMENT_CAP=12000
+    COMPTABLE_PLACEMENT_RATE=0.0022
+    COMPTABLE_PLACEMENT_CAP=15000
 
     STAFF_FORMATION_COST={"scout_staff_hired":3200,"physio_hired":3400,"preparateur_physique_hired":3600,"comptable_hired":2600,"directeur_sportif_hired":4200,"adjoint_hired":3000,"marketing_hired":3800,"architecte_hired":5800}
 
@@ -27801,7 +30625,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         """Salaire mensuel effectif : base + 15 % par niveau au-dela du premier."""
 
-        base=self.STAFF_BASE_SALARY.get(key,2000)
+        base=self.STAFF_BASE_SALARY.get(key,2000)*self._staff_division_scale(conn)
 
         level=self.staff_level(conn,key) if level is None else level
 
@@ -27896,31 +30720,36 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 if owned: c.close()
         def fmt(l):
             if key=="scout_staff_hired": txt=f"{'1 mission' if l==1 else f'{l} missions'} en parallèle • +{2*l} connaissance"
-            elif key=="physio_hired": txt=(f"Soin : −{1+(l-1)//2} j de blessure" + (f" • +{3*(l-1)} pts de réussite" if l>1 else ""))
+            elif key=="physio_hired": txt=(f"Soin : −{l//2+1} j de blessure" + (f" • +{3*(l-1)} pts de réussite" if l>1 else ""))
             elif key=="preparateur_physique_hired": txt=f"Progression à l'entraînement : +{10*l} %"
-            elif key=="comptable_hired": txt=f"Paie staff −{4+2*(l-1)} % • placements +{placement(l):,} €/mois"
-            elif key=="directeur_sportif_hired": txt=f"Shortlist : +{2*l}/lundi sur {2*l} cibles"
-            elif key=="adjoint_hired": txt=f"Forme : +{l}/jour (en plus des +3 quotidiens)"
-            elif key=="marketing_hired": txt=f"Réputation : +{1+(l-1)//2} / lundi"
-            elif key=="architecte_hired": txt=f"Devis −{int(1.5*l)} % • délais −{int(3*l)} % • {1+l} chantiers"
+            elif key=="comptable_hired": txt=f"Paie staff −{5+2*(l-1)} % • placements +{placement(l):,} €/mois"
+            elif key=="directeur_sportif_hired": txt=f"Shortlist : +{4+2*l}/lundi sur {2*l} cibles"
+            elif key=="adjoint_hired": txt=f"Forme : +{l+1}/jour (en plus des +3 quotidiens)"
+            elif key=="marketing_hired": txt=f"Réputation : +{min(4,1+(2*l)//3)} / lundi"
+            elif key=="architecte_hired": txt=f"Devis −{int(2*l)} % • délais −{int(4*l)} % • {1+l} chantiers"
             else: txt="—"
             return txt.replace(","," ")
         def short(l):
             if key=="scout_staff_hired": txt=f"{'1 mission' if l==1 else f'{l} missions'} • +{2*l} conn."
-            elif key=="physio_hired": txt=(f"−{1+(l-1)//2} j" + (f" • +{3*(l-1)} pts" if l>1 else ""))
+            elif key=="physio_hired": txt=(f"−{l//2+1} j" + (f" • +{3*(l-1)} pts" if l>1 else ""))
             elif key=="preparateur_physique_hired": txt=f"+{10*l} %"
-            elif key=="comptable_hired": txt=f"−{4+2*(l-1)} % • +{placement(l):,} €/mois"
-            elif key=="directeur_sportif_hired": txt=f"+{2*l}/lundi sur {2*l} cibles"
-            elif key=="adjoint_hired": txt=f"+{l}/jour"
-            elif key=="marketing_hired": txt=f"+{1+(l-1)//2}/lundi"
-            elif key=="architecte_hired": txt=f"−{int(1.5*l)} % • −{int(3*l)} % • {1+l} chantiers"
+            elif key=="comptable_hired": txt=f"−{5+2*(l-1)} % • +{placement(l):,} €/mois"
+            elif key=="directeur_sportif_hired": txt=f"+{4+2*l}/lundi sur {2*l} cibles"
+            elif key=="adjoint_hired": txt=f"+{l+1}/jour"
+            elif key=="marketing_hired": txt=f"+{min(4,1+(2*l)//3)}/lundi"
+            elif key=="architecte_hired": txt=f"−{int(2*l)} % • −{int(4*l)} % • {1+l} chantiers"
             else: txt="—"
             return txt.replace(","," ")
         return fmt(lv),short(nx)
 
     def _staff_formation_cost(self,key,level):
         base=int(self.STAFF_FORMATION_COST.get(key,3000))
-        return int(round(base*(1+0.4*(max(1,int(level or 1))-1))/100))*100
+        conn=db()
+        try:
+            scale=self._staff_division_scale(conn)
+        finally:
+            conn.close()
+        return int(round(base*(1+0.4*(max(1,int(level or 1))-1))*scale/100))*100
 
     def _staff_formation_days(self,key,level):
         return int(self.STAFF_FORMATION_DAYS+3*(max(1,int(level or 1))-1))
@@ -27953,12 +30782,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             if wdg is not None: wdg.deleteLater()
         chips=[]
         if "scout_staff_hired" in levels: chips.append((f"SCOUTING ×{levels['scout_staff_hired']}","#8fd8ff"))
-        if "physio_hired" in levels: chips.append((f"SOIN −{1+(levels['physio_hired']-1)//2} j","#7de0aa"))
+        if "physio_hired" in levels: chips.append((f"SOIN −{levels['physio_hired']//2+1} j","#7de0aa"))
         if "preparateur_physique_hired" in levels: chips.append((f"ENTRAÎNEMENT +{10*levels['preparateur_physique_hired']} %","#ffd98a"))
-        if "comptable_hired" in levels: chips.append((f"PAIE −{4+2*(levels['comptable_hired']-1)} %","#8fd8ff"))
-        if "directeur_sportif_hired" in levels: chips.append((f"SHORTLIST +{2*levels['directeur_sportif_hired']}/sem","#c9b6ff"))
-        if "adjoint_hired" in levels: chips.append((f"FORME +{levels['adjoint_hired']}/j","#7de0aa"))
-        if "marketing_hired" in levels: chips.append((f"RÉPUTATION +{1+(levels['marketing_hired']-1)//2}/sem","#ffb37a"))
+        if "comptable_hired" in levels: chips.append((f"PAIE −{5+2*(levels['comptable_hired']-1)} %","#8fd8ff"))
+        if "directeur_sportif_hired" in levels: chips.append((f"SHORTLIST +{4+2*levels['directeur_sportif_hired']}/sem","#c9b6ff"))
+        if "adjoint_hired" in levels: chips.append((f"FORME +{levels['adjoint_hired']+1}/j","#7de0aa"))
+        if "marketing_hired" in levels: chips.append((f"RÉPUTATION +{min(4,1+(2*levels['marketing_hired'])//3)}/sem","#ffb37a"))
         if "architecte_hired" in levels: chips.append((f"CHANTIERS ×{levels['architecte_hired']}","#ffd98a"))
         if not chips:
             lab=QLabel("AUCUN EMPLOYÉ  •  LE CLUB TOURNE AVEC UN ENCADREMENT MINIMAL")
@@ -27997,6 +30826,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             target=min(5,level+1)
 
             conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",(self._staff_level_meta_key(key),str(target)))
+            try:
+                _frow=conn.execute("SELECT value FROM meta WHERE key=?",(f"staff_formations_done_{key}",)).fetchone()
+                _fdone=int(_frow["value"] or 0)+1 if _frow else 1
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",(f"staff_formations_done_{key}",str(_fdone)))
+            except Exception: pass
 
             conn.execute("DELETE FROM meta WHERE key IN ('staff_training_key','staff_training_due')")
 
@@ -28024,7 +30858,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         cost=32000
 
-        conn=db()
+        conn=db(); cost=self._staff_scaled_cost(conn,cost)
 
         current=conn.execute("SELECT value FROM meta WHERE key='architecte_hired'").fetchone()
 
@@ -28036,7 +30870,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if budget<cost:
 
-            conn.close(); self.show_game_message("Budget insuffisant","L'embauche de l'architecte coûte 32 000 €.","warning"); return False
+            conn.close(); self.show_game_message("Budget insuffisant",f"L'embauche de l'architecte coûte {cost:,} €.".replace(","," "),"warning"); return False
 
         if not self._staff_wage_ok(conn,"architecte_hired","architecte",1,hire=True):
 
@@ -28246,6 +31080,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self.match_state = None
 
+        self._stop_key_moment_watch()
+
         try: self.timer.stop()
 
         except Exception: pass
@@ -28291,6 +31127,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         try: self.event_log.clear()
 
+        except Exception: pass
+
+        try: self._refresh_match_speed_ui()
         except Exception: pass
 
         try:
@@ -28381,6 +31220,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if getattr(self,"_training_dirty",True): QTimer.singleShot(0,self._refresh_training_page)
 
+        elif index==1: QTimer.singleShot(0,self._fit_roster_layout)
         elif index==2: QTimer.singleShot(0,self.fit_tactics_layout)
 
         elif index==6:
@@ -28418,6 +31258,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             QTimer.singleShot(0,self._fit_offers_layout)
 
             if getattr(self,"_market_dirty",True): QTimer.singleShot(0,self._refresh_market_page)
+
+        if index==2:
+            QTimer.singleShot(0, self.refresh_match_plan_summary)
 
         for page_index,button in self.page_nav_buttons.items(): button.setChecked(page_index==index)
 
@@ -28559,21 +31402,37 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def _refresh_nav_chips(self):
 
-        """Chip neutre unie pour toutes les pages, colorée uniquement sur la page active."""
+        """Pastilles du menu : teinte de rubrique au repos, dégradé plein sur la page active.
+
+        La page 3 (centre de match) garde son pictogramme géré ailleurs
+        (grisé tant que le match n'est pas ouvrable)."""
+
+        def _mixc(a,b,t):
+            return QColor(int(a.red()+(b.red()-a.red())*t),int(a.green()+(b.green()-a.green())*t),int(a.blue()+(b.blue()-a.blue())*t))
 
         for page_index,chip in self.nav_icon_labels.items():
 
             if page_index not in self.page_nav_buttons: continue
 
+            _raw=QColor(self.nav_colors.get(page_index,"#3fb6e8")); _slate=QColor("#5b6b82")
+            _kind=chip.property("icon_kind")
+
             if self.page_nav_buttons[page_index].isChecked():
 
-                color=self.nav_colors.get(page_index,"#3fb6e8"); color_dark=QColor(color).darker(140).name()
+                color=_mixc(_raw,_slate,0.25).name()
+                color_dark=QColor(color).darker(118).name()
 
-                chip.setStyleSheet(f"background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {color},stop:1 {color_dark});color:#ffffff;border:0;border-radius:11px;font-size:15pt;font-weight:900;")
+                chip.setStyleSheet(f"background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {color},stop:1 {color_dark});color:#ffffff;border:1px solid #2b3c52;border-radius:11px;font-size:15pt;font-weight:900;")
+                if page_index!=3 and _kind is not None:
+                    chip.setPixmap(self._make_icon(int(_kind),18,"#ffffff"))
 
             else:
 
-                chip.setStyleSheet("background:#20304d;color:#ffffff;border:0;border-radius:11px;font-size:15pt;font-weight:900;")
+                _bg=_mixc(_raw,QColor("#1c2939"),0.82).name()
+                _bd=_mixc(_raw,QColor("#2b3c52"),0.65).name()
+                chip.setStyleSheet(f"background:{_bg};color:#ffffff;border:1px solid {_bd};border-radius:11px;font-size:15pt;font-weight:900;")
+                if page_index!=3 and _kind is not None:
+                    chip.setPixmap(self._make_icon(int(_kind),18,_raw.lighter(135).name()))
 
 
 
@@ -28788,85 +31647,66 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             self.player_name.setStyleSheet(f"font-size:14pt;font-weight:900;color:{'#66e5a8' if lvl>=15 else '#f2f4fb'};")
 
-            self.player_avatar.setPixmap(self.draw_player_avatar(p, 64))
+            self.player_avatar.setPixmap(self.draw_player_avatar(p, 56))
 
             try: self.player_stars.set_stars(star_value(lvl))
             except Exception: pass
 
+            try: self.player_potential_stars.set_stars(star_value(player_potential_from_row(p)))
+            except Exception: pass
+
             self.player_meta.setText(
 
-                f"PROFIL  •  {p['position']} • {p['age']} ans • {p['nationality']} • forme {rating20(p['condition'])}/20 • moral {rating20(p['morale'])}/20"
+                f"{p['position']} · {p['age']} ans · {p['nationality']}  •  FORME {rating20(p['condition'])}/20  •  MORAL {rating20(p['morale'])}/20"
 
             )
-
-            for key, bar in self.player_bars.items():
-
-                bar.setValue(rating20(p[key]))
 
 
 
     def update_player_panel(self, currentRow, *_):
-
         rows = getattr(self, "_roster_rows", [])
-
-        if currentRow < 0:
-
+        table = getattr(self, "roster_table", None)
+        if table is None or currentRow < 0:
             return
-
-        item=self.roster_table.item(currentRow,2)
-
-        pid=item.data(Qt.UserRole) if item else None
-
-        p=next((player for player in rows if player["id"]==pid),None) if pid is not None else (rows[currentRow] if currentRow<len(rows) else None)
-
-        if p is None: return
-
+        item = table.item(currentRow, 2)
+        pid = item.data(Qt.UserRole) if item else None
+        p = next((player for player in rows if player["id"] == pid), None) if pid is not None else (rows[currentRow] if currentRow < len(rows) else None)
+        if p is None:
+            return
         lvl = player_level_from_row(p)
-
+        potential = player_potential_from_row(p)
         self.player_name.setText(f"{p['first_name']} {p['last_name']}")
-
-        self.player_name.setStyleSheet(f"font-size:14pt;font-weight:900;color:{'#66e5a8' if lvl>=15 else '#f2f4fb'};")
-
-        self.player_avatar.setPixmap(self.draw_player_avatar(p, 64))
-
+        self.player_name.setStyleSheet(f"font-size:11pt;font-weight:900;color:{'#66e5a8' if lvl>=15 else '#f2f4fb'};")
+        self.player_avatar.setPixmap(self.draw_player_avatar(p, 56))
         injury = "apte"
-
-        if p["suspension_matches"]>0: injury=f"suspendu ({p['suspension_matches']} {'match' if int(p['suspension_matches'])==1 else 'matchs'})"
-
-        elif p["injury_matches"] > 0: injury = f"blessé ({self._player_injury_left(p)[0]} {self._player_injury_left(p)[1]})"
-
-        _years=int(p['contract_years'] or 0)
-        _loan_from=int(p["loan_from_club"] or 0) if "loan_from_club" in p.keys() else 0
-        _loan_txt=""
+        if p["suspension_matches"] > 0:
+            injury = f"suspendu ({p['suspension_matches']} {'match' if int(p['suspension_matches'])==1 else 'matchs'})"
+        elif p["injury_matches"] > 0:
+            injury = f"blessé ({self._player_injury_left(p)[0]} {self._player_injury_left(p)[1]})"
+        _years = int(p['contract_years'] or 0)
+        _loan_from = int(p["loan_from_club"] or 0) if "loan_from_club" in p.keys() else 0
+        _loan_txt = ""
         if _loan_from:
             try:
-                _lc=db(); _lr=_lc.execute("SELECT name FROM club WHERE id=?",(_loan_from,)).fetchone(); _lc.close()
-                if _lr: _loan_txt=f"  •  PRÊTÉ PAR {_lr['name']}"
+                _lc = db(); _lr = _lc.execute("SELECT name FROM club WHERE id=?", (_loan_from,)).fetchone(); _lc.close()
+                if _lr:
+                    _loan_txt = f"  •  PRÊTÉ PAR {_lr['name']}"
             except Exception:
                 pass
         self.player_name.setToolTip(f"{p['first_name']} {p['last_name']} — {p['position']}")
         try: self.player_stars.set_stars(star_value(lvl))
         except Exception: pass
+        try: self.player_potential_stars.set_stars(star_value(potential))
+        except Exception: pass
         self.player_meta.setText(
-            f"{p['position']} · {p['age']} ans · {p['nationality']}\n"
-            f"{injury.upper()}  •  FORME {rating20(p['condition'])}/20  •  MORAL {rating20(p['morale'])}/20  •  "
+            f"{p['position']} · {p['age']} ans · {p['nationality']}  •  {injury.upper()}  •  "
+            f"FORME {rating20(p['condition'])}/20  •  MORAL {rating20(p['morale'])}/20  •  "
             f"CONTRAT {_years} {'an' if _years==1 else 'ans'}  •  {format_salary_monthly(p)}{_loan_txt}"
         )
-
-        for key, bar in self.player_bars.items():
-            _val=rating20(p[key])
-            bar.setValue(_val)
-            _bc="#66e0a8" if _val>=15 else "#cfe36b" if _val>=12 else "#ffc36b" if _val>=9 else "#ff8f9d"
-            bar.setStyleSheet(
-                "QProgressBar{background:#0b1420;border:1px solid #2b4358;border-radius:5px;"
-                "text-align:center;color:#eef5fb;font-size:7pt;font-weight:800;}"
-                f"QProgressBar::chunk{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #243b53,stop:0.35 {_bc},stop:1 {_bc});border-radius:4px;}}")
-
-        # La fiche express doit apparaître dès qu'un joueur est sélectionné.
+        self.player_meta.setToolTip(self.player_meta.text())
         if hasattr(self, "player_panel"):
-            self.player_panel.setVisible(True)
-
-
+            self.player_panel.setVisible(bool(getattr(self, "_roster_express_visible", True)))
+        self._sync_roster_card_selection(pid)
 
     def open_selected_player_card(self):
 
@@ -28930,7 +31770,17 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         conn.close()
 
-        outer=QScrollArea(); outer.setWidgetResizable(True); outer.setFrameShape(QFrame.NoFrame); outer.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer=QScrollArea(); outer.setObjectName("ProfileScroll"); outer.setWidgetResizable(True); outer.setFrameShape(QFrame.NoFrame)
+        outer.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); outer.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        outer.setStyleSheet(
+            "QScrollArea#ProfileScroll{background:transparent;border:0;}"
+            "QScrollArea#ProfileScroll > QWidget > QWidget{background:transparent;}"
+            "QScrollBar:vertical{background:transparent;width:10px;margin:2px;}"
+            "QScrollBar::handle:vertical{background:#3f5d80;border-radius:5px;min-height:26px;}"
+            "QScrollBar::handle:vertical:hover{background:#5e84ad;}"
+            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;}"
+            "QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:transparent;}")
+        outer.verticalScrollBar().setSingleStep(28)
 
         page=QWidget(); root=QVBoxLayout(page); root.setContentsMargins(12,12,12,12); root.setSpacing(8)
 
@@ -29290,7 +32140,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         avail=screen.availableGeometry() if screen else None
 
-        dlg.resize(1000, min(760, int(avail.height()*0.88)) if avail else 700); dlg.setMinimumSize(920,560)
+        _avail_h=int(avail.height()) if avail is not None else 900
+        _initial_h=min(620, max(380, int(_avail_h*0.86)-24)) if avail is not None else 560
+        dlg.resize(1000, _initial_h); dlg.setMinimumSize(920,360)
 
         root=QVBoxLayout(dlg); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
 
@@ -29322,7 +32174,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             "QTabWidget#ProfileTabs QTabBar::tab{background:#121d2e;color:#9fb4ca;border:1px solid #2a3e58;"
             "border-bottom:0;border-top-left-radius:9px;border-top-right-radius:9px;padding:7px 16px;margin-right:4px;"
             "font-weight:900;font-size:8.5pt;letter-spacing:.6px;}"
-            "QTabWidget#ProfileTabs QTabBar::tab:selected{background:#1b304c;color:#f2f8ff;border-color:#4d76a8;}"
+            "QTabWidget#ProfileTabs QTabBar::tab:selected{background:#1a2b3f;color:#edf5fc;border-color:#465f7d;border-bottom:2px solid #7fb7e8;}"
             "QTabWidget#ProfileTabs QTabBar::tab:hover{color:#e6f1ff;}")
         tabs.addTab(prof_scroll,"PROFIL")
         tabs.addTab(attr_scroll,"ATTRIBUTS")
@@ -29331,9 +32183,16 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         tabs.addTab(gest_scroll,"GESTION")
         root.addWidget(tabs,1)
 
-        hero=QFrame(); hero.setObjectName("HeroPanel"); hl=QHBoxLayout(hero); hl.setContentsMargins(12,8,12,8); hl.setSpacing(10)
+        _pos_key=str(p["position"] or "")
+        _pos_accent={"Gardien":"#ffd166","Défenseur":"#7fb7ff","Ailier":"#8de5b9","Pivot":"#ff9f6b","Universel":"#c89aff"}.get(_pos_key,"#6bd0f2")
+        hero=QFrame(); hero.setObjectName("HeroPanel"); hero.setStyleSheet(
+            f"QFrame#HeroPanel{{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #1c304b,stop:0.55 #15263d,stop:1 #0d192b);"
+            f"border:1px solid #3f6088;border-left:4px solid {_pos_accent};border-radius:14px;}}")
+        hl=QHBoxLayout(hero); hl.setContentsMargins(12,8,12,8); hl.setSpacing(10)
 
-        portrait=QLabel(); portrait.setFixedSize(88,88); portrait.setAlignment(Qt.AlignCenter); portrait.setPixmap(self.draw_player_avatar(p,88)); portrait.setStyleSheet("background:#101a2b;border:2px solid #354b68;border-radius:14px;"); hl.addWidget(portrait)
+        portrait=QLabel(); portrait.setFixedSize(96,96); portrait.setAlignment(Qt.AlignCenter); portrait.setPixmap(self.draw_player_avatar(p,96))
+        portrait.setStyleSheet(f"background:#0d1726;border:2px solid {QColor(_pos_accent).darker(150).name()};border-radius:16px;")
+        hl.addWidget(portrait)
         # (le maillot du club est le FOND de l'avatar, avec le numéro)
 
         try: _club_id=int(p["club_id"] or 0)
@@ -29382,7 +32241,23 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         birth=p["birth_date"] if "birth_date" in p.keys() and p["birth_date"] else "—"
 
-        meta=QLabel(f"N° {shirt if shirt else '—'}  •  {p['position'].upper()}  •  {p['age']} ANS  •  Né le {fmt_date_fr(birth) if birth!='—' else '—'}  •  {p['nationality']}  •  {club_name}"); meta.setObjectName("Muted"); meta.setWordWrap(True)
+        def _pill(text, color, quiet=False):
+            chip=QLabel(str(text))
+            if quiet:
+                chip.setStyleSheet(f"font-size:7.1pt;font-weight:800;color:{color};background:rgba(11,21,36,150);border:1px solid {QColor(color).darker(165).name()};border-radius:8px;padding:3px 8px;")
+            else:
+                chip.setStyleSheet(f"font-size:7.3pt;font-weight:900;color:{color};background:rgba(9,17,30,175);border:1px solid {QColor(color).darker(150).name()};border-radius:9px;padding:3px 9px;")
+            chip.setToolTip(str(text))
+            return chip
+        chips_row=QHBoxLayout(); chips_row.setSpacing(6); chips_row.setContentsMargins(0,0,0,0)
+        chips_row.addWidget(_pill(f"N° {shirt if shirt else '—'}", _pos_accent))
+        chips_row.addWidget(_pill(str(p['position']).upper(), _pos_accent))
+        chips_row.addWidget(_pill(f"{p['age']} ANS", "#bccde0", True))
+        chips_row.addWidget(_pill(str(p['nationality']).upper(), "#bccde0", True))
+        chips_row.addWidget(_pill(club_name.upper(), "#93a8c0", True))
+        chips_row.addStretch(1)
+        _birth_txt=f"Né le {fmt_date_fr(birth) if birth!='—' else '—'}"
+        meta=QLabel(_birth_txt); meta.setObjectName("Muted"); meta.setStyleSheet("font-size:7.4pt;color:#788ea8;")
 
         _loan_parent=""
         if _loan_from>0 and _loan_from!=1:
@@ -29410,23 +32285,23 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             level_stars=(_lb["mid"] if _lb else 0.0)
             level_unknown=(_lb is None); level_uncertain=(bool(_lb) and not _lb["exact"])
             level_tip=("Niveau estimé par le recruteur" if _lb else "Niveau non évalué : envoie les scouts")
+        # POTENTIEL : réservé aux joueurs de NOTRE équipe, et toujours en
+        # étoiles seules (aucun chiffre /20) ; masqué pour les autres clubs.
+        _show_potential=bool(is_own)
         if potential_known:
             potential_stars=star_value(potential); potential_unknown=False; potential_uncertain=False
-            potential_tip=f"Potentiel : {int(round(potential))}/20 (affiché en étoiles)"
+            potential_tip="Potentiel affiché en étoiles"
         else:
             _pb=scout_star_band(p,knowledge,scout_acc,"potential",getattr(self,"scout_level",0),scout_reports)
             potential_stars=(_pb["mid"] if _pb else 0.0)
             potential_unknown=(_pb is None); potential_uncertain=(bool(_pb) and not _pb["exact"])
             potential_tip=("Potentiel estimé par le recruteur" if _pb else "Potentiel non évalué")
-        stars_row=QHBoxLayout(); stars_row.setSpacing(7)
-        cap_lvl=QLabel("NIVEAU"); cap_lvl.setStyleSheet("color:#9fb4ca;font-size:7pt;font-weight:900;letter-spacing:.8px;")
-        w_lvl=StarRatingWidget(level_stars,15,"#66e5a8" if stats_known and lvl>=15 else "#ffd166",unknown=level_unknown,uncertain=level_uncertain)
-        w_lvl.setToolTip(level_tip)
-        cap_pot=QLabel("POTENTIEL"); cap_pot.setStyleSheet("color:#9fb4ca;font-size:7pt;font-weight:900;letter-spacing:.8px;")
-        w_pot=StarRatingWidget(potential_stars,15,"#c89aff" if potential_known and potential>=15 else "#ffd166",unknown=potential_unknown,uncertain=potential_uncertain)
-        w_pot.setToolTip(potential_tip)
-        stars_row.addWidget(cap_lvl); stars_row.addWidget(w_lvl); stars_row.addSpacing(9)
-        stars_row.addWidget(cap_pot); stars_row.addWidget(w_pot); stars_row.addStretch()
+        _lvl_num=(int(round(lvl)) if stats_known else (int(round(level_stars*4)) if not level_unknown else None))
+        def _hero_rating_text(num, uncertain):
+            if num is None: return "?"
+            return (f"~{num}" if uncertain else str(num))
+        _hero_level_text=_hero_rating_text(_lvl_num, level_uncertain)
+        _hero_level_col="#66e5a8" if (stats_known and _lvl_num is not None and _lvl_num>=15) else ("#ffd166" if _lvl_num is not None else "#6e8099")
 
         role_text="CRÉATEUR" if p["passing"]>=p["finishing"]+8 else "FINISSEUR" if p["finishing"]>=p["passing"]+8 else "POLYVALENT"
 
@@ -29476,13 +32351,112 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         state_label.setWordWrap(True); state_label.setMinimumWidth(0)
         state_label.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
 
-        identity.addWidget(name); identity.addWidget(meta)
-
+        identity.addWidget(name)
+        identity.addLayout(chips_row)
+        identity.addWidget(meta)
         if loan_label is not None: identity.addWidget(loan_label)
+        identity.addWidget(role_label)
+        identity.addWidget(positions_label)
+        identity.addWidget(state_label)
+        hl.addLayout(identity,1)
+        # Bloc « note » moderne à droite du héros : grands chiffres 1-20
+        score_box=QFrame(); score_box.setObjectName("HeroScore"); score_box.setFixedWidth(124)
+        score_box.setStyleSheet(f"QFrame#HeroScore{{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #0e1b2e,stop:0.6 #0a1525,stop:1 #07101d);border:1px solid {QColor(_pos_accent).darker(170).name()};border-radius:12px;}}")
+        sbv=QVBoxLayout(score_box); sbv.setContentsMargins(11,6,11,7); sbv.setSpacing(0)
+        lcap=QLabel("NIVEAU"); lcap.setStyleSheet("font-size:6.3pt;font-weight:900;letter-spacing:1.1px;color:#8ea3bd;background:transparent;border:none;")
+        sbv.addWidget(lcap)
+        lrow=QHBoxLayout(); lrow.setSpacing(2); lrow.setContentsMargins(0,0,0,0)
+        lbig=QLabel(_hero_level_text); lbig.setStyleSheet(f"font-size:22pt;font-weight:1000;color:{_hero_level_col};background:transparent;border:none;")
+        lden=QLabel("/20"); lden.setStyleSheet("font-size:8pt;font-weight:800;color:#7187a3;padding-top:10px;background:transparent;border:none;")
+        lrow.addWidget(lbig); lrow.addWidget(lden,0,Qt.AlignBottom); lrow.addStretch()
+        sbv.addLayout(lrow)
+        _sw_l=StarRatingWidget(level_stars,10,"#66e5a8" if stats_known and lvl>=15 else "#ffd166",unknown=level_unknown,uncertain=level_uncertain)
+        _sw_l.setToolTip(level_tip)
+        sbv.addWidget(_sw_l,0,Qt.AlignLeft)
+        sbv.addSpacing(1)
+        if _show_potential:
+            sbv.addSpacing(1)
+            pot_box=QWidget(); pot_box.setObjectName("ProfilePotentialBox")
+            pot_box.setStyleSheet("background:transparent;border:none;")
+            pbv=QVBoxLayout(pot_box); pbv.setContentsMargins(0,0,0,0); pbv.setSpacing(0)
+            pcap=QLabel("POTENTIEL"); pcap.setObjectName("ProfilePotentialCaption")
+            pcap.setStyleSheet("font-size:6.1pt;font-weight:900;letter-spacing:1.1px;color:#8ea3bd;background:transparent;border:none;")
+            pbv.addWidget(pcap)
+            _sw_p=StarRatingWidget(potential_stars,10,"#c89aff" if potential_known and potential>=15 else "#ffd166",unknown=False,uncertain=False)
+            _sw_p.setObjectName("ProfilePotentialStars")
+            _sw_p.setToolTip(potential_tip)
+            pbv.addWidget(_sw_p,0,Qt.AlignLeft)
+            sbv.addWidget(pot_box)
+        score_box.setToolTip(level_tip + ("\nPotentiel affiché en étoiles" if _show_potential else ""))
+        hl.addWidget(score_box)
+        lay.addWidget(hero)
 
-        identity.addLayout(stars_row); identity.addWidget(role_label); identity.addWidget(positions_label); identity.addWidget(state_label); hl.addLayout(identity,1); lay.addWidget(hero)
-
-
+        # --- PROFIL : pods numériques modernes (chiffres 1-20) + radar de jeu ---
+        def _stat_pod(label,value_text,color,tip="",hint="",unit="",denom="",min_h=86,value_px=20):
+            pod=QFrame(); pod.setObjectName("ProfilePod")
+            c0=QColor(color).darker(285).name(); cb=QColor(color).darker(178).name()
+            pod.setStyleSheet(f"QFrame#ProfilePod{{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {c0},stop:0.55 #101c2e,stop:1 #0c1625);border:1px solid {cb};border-top:2px solid {color};border-radius:12px;}}")
+            pod.setMinimumHeight(min_h); pod.setMinimumWidth(0)
+            pod.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
+            v=QVBoxLayout(pod); v.setContentsMargins(11,6,11,7); v.setSpacing(0)
+            cap=QLabel(label.upper()); cap.setStyleSheet("font-size:6.5pt;font-weight:900;letter-spacing:1px;color:#8fa5bf;background:transparent;border:none;")
+            v.addWidget(cap)
+            row=QHBoxLayout(); row.setSpacing(3); row.setContentsMargins(0,0,0,0)
+            if str(value_text).strip()=="—": row.addStretch(1)
+            num=QLabel(str(value_text)); num.setStyleSheet(f"font-size:{value_px}pt;font-weight:1000;color:{color};background:transparent;border:none;")
+            row.addWidget(num)
+            if unit:
+                ul=QLabel(unit); ul.setStyleSheet(f"font-size:8.5pt;font-weight:900;color:{color};padding-top:6px;background:transparent;border:none;"); row.addWidget(ul,0,Qt.AlignBottom)
+            if denom:
+                dl=QLabel(denom); dl.setStyleSheet("font-size:7.8pt;font-weight:800;color:#7389a4;padding-top:8px;background:transparent;border:none;"); row.addWidget(dl,0,Qt.AlignBottom)
+            row.addStretch(1)
+            v.addLayout(row)
+            if hint:
+                hlbl=QLabel(hint); hlbl.setStyleSheet("font-size:6.9pt;font-weight:700;color:#93a8c0;background:transparent;border:none;"); v.addWidget(hlbl)
+            if tip:
+                pod.setToolTip(tip); cap.setToolTip(tip); num.setToolTip(tip)
+            return pod
+        def _tier_word(v):
+            if v>=16: return "Excellent"
+            if v>=13: return "Très bon"
+            if v>=10: return "Correct"
+            if v>=6: return "Moyen"
+            return "À travailler"
+        prof_cols=QHBoxLayout(); prof_cols.setSpacing(8)
+        forme_panel=QFrame(); forme_panel.setObjectName("PlayerSection"); fp=QVBoxLayout(forme_panel); fp.setContentsMargins(12,9,12,9); fp.setSpacing(7)
+        ftitle=QLabel("FORME & DISPONIBILITÉ"); ftitle.setObjectName("SectionTitle"); fp.addWidget(ftitle)
+        _cond=int(p["condition"] or 0) if "condition" in p.keys() else 0
+        _morale=int(p["morale"] or 0) if "morale" in p.keys() else 0
+        _stamina=int(p["stamina"] or 0) if "stamina" in p.keys() else 0
+        _vers=int(player_versatility(p) or 0)
+        _forme_ok=bool(is_own or stats_known)
+        fgrid=QGridLayout(); fgrid.setHorizontalSpacing(7); fgrid.setVerticalSpacing(7)
+        _feeds=[
+            ("Forme", rating20(_cond) if _forme_ok else None, "#8de5b9", "Condition physique du joueur"),
+            ("Moral", rating20(_morale) if _forme_ok else None, "#ffd166", "Moral du joueur"),
+            ("Endurance", rating20(_stamina) if _forme_ok else None, "#7fb7ff", "Endurance du joueur"),
+            ("Polyvalence", rating20(_vers) if _forme_ok else None, "#c89aff", f"Aptitude à jouer à plusieurs postes ({_vers}/100)"),
+        ]
+        for _i,(_lab,_val,_col,_tip) in enumerate(_feeds):
+            if _val is None:
+                _pod=_stat_pod(_lab,"—",_col,tip=_tip,hint="À évaluer",denom="",min_h=88)
+            else:
+                _pod=_stat_pod(_lab,str(int(_val)),_col,tip=_tip,hint=_tier_word(int(_val)),denom="/20",min_h=88)
+            fgrid.addWidget(_pod,_i//2,_i%2)
+        fp.addLayout(fgrid,1)
+        prof_cols.addWidget(forme_panel,1)
+        radar_panel=QFrame(); radar_panel.setObjectName("PlayerSection"); rp=QVBoxLayout(radar_panel); rp.setContentsMargins(12,9,12,9); rp.setSpacing(4)
+        rtitle=QLabel("PROFIL DE JEU  •  6 AXES / 20"); rtitle.setObjectName("SectionTitle"); rp.addWidget(rtitle)
+        radar=PlayerRadarWidget(); self.profile_radar=radar
+        _radar_labels=["TECH","PASSE","FINITION","DÉFENSE","VITESSE","ENDUR."]
+        if is_own:
+            _radar_values=[rating20(p[k]) if k in p.keys() else 0 for k in ("technique","passing","finishing","defense","speed","stamina")]
+            radar.set_profile(_radar_labels,_radar_values,_pos_accent)
+        else:
+            radar.set_profile(_radar_labels,[],_pos_accent,"PROFIL À OBSERVER")
+        rp.addWidget(radar,1)
+        prof_cols.addWidget(radar_panel,1)
+        prof_lay.addLayout(prof_cols)
 
         financial=QHBoxLayout(); financial.setSpacing(8)
 
@@ -29580,12 +32554,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         for title,value,color in tiles:
 
-            tile=QFrame(); tile.setObjectName("KPI"); tile.setMinimumWidth(0); tl=QVBoxLayout(tile); tl.setContentsMargins(7,5,7,5)
+            tile=QFrame(); tile.setObjectName("KPI"); tile.setMinimumWidth(0); tl=QVBoxLayout(tile); tl.setContentsMargins(8,6,8,6); tl.setSpacing(1)
 
             label=QLabel(title); label.setObjectName("Muted"); label.setMinimumWidth(0)
+            label.setStyleSheet("font-size:6.5pt;font-weight:900;letter-spacing:.6px;color:#8fa5bf;border:none;background:transparent;")
             val=QLabel(value); val.setMinimumWidth(0); val.setWordWrap(True)
             val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-            val.setStyleSheet("font-size:10.5pt;font-weight:900;color:#f2f4fb"+("" if color is None else f";color:{color}"))
+            val.setStyleSheet("font-size:11.5pt;font-weight:1000;color:#f2f4fb;border:none;background:transparent;"+("" if color is None else f"color:{color};"))
 
             if title=="VALEUR" and value_tooltip: val.setToolTip(value_tooltip)
 
@@ -29703,7 +32678,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 form_layout.addLayout(form_row)
 
-                prof_lay.addWidget(form_frame)
+                stats_lay.addWidget(form_frame)
 
             except Exception as exc:
 
@@ -29711,91 +32686,87 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
-        attrs=QFrame(); attrs.setObjectName("PlayerSection"); al=QGridLayout(attrs); al.setContentsMargins(12,9,12,9); al.setHorizontalSpacing(12); al.setVerticalSpacing(7)
+        attrs=QFrame(); attrs.setObjectName("PlayerSection"); al=QGridLayout(attrs); al.setContentsMargins(12,9,12,9); al.setHorizontalSpacing(10); al.setVerticalSpacing(7)
 
-        section_title=QLabel("ATTRIBUTS  •  PROFIL DU JOUEUR  •  VALEURS / 20"); section_title.setObjectName("SectionTitle"); al.addWidget(section_title,0,0,1,3)
+        section_title=QLabel("ATTRIBUTS  •  NOTES DU JOUEUR  •  SUR 20"); section_title.setObjectName("SectionTitle"); al.addWidget(section_title,0,0,1,3)
 
         def attr_color(score):
-
             if score>=16: return "#ffe066"
-
             if score>=13: return "#c4ec8a"
-
             if score>=10: return "#e6ecf6"
-
             if score>=6: return "#aab6cb"
-
             return "#ff8d97"
 
         groups=[
-
-            ("TECHNIQUE  •  BALLON",[("Technique","technique"),("Passe","passing"),("Finition","finishing"),("Dribble","dribble")],"#6bd0f2"),
-
-            ("DÉFENSIF  •  SPÉCIALISATION",[("Défense","defense"),("Gardien","goalkeeper"),("Placement","positioning")],"#f2a55e"),
-
-            ("PHYSIQUE  •  MENTAL",[("Endurance","stamina"),("Explosivité","speed"),("Forme du jour","condition"),("Moral","morale")],"#8de5b9"),
-
+            ("TECHNIQUE",[("Technique","technique"),("Passe","passing"),("Finition","finishing"),("Dribble","dribble")],"#6bd0f2"),
+            ("DÉFENSIF",[("Défense","defense"),("Gardien","goalkeeper"),("Placement","positioning")],"#f2a55e"),
+            ("PHYSIQUE",[("Endurance","stamina"),("Explosivité","speed"),("Forme du jour","condition"),("Moral","morale")],"#8de5b9"),
         ]
 
         for col,(group_title,items,accent) in enumerate(groups):
 
-            group=QFrame(); group.setStyleSheet("QFrame{background:#0e1727;border:1px solid #233150;border-radius:10px;}")
-
-            gl=QVBoxLayout(group); gl.setContentsMargins(10,6,10,7); gl.setSpacing(4)
-
-            head=QLabel(group_title); head.setStyleSheet(f"font-size:7.5pt;font-weight:900;letter-spacing:1.2px;color:{accent};")
-
-            gl.addWidget(head)
-
+            group=QFrame(); group.setObjectName("AttrGroup")
+            group.setStyleSheet(f"QFrame#AttrGroup{{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #111d30,stop:1 #0c1524);border:1px solid #223552;border-top:2px solid {accent};border-radius:12px;}}")
+            gl=QVBoxLayout(group); gl.setContentsMargins(10,7,10,9); gl.setSpacing(5)
+            head_row=QHBoxLayout(); head_row.setSpacing(6); head_row.setContentsMargins(0,0,0,0)
+            head=QLabel(group_title); head.setStyleSheet(f"font-size:7.2pt;font-weight:900;letter-spacing:1.1px;color:{accent};background:transparent;border:none;")
+            head.setToolTip({"TECHNIQUE":"Attributs de maîtrise du ballon","DÉFENSIF":"Attributs défensifs et spécialisation gardien","PHYSIQUE":"Endurance, explosivité, forme et moral"}.get(group_title,""))
+            head_row.addWidget(head); head_row.addStretch(1)
+            prepared=[]; known_vals=[]
             for label,key in items:
-
                 private_health=key in ("morale","condition")
-
                 ready=bool(getattr(self,"scout_staff_hired",False) and knowledge>=1 and not private_health)
-
                 known_attr=is_own or (ready and scout_attr_band(knowledge,scout_acc)==0)
-
                 if known_attr:
-
                     score_val=rating20(p[key]); text=str(score_val)
-
                 elif private_health and is_own:
-
                     score_val=rating20(p[key]); text=str(score_val)
-
                 elif private_health:
-
                     score_val=None; text="—"
-
                 else:
-
                     score_val=None; text=scout_attr_text(p,key,knowledge,scout_acc)
-
-                row=QHBoxLayout(); row.setSpacing(7)
-
-                lb=QLabel(label.title()); lb.setMinimumWidth(0); lb.setStyleSheet("font-size:8.5pt;font-weight:700;color:#d9e2f0;background:transparent;border:none;")
-
-                cell=QLabel(text); cell.setMinimumWidth(38); cell.setAlignment(Qt.AlignCenter)
-
-                cell.setStyleSheet(f"font-size:10pt;font-weight:1000;color:{attr_color(score_val) if known_attr else '#a693cc'};background:#101a2b;border:1px solid #26344f;border-radius:6px;padding:1px 5px;")
-
-                if not known_attr:
-
-                    if text=="—": cell.setToolTip("Non observé : lance une mission de scouting sur ce joueur.")
-
-                    else: cell.setToolTip(f"Fourchette issue du dernier rapport (fiabilité {int(round(scout_acc*100))} %) : une mission approfondie affine l'estimation.")
-
-                row.addWidget(lb,1); row.addWidget(cell)
-
-                gl.addLayout(row)
-
-            gl.addStretch()
-
+                numeric=(score_val is not None and (known_attr or (private_health and is_own)))
+                prepared.append((label,key,score_val,text,numeric))
+                if numeric:
+                    known_vals.append(int(score_val))
+            if known_vals:
+                avg_lab=QLabel(f"MOY. {sum(known_vals)/len(known_vals):.1f}")
+                avg_lab.setStyleSheet(f"font-size:6.6pt;font-weight:900;color:{accent};background:rgba(8,15,26,165);border:1px solid {QColor(accent).darker(170).name()};border-radius:7px;padding:2px 6px;")
+                head_row.addWidget(avg_lab)
+            gl.addLayout(head_row)
+            for label,key,score_val,text,numeric in prepared:
+                rowf=QFrame(); rowf.setObjectName("AttrRow")
+                rowf.setStyleSheet("QFrame#AttrRow{background:rgba(11,20,34,168);border:1px solid #1d2d46;border-radius:8px;}")
+                rl=QHBoxLayout(rowf); rl.setContentsMargins(9,4,8,4); rl.setSpacing(5)
+                lb=QLabel(label); lb.setStyleSheet("font-size:8pt;font-weight:700;color:#d9e2f0;background:transparent;border:none;")
+                rl.addWidget(lb); rl.addStretch(1)
+                _col=attr_color(score_val) if numeric else ("#b7a4de" if text!="—" else "#4a5d7c")
+                if numeric:
+                    cell=QLabel(str(int(score_val))); cell.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                    cell.setStyleSheet(f"font-size:13.5pt;font-weight:1000;color:{_col};background:transparent;border:none;padding:0 1px;")
+                    den=QLabel("/20"); den.setStyleSheet("font-size:6.8pt;font-weight:800;color:#6f86a1;background:transparent;border:none;padding-top:5px;")
+                    rl.addWidget(cell); rl.addWidget(den,0,Qt.AlignBottom)
+                else:
+                    cell=QLabel(text); cell.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                    cell.setStyleSheet(f"font-size:9.3pt;font-weight:900;color:{_col};background:transparent;border:none;")
+                    rl.addWidget(cell)
+                _tip=""
+                if not numeric:
+                    if text=="—":
+                        _tip="Non observé : lance une mission de scouting sur ce joueur."
+                    else:
+                        _tip=f"Fourchette issue du dernier rapport (fiabilité {int(round(scout_acc*100))} %) : une mission approfondie affine l'estimation."
+                else:
+                    _tip=f"{label} : {int(score_val)}/20"
+                if _tip:
+                    rowf.setToolTip(_tip); lb.setToolTip(_tip); cell.setToolTip(_tip)
+                gl.addWidget(rowf)
+            gl.addStretch(1)
             al.addWidget(group,1,col)
 
         for col in range(3): al.setColumnStretch(col,1)
 
-        hint_note=QLabel("Échelle : 16+ or · 13-15 vert · 10-12 correct · < 6 faible. Valeurs actualisées après chaque journée.")
+        hint_note=QLabel("Notes sur 20 : 16+ or · 13-15 vert · 10-12 correct · < 6 à travailler. Valeurs actualisées après chaque journée.")
 
         hint_note.setObjectName("Muted"); hint_note.setWordWrap(False); hint_note.setMinimumWidth(0); hint_note.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred); al.addWidget(hint_note,2,0,1,3)
 
@@ -29807,7 +32778,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         tf=QVBoxLayout(traits_frame); tf.setContentsMargins(12,9,12,9); tf.setSpacing(6)
         traits_title=QLabel("MENTAL CACHÉ  •  INDICES DU STAFF  •  JAMAIS DE CHIFFRES")
         traits_title.setObjectName("SectionTitle"); tf.addWidget(traits_title)
-        traits_grid=QGridLayout(); traits_grid.setHorizontalSpacing(14); traits_grid.setVerticalSpacing(4)
+        traits_grid=QGridLayout(); traits_grid.setHorizontalSpacing(10); traits_grid.setVerticalSpacing(8)
         for index,key in enumerate(HIDDEN_TRAIT_KEYS):
             if is_own:
                 trait_txt=hidden_trait_tier(key,hidden[key])
@@ -29815,15 +32786,19 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             else:
                 trait_txt=scout_hidden_text(p,key,knowledge,scout_acc,getattr(self,"scout_level",0),scout_reports)
                 trait_color="#b8a9d9" if trait_txt!="—" else "#6a7690"
-            lab=QLabel(HIDDEN_TRAIT_LABELS[key]); lab.setStyleSheet("font-size:8pt;font-weight:700;color:#d9e2f0;")
+            _tip="Attribut caché : il influence le match (sang-froid, fautes, fatigue, blessures, grands rendez-vous) mais n'est jamais affiché en chiffres. Un recruteur faible peut se tromper."
+            wrap=QFrame(); wrap.setObjectName("TraitCard")
+            wrap.setStyleSheet("QFrame#TraitCard{background:#0d1828;border:1px solid #20304a;border-radius:8px;}")
+            wrap.setMinimumWidth(0); wrap.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
+            wrap.setToolTip(_tip)
+            row=QHBoxLayout(wrap); row.setContentsMargins(9,5,9,5); row.setSpacing(8)
+            lab=QLabel(HIDDEN_TRAIT_LABELS[key]); lab.setStyleSheet("font-size:7.5pt;font-weight:800;color:#9fb4ca;")
             lab.setMinimumWidth(0); lab.setWordWrap(True); lab.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-            val=QLabel(trait_txt); val.setStyleSheet(f"font-size:8.5pt;font-weight:900;color:{trait_color};")
+            val=QLabel(trait_txt); val.setStyleSheet(f"font-size:8pt;font-weight:900;color:{trait_color};")
             val.setMinimumWidth(0); val.setWordWrap(True); val.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
             val.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-            val.setToolTip("Attribut caché : il influence le match (sang-froid, fautes, fatigue, blessures, grands rendez-vous) mais n'est jamais affiché en chiffres. Un recruteur faible peut se tromper.")
-            row=QHBoxLayout(); row.setSpacing(6); row.addWidget(lab,1); row.addWidget(val,1)
-            wrap=QWidget(); wrap.setMinimumWidth(0); wrap.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Preferred)
-            wrap.setLayout(row); traits_grid.addWidget(wrap,index//3,index%3)
+            row.addWidget(lab,1); row.addWidget(val,1)
+            traits_grid.addWidget(wrap,index//3,index%3)
         for _col in range(3): traits_grid.setColumnStretch(_col,1)
         tf.addLayout(traits_grid)
         conf_text=("STAFF INTERNE  •  évaluation fiable" if is_own else
@@ -29861,15 +32836,37 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                        ("% CADRÉS",shot_pct),("PASSES",spc),("% PASSES",pass_pct),
                        ("TACLES",stk),("INTERCEPTIONS",sint),("FAUTES",sfl),("MINUTES",smin if smin else "—"))
             for i,(label,value) in enumerate(tiles):
-                tile=QFrame(); tile.setObjectName("KPI"); tl=QVBoxLayout(tile); tl.setContentsMargins(8,4,8,4); tl.setSpacing(0)
-                cap=QLabel(label); cap.setObjectName("Muted"); cap.setStyleSheet("font-size:6.5pt;font-weight:900;letter-spacing:.5px;")
-                val=QLabel(str(value)); val.setStyleSheet("font-size:11pt;font-weight:1000;color:#eef4fb;")
+                tile=QFrame(); tile.setStyleSheet("QFrame{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #16263b,stop:1 #0f1a2b);border:1px solid #263b57;border-radius:10px;}")
+                tl=QVBoxLayout(tile); tl.setContentsMargins(9,5,9,5); tl.setSpacing(0)
+                cap=QLabel(label); cap.setStyleSheet("font-size:6.4pt;font-weight:900;letter-spacing:.6px;color:#8fa5bf;background:transparent;border:none;")
+                val=QLabel(str(value)); val.setStyleSheet("font-size:13pt;font-weight:1000;color:#eef4fb;background:transparent;border:none;")
                 tl.addWidget(cap); tl.addWidget(val); stats_grid.addWidget(tile,i//6,i%6)
             sf.addLayout(stats_grid)
             note=QLabel("Tirs, passes, duels et minutes sont enregistrés à chaque match. Les pourcentages sont calculés sur la saison.")
             note.setObjectName("Muted"); note.setWordWrap(True); note.setStyleSheet("font-size:7.5pt;color:#8fa0b8;")
             sf.addWidget(note)
             stats_lay.addWidget(stats_frame)
+            perf=QFrame(); perf.setObjectName("PlayerSection"); pv=QVBoxLayout(perf); pv.setContentsMargins(12,9,12,9); pv.setSpacing(7)
+            ptitle=QLabel("RENDEMENT DE LA SAISON"); ptitle.setObjectName("SectionTitle"); pv.addWidget(ptitle)
+            pass_pct_val=round(100.0*spc/spa) if spa else 0
+            shot_pct_val=round(100.0*sst/ssh) if ssh else 0
+            goals_pm=(sg/max(1,sm)) if sm else 0.0
+            prow=QHBoxLayout(); prow.setSpacing(8)
+            _perf_cards=[
+                ("Note moyenne", (f"{avg_rating:.1f}" if rcount>0 else "—"), "/20" if rcount>0 else "", "", "#66e5a8", "Note moyenne sur les matchs joués", "sur les matchs joués"),
+                ("Passes réussies", (str(pass_pct_val) if spa else "—"), "", ("%" if spa else ""), "#6bd0f2", "Pourcentage de passes réussies", "précision de passe"),
+                ("Tirs cadrés", (str(shot_pct_val) if ssh else "—"), "", ("%" if ssh else ""), "#ffd166", "Pourcentage de tirs cadrés", "tirs cadrés / tentés"),
+                ("Buts / match", (f"{goals_pm:.2f}" if sm else "—"), "", "", "#ff9f6b", "Moyenne de buts par match joué", "moyenne par match"),
+            ]
+            for _lab,_val,_den,_unit,_col,_tip,_hint in _perf_cards:
+                prow.addWidget(_stat_pod(_lab,_val,_col,tip=_tip,hint=_hint,unit=_unit,denom=_den,min_h=86,value_px=19))
+            pv.addLayout(prow)
+            stats_lay.addWidget(perf)
+        else:
+            _ph=QFrame(); _ph.setObjectName("PlayerSection"); _pl=QVBoxLayout(_ph); _pl.setContentsMargins(14,12,14,12); _pl.setSpacing(6)
+            _pt=QLabel("STATISTIQUES À DÉCOUVRIR"); _pt.setObjectName("SectionTitle"); _pl.addWidget(_pt)
+            _pb=QLabel("Confie une mission de scouting à ton recruteur pour révéler les statistiques et la forme de ce joueur."); _pb.setWordWrap(True); _pb.setObjectName("Muted"); _pl.addWidget(_pb)
+            stats_lay.addWidget(_ph)
 
 
         if p["injury_matches"]>0 or int(p["injury_days"] or 0)>0:
@@ -29992,6 +32989,39 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 pass
 
         mg.addLayout(actions); gest_lay.addWidget(management)
+        _advice=[]
+        _club_txt=(p["club_name"] if "club_name" in p.keys() and p["club_name"] else ("Joueur libre" if int(p["is_free_agent"] or 0) else "son club"))
+        if _retired:
+            _advice.append("Carrière terminée : ce joueur reste consultable dans les archives du club.")
+        elif is_own:
+            if "loan_from_club" in p.keys() and int(p["loan_from_club"] or 0):
+                _advice.append("Joueur prêté par un autre club : il repartira automatiquement à la fin de la saison.")
+            else:
+                _cy=int(p["contract_years"] or 0)
+                if _cy<=1: _advice.append("Contrat arrivant à échéance : pense à prolonger ou à préparer un pré-contrat.")
+                elif _cy>=4: _advice.append("Contrat long : le joueur est solidement attaché au club.")
+                if int(p["transfer_listed"] or 0): _advice.append("Sur la liste des transferts : les clubs peuvent déposer une offre.")
+                if int(p["age"] or 24)<=22: _advice.append("Jeune joueur : un prêt formateur peut accélérer sa progression.")
+                if int(p["morale"] or 0)<45: _advice.append("Moral bas : une causerie ou une victoire l'aidera à rebondir.")
+                if int(p["condition"] or 0)<60: _advice.append("Forme physique à retrouver : pense au repos ou à la récupération.")
+                if int(p["injury_days"] or 0)>0 or int(p["injury_matches"] or 0)>0: _advice.append("Blessé : laisse-le récupérer avant de le relancer.")
+        else:
+            if int(p["is_free_agent"] or 0):
+                _advice.append("Joueur libre : propose-lui directement un contrat.")
+            else:
+                if int(p["contract_years"] or 0)<=1:
+                    _advice.append(f"Contrat à {_club_txt} arrivant à échéance : un pré-contrat est possible pendant le mercato.")
+                else:
+                    _advice.append(f"Sous contrat avec {_club_txt} : négocie une indemnité de transfert.")
+            if "loan_from_club" in p.keys() and int(p["loan_from_club"] or 0):
+                _advice.append("Prêté : attends son retour avant de l'engager.")
+        if not _advice:
+            _advice.append("Aucune alerte : le joueur est disponible et dans de bonnes conditions.")
+        advice_panel=QFrame(); advice_panel.setObjectName("PlayerSection"); avl=QVBoxLayout(advice_panel); avl.setContentsMargins(12,8,12,9); avl.setSpacing(4)
+        atitle=QLabel("CONSEIL DU STAFF"); atitle.setObjectName("SectionTitle"); avl.addWidget(atitle)
+        atext=QLabel(" ".join(_advice)); atext.setWordWrap(True); atext.setStyleSheet("font-size:8.5pt;color:#b6c7da;")
+        avl.addWidget(atext)
+        gest_lay.addWidget(advice_panel)
 
         prof_lay.addStretch(); attr_lay.addStretch(); stats_lay.addStretch(); gest_lay.addStretch()
 
@@ -30001,6 +33031,52 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         root.addWidget(bottom)
 
+        def _fit_profile_height(*_):
+            try:
+                page=tabs.currentWidget()
+                if page is None: return
+                def _layout_need(lay, width):
+                    if lay is None: return 0
+                    try: low=lay.minimumSize().height()
+                    except Exception: low=0
+                    try:
+                        hfw=lay.heightForWidth(width)
+                        if hfw and hfw>0: low=max(low,hfw)
+                    except Exception:
+                        pass
+                    return low
+                if isinstance(page,QScrollArea):
+                    inner=page.widget(); need=_layout_need(inner.layout() if inner is not None else None,inner.width() if inner is not None else 0)
+                    if need<=0: need=page.sizeHint().height()
+                else:
+                    sa=page.findChild(QScrollArea)
+                    if sa is not None and sa.widget() is not None and sa.widget().layout() is not None:
+                        need=_layout_need(sa.widget().layout(),sa.widget().width())
+                    else:
+                        need=page.minimumSizeHint().height()
+                chrome=tabs.tabBar().sizeHint().height()+bottom.sizeHint().height()+24
+                # Hauteur plafonnée à l'écran UTILE : sur un portable (1366×768,
+                # mise à l'échelle 125-150 %), un dialogue de 760 px débordait
+                # sous la barre des tâches et l'ascenseur semblait bloqué. On
+                # garde le dialogue dans l'écran ; le contenu défile alors
+                # normalement dans l'onglet courant.
+                _scr=QApplication.primaryScreen()
+                _avail=_scr.availableGeometry() if _scr is not None else None
+                max_h=760
+                if _avail is not None and _avail.height()>0:
+                    max_h=max(360,min(760,int(_avail.height())-56))
+                target=int(max(360,min(max_h,chrome+max(120,need)+10)))
+                if abs(dlg.height()-target)>2:
+                    dlg.resize(dlg.width(),target)
+                if _avail is not None and _avail.width()>0:
+                    _x=_avail.x()+max(0,(_avail.width()-dlg.width())//2)
+                    _y=_avail.y()+max(0,(_avail.height()-dlg.height())//2)
+                    dlg.move(int(_x),int(_y))
+            except Exception:
+                pass
+        tabs.currentChanged.connect(lambda *_: QTimer.singleShot(0,_fit_profile_height))
+        QTimer.singleShot(0,_fit_profile_height)
+
         dlg.exec()
 
 
@@ -30008,6 +33084,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
     def _loan_analysis(self,conn,player):
         """Analyse du club propriétaire : prêter ou non ce joueur."""
         try:
+            try:
+                from partnerships import is_loan_priority
+                if is_loan_priority(conn, int(player["club_id"])):
+                    return True, "partenariat sportif actif — prêt prioritaire"
+            except Exception:
+                pass
             parent=int(player["club_id"])
             squad=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=? AND COALESCE(is_free_agent,0)=0",(parent,)).fetchone()["n"])
             rank=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=? AND COALESCE(is_free_agent,0)=0 AND market_value>?",(parent,int(player["market_value"] or 0))).fetchone()["n"])
@@ -30027,8 +33109,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         except Exception:
             return False,"dossier incomplet"
 
-    def request_loan(self,player_id):
+    def request_loan(self,player_id,option_price=None):
         """Demande un prêt d'une saison pour un joueur d'un autre club."""
+        option_price=max(0,int(option_price or 0))
         try:
             conn=db()
             win=self.transfer_window_state(conn)
@@ -30057,9 +33140,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 conn.close(); self.show_game_message("Négociation en cours","Une négociation (offre, prêt ou pré-contrat) est déjà en cours pour ce joueur. Suis son dossier dans la messagerie.","info"); return False
             current=self._current_date(conn)
             due=(parse_iso(current)+timedelta(days=random.randint(1,3))).isoformat()
-            data={"player_id":int(p["id"]),"player_name":f"{p['first_name']} {p['last_name']}","from_club":int(p["club_id"]),"club_name":p["club_name"]}
+            data={"player_id":int(p["id"]),"player_name":f"{p['first_name']} {p['last_name']}","from_club":int(p["club_id"]),"club_name":p["club_name"],
+                  "option_price":option_price}
+            _opt_txt=(f" Option d'achat convenue : {option_price:,} €.".replace(","," ") if option_price>0 else "")
             queue_manager_message(conn,"loan_request","Demande de prêt envoyée",
-                f"{p['club_name']} analyse la demande de prêt pour {p['first_name']} {p['last_name']}. Réponse attendue le {fmt_date_fr(due)}.",
+                f"{p['club_name']} analyse la demande de prêt pour {p['first_name']} {p['last_name']}.{_opt_txt} Réponse attendue le {fmt_date_fr(due)}.",
                 current,due,data,is_read=True)
             add_news(conn,"Mercato",f"Demande de prêt envoyée à {p['club_name']} pour {p['first_name']} {p['last_name']}.")
             conn.commit(); conn.close()
@@ -30542,6 +33627,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                            f"(actuel : {format_euros(current_salary,' € / mois')}).")
         expectation.setWordWrap(True); expectation.setStyleSheet("color:#e8c98f;font-size:8pt;font-weight:800;")
         lay.addWidget(expectation)
+        try:
+            _agent_info=self.agent_profile_for(player)
+            _agent_rel=self.agent_relation(int(player["id"]))
+            _agent_line=QLabel(agent_engine.profile_line(player,_agent_rel)+f" — {_agent_info['style_line']}")
+            _agent_line.setObjectName("Muted"); _agent_line.setWordWrap(True); lay.addWidget(_agent_line)
+        except Exception:
+            pass
 
         try:
             from wage_budget import status as _wstatus
@@ -30624,11 +33716,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         if not answer:
             conn.close(); return False
         if parent_club:
-            conn.execute("UPDATE player SET club_id=?,is_free_agent=0,loan_from_club=0,loan_until_season=0,loan_promise='',transfer_listed=0,shirt_number=0 WHERE id=?",(parent,int(player_id)))
+            conn.execute("UPDATE player SET club_id=?,is_free_agent=0,loan_from_club=0,loan_until_season=0,loan_promise='',loan_option_price=0,transfer_listed=0,shirt_number=0 WHERE id=?",(parent,int(player_id)))
             record_player_history(conn,int(player_id),parent,"transfer","Fin de prêt — retour au club")
             add_news(conn,"Mercato",f"{player['first_name']} {player['last_name']} retourne à {parent_club['name']} : le prêt est terminé.")
         else:
-            conn.execute("UPDATE player SET club_id=0,is_free_agent=1,loan_from_club=0,loan_until_season=0,loan_promise='',transfer_listed=0,shirt_number=0 WHERE id=?",(int(player_id),))
+            conn.execute("UPDATE player SET club_id=0,is_free_agent=1,loan_from_club=0,loan_until_season=0,loan_promise='',loan_option_price=0,transfer_listed=0,shirt_number=0 WHERE id=?",(int(player_id),))
             record_player_history(conn,int(player_id),0,"free_agent","Fin de prêt — club d'origine introuvable")
             add_news(conn,"Mercato",f"Le prêt de {player['first_name']} {player['last_name']} se termine : son club d'origine n'existe plus, il est libre.")
         try: self.close_player_dossiers(conn,int(player_id),reason="Prêt terminé")
@@ -30854,13 +33946,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 bars.append(f"<div style='display:flex;justify-content:space-between;color:#d5c4f5;font-size:11px'><span>{label}</span><b>{value}</b></div>")
 
-        potential_value=scout_star_text(target,knowledge,accuracy,"potential",getattr(self,"scout_level",0),0)
-
-        potential_line=(f"<div style='margin:8px 0'>Potentiel estimé : <b style='color:{'#6a7690' if potential_value in ('—','Potentiel inconnu','?') else '#ffd16d'}'>{potential_value}</b>"
-
-                        + ("" if knowledge>=100 else "  <span style='color:#6a7690'>(le potentiel reste le dernier secret du scouting)</span>")+"</div>")
-
-        potential_line+=(f"<div style='color:#8fa4b9;font-size:10.5px'>{scout_confidence_line(knowledge,accuracy,getattr(self,'scout_level',0),0,False,'potential',target)}</div>")
+        # Potentiel masqué pour les joueurs des autres clubs : seul l'effectif
+        # du manager affiche le potentiel, et uniquement en étoiles.
+        potential_line=("<div style='margin:8px 0;color:#8fa4b9;font-size:10.5px'>Potentiel masqué : "
+                        "visible uniquement pour les joueurs de votre effectif.</div>")
 
         return head+f"<div style='margin:10px 0;padding:9px;background:#191d35;border:1px solid #3d3262;border-radius:8px'>{public_line}</div>"+contract_block+stats_line+"".join(bars)+potential_line+"</div>"
 
@@ -31623,6 +34712,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.refresh_loans_tab()
 
+            if index==6:
+
+                self.refresh_partnerships_tab()
+
             if index==0 or (getattr(self,"_offers_dirty",False) and index==0):
 
                 self._refresh_offers_tab()
@@ -31632,6 +34725,307 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.log_error("mercato_tab_changed",exc)
 
 
+
+    def _selected_partner_id(self):
+        if not hasattr(self,"partners_table"): return 0
+        row=self.partners_table.currentRow()
+        if row<0: return 0
+        item=self.partners_table.item(row,0)
+        try: return int(item.data(Qt.UserRole) or 0) if item else 0
+        except Exception: return 0
+
+    def refresh_partnerships_tab(self):
+        """Onglet PARTENARIATS : clubs partenaires, aide versée, prêts et jeunes prêtables."""
+        if not hasattr(self,"partners_table"): return
+        try:
+            import partnerships
+            conn=db()
+            try:
+                partnerships.ensure_schema(conn)
+                rows=partnerships.partnership_rows(conn)
+                targets=partnerships.loan_targets(conn)
+                available=partnerships.available_clubs(conn)
+                _me=conn.execute("SELECT division,reputation FROM club WHERE id=1").fetchone()
+                _mdiv=int(_me["division"] or 3) if _me else 3
+                _mrep=int(_me["reputation"] or 20) if _me else 20
+                # Migration douce : les partenariats créés avant l'aide annuelle
+                # fixe reçoivent leur montant/sens dès le premier affichage.
+                _updates=[]
+                for row in rows:
+                    if int(row["annual_aid"] or 0)<=0 and not str(row["aid_direction"] or ""):
+                        _ba,_bd=partnerships.annual_aid_preview(_mdiv,_mrep,int(row["club_division"] or 3),
+                                                               int(row["club_reputation"] or 20),str(row["kind"] or "sportif"))
+                        if _ba>0 and _bd in ("in","out"):
+                            _updates.append((int(_ba),_bd,int(row["id"])))
+                            try: row=dict(row); row["annual_aid"]=_ba; row["aid_direction"]=_bd
+                            except Exception: pass
+                if _updates:
+                    try:
+                        for _ba,_bd,_rid in _updates:
+                            conn.execute("UPDATE club_partnership SET annual_aid=?, aid_direction=? WHERE id=?",(_ba,_bd,_rid))
+                        conn.commit()
+                    except Exception:
+                        pass
+            finally:
+                conn.close()
+            self.partners_table.setSortingEnabled(False); self.partners_table.setRowCount(0)
+            total_aid=0
+            for row in rows:
+                r=self.partners_table.rowCount(); self.partners_table.insertRow(r)
+                kind=str(row["kind"] or "sportif")
+                kind_label=partnerships.PARTNER_KINDS.get(kind,{}).get("short",kind.upper())
+                aid=int(row["total_aid"] or 0); total_aid+=aid
+                _ann=int(row["annual_aid"] or 0); _dir=str(row["aid_direction"] or "")
+                if _ann>0 and _dir=="in": _ann_txt=f"+{_ann:,} €/an".replace(","," ")
+                elif _ann>0 and _dir=="out": _ann_txt=f"−{_ann:,} €/an".replace(","," ")
+                else: _ann_txt="—"
+                cells=[row["club_name"], f"Ligue {int(row['club_division'] or 0)}", kind_label,
+                       f"{int(row['relation'] or 0)} %", _ann_txt, f"{aid:,} €".replace(","," "),
+                       str(int(row["loans_sent"] or 0)), str(int(row["loans_received"] or 0)), "ACTIF"]
+                for c,text in enumerate(cells):
+                    item=QTableWidgetItem(str(text))
+                    if c==0: item.setData(Qt.UserRole,int(row["partner_club_id"]))
+                    if c in (1,2,3,4,5,6,7,8): item.setTextAlignment(Qt.AlignCenter)
+                    if c==2: item.setToolTip(partnerships.PARTNER_KINDS.get(kind,{}).get("desc",""))
+                    if c==4:
+                        if _ann>0 and _dir=="in": item.setForeground(QColor("#8fe0a3")); item.setToolTip("Aide annuelle fixe versée au club par ce partenaire chaque fin de saison.")
+                        elif _ann>0 and _dir=="out": item.setForeground(QColor("#ffd166")); item.setToolTip("Aide annuelle fixe versée par le club à ce partenaire chaque fin de saison.")
+                    if c==8: item.setForeground(QColor("#8fe0a3"))
+                    self.partners_table.setItem(r,c,item)
+            self.partners_count.setText(f"PARTENAIRES : {len(rows)} / {partnerships.MAX_PARTNERS}")
+            self.partners_aid_total.setText(f"AIDE VERSÉE : {total_aid:,} €".replace(","," "))
+            self.partners_table.setVisible(bool(rows)); self.partners_empty.setVisible(not rows)
+            self.partners_new_btn.setEnabled(bool(available) and len(rows)<partnerships.MAX_PARTNERS)
+            self.partners_end_btn.setEnabled(bool(rows))
+            self.partners_aid_btn.setEnabled(False); self.partners_aid_amount.setEnabled(False)
+            self.partners_loan_out_btn.setEnabled(bool(rows))
+            if rows and self.partners_table.currentRow()<0: self.partners_table.selectRow(0)
+            self.partners_targets_table.setSortingEnabled(False); self.partners_targets_table.setRowCount(0)
+            for p in targets:
+                r=self.partners_targets_table.rowCount(); self.partners_targets_table.insertRow(r)
+                lvl=player_level_from_row(p); pot=player_potential_from_row(p)
+                cells=[p["partner_name"], f"{p['first_name']} {p['last_name']}", p["position"],
+                       str(int(p["age"] or 0)), "", ""]
+                for c,text in enumerate(cells):
+                    item=QTableWidgetItem(str(text))
+                    if c==1: item.setData(Qt.UserRole,int(p["id"]))
+                    if c in (2,3,4,5): item.setTextAlignment(Qt.AlignCenter)
+                    if c==4:
+                        item.setText(""); item.setIcon(QIcon(star_pixmap(star_value(lvl),10,"#8fc4a8" if lvl>=15 else "#ffd166","#35425c")))
+                    if c==5:
+                        item.setText("—"); item.setIcon(QIcon()); item.setForeground(QColor("#5f7088"))
+                        item.setToolTip("Potentiel masqué : visible uniquement pour les joueurs de votre effectif.")
+                    if c==1: item.setToolTip(f"{p['first_name']} {p['last_name']} • {p['position']} • {int(p['age'] or 0)} ans • contrat {int(p['contract_years'] or 0)} an(s)")
+                    self.partners_targets_table.setItem(r,c,item)
+            self.partners_targets_table.setVisible(bool(targets)); self.partners_targets_empty.setVisible(not targets)
+            if not targets:
+                self.partners_targets_empty.setText(
+                    "Aucun jeune prêtable chez les partenaires (24 ans ou moins, contrat > 1 an)."
+                    if rows else "Crée d'abord un partenariat pour voir les jeunes prêtables.")
+            self.partners_loan_in_btn.setEnabled(bool(targets))
+            self._partners_dirty=False
+        except Exception as exc:
+            self.log_error("refresh_partnerships_tab",exc)
+
+    def create_club_partnership(self, partner_id, kind="sportif"):
+        try:
+            import partnerships
+            conn=db()
+            try:
+                partnerships.ensure_schema(conn)
+                ok,msg=partnerships.create_partnership(conn,partner_id,kind,self._current_date(conn))
+                if ok:
+                    add_news(conn,"Partenariat",msg); conn.commit()
+                else:
+                    conn.rollback()
+            finally:
+                conn.close()
+        except Exception as exc:
+            self.log_error("create_club_partnership",exc); return False
+        try: self.refresh_all()
+        except Exception: pass
+        try: self.refresh_partnerships_tab()
+        except Exception: pass
+        self.show_game_message("Partenariat",msg,"success" if ok else "warning")
+        return ok
+
+    def end_selected_partnership(self):
+        pid=self._selected_partner_id()
+        if not pid:
+            self.show_game_message("Partenariat","Sélectionne d'abord un club partenaire dans la liste.","info"); return False
+        try:
+            import partnerships
+            conn=db()
+            try:
+                partnerships.ensure_schema(conn)
+                ok,msg=partnerships.end_partnership(conn,pid)
+                if ok:
+                    add_news(conn,"Partenariat",msg); conn.commit()
+                else:
+                    conn.rollback()
+            finally:
+                conn.close()
+        except Exception as exc:
+            self.log_error("end_partnership",exc); return False
+        try: self.refresh_all()
+        except Exception: pass
+        try: self.refresh_partnerships_tab()
+        except Exception: pass
+        self.show_game_message("Partenariat",msg,"success" if ok else "warning")
+        return ok
+
+    def send_partner_aid(self, partner_id, amount):
+        try:
+            import partnerships
+            conn=db()
+            try:
+                partnerships.ensure_schema(conn)
+                ok,msg=partnerships.send_financial_aid(conn,partner_id,amount,self._current_date(conn))
+                if ok:
+                    add_news(conn,"Partenariat",msg); conn.commit()
+                else:
+                    conn.rollback()
+            finally:
+                conn.close()
+        except Exception as exc:
+            self.log_error("send_partner_aid",exc); return False
+        try: self.refresh_all()
+        except Exception: pass
+        try: self.refresh_partnerships_tab()
+        except Exception: pass
+        self.show_game_message("Partenariat",msg,"success" if ok else "warning")
+        return ok
+
+    def send_selected_partner_aid(self):
+        pid=self._selected_partner_id()
+        if not pid:
+            self.show_game_message("Partenariat","Sélectionne d'abord un club partenaire dans la liste.","info"); return False
+        try: amount=int(self.partners_aid_amount.currentData() or 25000)
+        except Exception: amount=25000
+        return self.send_partner_aid(pid,amount)
+
+    def request_selected_partner_loan(self):
+        if not hasattr(self,"partners_targets_table"): return False
+        row=self.partners_targets_table.currentRow()
+        if row<0:
+            self.show_game_message("Prêt partenaire","Sélectionne d'abord un jeune dans la liste des joueurs prêtables.","info"); return False
+        item=self.partners_targets_table.item(row,1)
+        try: pid=int(item.data(Qt.UserRole) or 0) if item else 0
+        except Exception: pid=0
+        if not pid: return False
+        ok=self.request_loan(pid)
+        if ok:
+            try: self.refresh_partnerships_tab()
+            except Exception: pass
+        return ok
+
+    def open_partnership_dialog(self):
+        """Dialogue de partenariat : courte liste de clubs pertinents
+        (gros ↔ petits selon le niveau du club), choix du type, aperçu de
+        l'aide annuelle fixe, validation en un clic."""
+        try:
+            import partnerships
+            from PySide6.QtWidgets import QListWidget as _QListWidget, QListWidgetItem as _QListWidgetItem
+            conn=db()
+            try:
+                partnerships.ensure_schema(conn)
+                active=int(conn.execute("SELECT COUNT(*) n FROM club_partnership").fetchone()["n"] or 0)
+                recos=partnerships.recommended_clubs(conn, limit=partnerships.RECOMMENDED_CLUBS_LIMIT)
+                me=conn.execute("SELECT division,reputation FROM club WHERE id=1").fetchone()
+                mdiv=int(me["division"] or 3) if me else 3
+                mrep=int(me["reputation"] or 20) if me else 20
+            finally:
+                conn.close()
+            if active>=partnerships.MAX_PARTNERS:
+                self.show_game_message("Partenariat",f"{partnerships.MAX_PARTNERS} partenariats maximum : mets fin à un partenariat avant d'en créer un autre.","info"); return False
+            if not recos:
+                self.show_game_message("Partenariat","Aucun club disponible pour un nouveau partenariat.","info"); return False
+            if mdiv>=4:
+                note_txt=(f"Ton club joue en Ligue {mdiv} : choisis un grand club qui peut t'aider "
+                          f"(aide annuelle fixe versée automatiquement chaque fin de saison) ou un club de ton niveau pour les prêts.")
+            elif mdiv<=2:
+                note_txt=(f"Ton club joue en Ligue {mdiv} : parraine un petit club "
+                          f"(tu lui verses une aide annuelle fixe chaque fin de saison) ou associe-toi à un club de ton niveau.")
+            else:
+                note_txt=("Choisis un grand club qui peut t'aider ou un petit club à parrainer : "
+                          "l'aide annuelle fixe est versée automatiquement chaque fin de saison par le plus grand club.")
+            dlg=QDialog(self); dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dlg.setWindowTitle("Nouveau partenariat")
+            dlg.setModal(True); dlg.setMinimumWidth(620)
+            lay=QVBoxLayout(dlg); lay.setContentsMargins(18,18,18,18); lay.setSpacing(9)
+            title=QLabel("NOUVEAU PARTENARIAT DE CLUB"); title.setStyleSheet("font-size:13pt;font-weight:1000;color:#f4f7fd;letter-spacing:.6px;")
+            note=QLabel(note_txt); note.setObjectName("Muted"); note.setWordWrap(True)
+            lay.addWidget(title); lay.addWidget(note)
+            form=QGridLayout(); form.setSpacing(8)
+            kind_combo=QComboBox()
+            for key in ("sportif","financier","complet"):
+                kind_combo.addItem(partnerships.PARTNER_KINDS[key]["label"], key)
+            form.addWidget(QLabel("TYPE"),0,0); form.addWidget(kind_combo,0,1)
+            lay.addLayout(form)
+            club_list=_QListWidget(); club_list.setObjectName("PartnerClubList")
+            club_list.setMinimumHeight(210); club_list.setSelectionMode(QAbstractItemView.SingleSelection)
+            lay.addWidget(club_list)
+            preview=QLabel(""); preview.setWordWrap(True); preview.setStyleSheet("color:#9ce6bf;font-weight:800;")
+            desc=QLabel(partnerships.PARTNER_KINDS["sportif"]["desc"]); desc.setWordWrap(True); desc.setObjectName("Muted")
+            lay.addWidget(preview); lay.addWidget(desc)
+            def _cur_club():
+                it=club_list.currentItem()
+                if it is None: return None
+                cid=int(it.data(Qt.UserRole) or 0)
+                return next((c for c in recos if int(c["id"])==cid),None)
+            def _aid_for(c):
+                try:
+                    return partnerships.annual_aid_preview(mdiv,mrep,int(c["division"] or 3),int(c["reputation"] or 20),str(kind_combo.currentData() or "sportif"))
+                except Exception:
+                    return 0,""
+            def _fill_list():
+                keep=club_list.currentRow() if club_list.currentItem() is not None else 0
+                club_list.clear()
+                for c in recos:
+                    aid,direction=_aid_for(c)
+                    if aid>0 and direction=="in":
+                        suffix=f"aide annuelle +{aid:,} €/an".replace(","," ")
+                    elif aid>0 and direction=="out":
+                        suffix=f"vous versez {aid:,} €/an".replace(","," ")
+                    else:
+                        suffix="pas d'aide annuelle"
+                    it=_QListWidgetItem(f"{c['name']}  •  Ligue {int(c['division'] or 0)}  •  réputation {int(c['reputation'] or 0)}  •  {suffix}")
+                    it.setData(Qt.UserRole,int(c["id"]))
+                    club_list.addItem(it)
+                if club_list.count():
+                    club_list.setCurrentRow(min(max(0,keep),club_list.count()-1))
+            def _refresh_preview():
+                c=_cur_club()
+                if c is None:
+                    preview.setText(""); return
+                aid,direction=_aid_for(c)
+                if aid>0 and direction=="in":
+                    preview.setText(f"Aide annuelle fixe : {aid:,} €/an versés par {c['name']} au club (automatique en fin de saison).".replace(","," "))
+                elif aid>0 and direction=="out":
+                    preview.setText(f"Aide annuelle fixe : le club versera {aid:,} €/an à {c['name']} (mécénat, automatique en fin de saison).".replace(","," "))
+                else:
+                    preview.setText("Pas d'aide annuelle automatique : clubs de même niveau — prêts facilités selon le type.")
+            def _kind_changed():
+                desc.setText(partnerships.PARTNER_KINDS.get(kind_combo.currentData(),{}).get("desc",""))
+                _fill_list(); _refresh_preview()
+            kind_combo.currentIndexChanged.connect(lambda *_: _kind_changed())
+            club_list.currentRowChanged.connect(lambda *_: _refresh_preview())
+            _fill_list(); _refresh_preview()
+            btns=QHBoxLayout(); btns.addStretch()
+            cancel=QPushButton("ANNULER"); cancel.clicked.connect(dlg.reject); btns.addWidget(cancel)
+            send=QPushButton("VALIDER LE PARTENARIAT"); send.setObjectName("Primary"); send.setDefault(True); btns.addWidget(send)
+            def _accept():
+                if _cur_club() is None:
+                    preview.setText("Sélectionne un club dans la liste."); return
+                dlg.accept()
+            send.clicked.connect(lambda *_: _accept())
+            club_list.itemDoubleClicked.connect(lambda *_: _accept())
+            lay.addLayout(btns)
+            if dlg.exec()!=QDialog.Accepted: return False
+            c=_cur_club()
+            if c is None: return False
+            return self.create_club_partnership(int(c["id"]), str(kind_combo.currentData() or "sportif"))
+        except Exception as exc:
+            self.log_error("open_partnership_dialog",exc); return False
 
     def _loan_club_played(self,conn,club_id,season,since=None):
         if since:
@@ -31769,10 +35163,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 played=int(in_played.get(int(p["id"]),0))
                 expected,ratio=self._loan_expected(p,played)
                 play_txt=(f"{since}/{played}" if has_start else f"{matches} m. saison")
+                _loan_opt=int(p["loan_option_price"] or 0) if "loan_option_price" in p.keys() else 0
+                _fin_txt=(f"Option {_loan_opt:,} €".replace(","," ") if _loan_opt>0 else "Fin de saison")
                 cells=[f"{p['first_name']} {p['last_name']}", p["position"], str(int(p["age"] or 0)),
                        p["club_name"], "", self._loan_evolution_text(dl,dp), play_txt,
                        f"{note(p):.1f}" if int(p["season_rating_count"] or 0) else "—",
-                       "Fin de saison"]
+                       _fin_txt]
                 for c,text in enumerate(cells):
                     item=QTableWidgetItem(text)
                     if c==0: item.setData(Qt.UserRole,int(p["id"]))
@@ -31787,6 +35183,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                                 if has_start else f"{matches} match(s) cette saison • club : {played} match(s)")
                         item.setToolTip(f"{_basis} • promesse {str(p['loan_promise'] or 'ROTATION').lower()} "
                                         f"(attendu ~{round(ratio*100)} %)")
+                    if c==8 and _loan_opt>0:
+                        item.setToolTip(f"Option d'achat : {_loan_opt:,} € — peut être levée depuis le bouton LEVER L'OPTION D'ACHAT.".replace(","," "))
                     self.loans_in_table.setItem(r,c,item)
             self.loans_in_table.setSortingEnabled(True)
 
@@ -31800,6 +35198,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     f"⚠ {under} prêt(s) sans temps de jeu — sélectionne le joueur puis METTRE FIN AU PRÊT.")
             self.loans_recall_btn.setEnabled(bool(out_rows)); self.loans_end_btn.setEnabled(bool(in_rows or out_rows))
             self.loans_profile_btn.setEnabled(bool(out_rows or in_rows))
+            try:
+                _has_option=any(int((p["loan_option_price"] if "loan_option_price" in p.keys() else 0) or 0)>0 for p in in_rows)
+                self.loans_option_btn.setEnabled(_has_option)
+                self.loans_option_btn.setToolTip("Lever l'option d'achat du prêt entrant sélectionné." if _has_option else "Aucun prêt entrant avec option d'achat.")
+            except Exception:
+                pass
             self._loans_dirty=False
         except Exception as exc:
             self.log_error("refresh_loans_tab",exc)
@@ -31826,6 +35230,86 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 bool(self._loan_row_pid(self.loans_out_table) or self._loan_row_pid(self.loans_in_table)))
         except Exception:
             pass
+
+    def exercise_loan_option(self,player_id):
+        """Lève l'option d'achat d'un joueur prêté au club (achat définitif)."""
+        conn=None
+        try:
+            conn=db()
+            p=conn.execute("""SELECT p.*,COALESCE(c.name,'club inconnu') club_name
+                              FROM player p LEFT JOIN club c ON c.id=p.loan_from_club
+                              WHERE p.id=? AND p.club_id=1""",(int(player_id),)).fetchone()
+            if not p:
+                conn.close(); self.show_game_message("Option d'achat","Ce joueur n'est plus dans l'effectif.","warning"); return False
+            parent=int(p["loan_from_club"] or 0); price=int(p["loan_option_price"] or 0) if "loan_option_price" in p.keys() else 0
+            if not parent or price<=0:
+                conn.close(); self.show_game_message("Option d'achat","Ce prêt ne comporte pas d'option d'achat chiffrée.","info"); return False
+            budget=int(conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"] or 0)
+            if budget<price:
+                conn.close()
+                self.show_game_message("Budget insuffisant",f"L'option d'achat coûte {price:,} € (budget : {budget:,} €).".replace(","," "),"warning")
+                return False
+            if not self.show_game_message("Lever l'option d'achat",
+                    f"Payer {price:,} € à {p['club_name']} pour recruter définitivement {p['first_name']} {p['last_name']} ?".replace(","," "),
+                    "warning",confirm=True,confirm_text="LEVER L'OPTION"):
+                conn.close(); return False
+            number=next_shirt_number(conn,1)
+            years=max(2,int(p["contract_years"] or 2))
+            conn.execute("UPDATE player SET club_id=1,is_free_agent=0,loan_from_club=0,loan_until_season=0,"
+                         "loan_promise='',loan_option_price=0,transfer_listed=0,shirt_number=?,contract_years=?,"
+                         "precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",
+                         (number,years,int(player_id)))
+            conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(price,))
+            conn.execute("UPDATE club SET budget=budget+? WHERE id=?",(price,parent))
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                         (f"Option d'achat {p['first_name']} {p['last_name']}",-price,career_timestamp(conn),"Transfert"))
+            record_player_history(conn,int(player_id),1,"transfer",f"Option d'achat levée — {p['club_name']}")
+            try: self.close_player_dossiers(conn,int(player_id),reason="Option d'achat levée")
+            except Exception: pass
+            add_news(conn,"Mercato",f"Option d'achat levée : {p['first_name']} {p['last_name']} est définitivement au club ({price:,} €).".replace(","," "))
+            conn.commit(); conn.close(); conn=None
+            self.refresh_all()
+            try: self.refresh_loans_tab()
+            except Exception: pass
+            self.show_game_message("Option levée",f"{p['first_name']} {p['last_name']} appartient désormais au club.","success")
+            return True
+        except Exception as exc:
+            self.log_error("exercise_loan_option",exc)
+            if conn is not None:
+                try: conn.close()
+                except Exception: pass
+            return False
+
+    def exercise_selected_loan_option(self):
+        pid=self._loan_row_pid(self.loans_in_table)
+        if not pid:
+            self.show_game_message("Option d'achat","Sélectionne un prêt entrant avec option d'achat.","info"); return False
+        return self.exercise_loan_option(pid)
+
+    def _request_loan_option_selected(self):
+        """Ouvre un petit dialogue pour demander un prêt avec option d'achat."""
+        pid=self.selected_market_player_id()
+        if not pid:
+            self.show_game_message("Prêt avec option","Sélectionne d'abord un joueur dans le marché.","info"); return False
+        conn=db()
+        target=conn.execute("SELECT p.*,COALESCE(c.name,'Joueur libre') club_name FROM player p LEFT JOIN club c ON c.id=p.club_id WHERE p.id=?",(int(pid),)).fetchone()
+        conn.close()
+        if not target or int(target["club_id"] or 0)==1 or int(target["is_free_agent"] or 0):
+            self.show_game_message("Prêt avec option","Ce joueur n'est pas éligible à un prêt avec option.","info"); return False
+        dlg=QDialog(self); dlg.setWindowTitle("Prêt avec option d'achat"); dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dlg.setFixedWidth(460)
+        lay=QVBoxLayout(dlg); lay.setContentsMargins(16,14,16,14); lay.setSpacing(10)
+        head=QLabel(f"PRÊT AVEC OPTION D'ACHAT — {target['first_name']} {target['last_name']}")
+        head.setStyleSheet("font-size:10.5pt;font-weight:900;color:#eaf2ff;"); head.setWordWrap(True); lay.addWidget(head)
+        default_price=max(500,int(target["market_value"] or 0)*1.2)
+        lay.addWidget(QLabel("Montant de l'option d'achat (payé pour le recruter définitivement)"))
+        spin=QSpinBox(); spin.setRange(500,99999999); spin.setSingleStep(5000); spin.setSuffix(" €"); spin.setValue(default_price); lay.addWidget(spin)
+        note=QLabel("Le prêt reste jusqu'à la fin de la saison : l'option pourra être levée depuis l'onglet PRÊTS.")
+        note.setObjectName("Muted"); note.setWordWrap(True); lay.addWidget(note)
+        row=QHBoxLayout(); row.addStretch()
+        cancel=QPushButton("ANNULER"); cancel.setAutoDefault(False); cancel.clicked.connect(dlg.reject); row.addWidget(cancel)
+        ok=QPushButton("ENVOYER LA DEMANDE"); ok.setObjectName("Primary"); ok.setDefault(True); ok.clicked.connect(dlg.accept); row.addWidget(ok); lay.addLayout(row)
+        if dlg.exec()!=QDialog.Accepted: return False
+        return self.request_loan(int(pid),option_price=int(spin.value()))
 
     def _open_loan_player(self,table,row):
         item=table.item(int(row),0)
@@ -31916,6 +35400,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             club_combo=QComboBox(); form.addWidget(club_combo,1,1)
             form.addWidget(QLabel("PROMESSE"),2,0)
             promise=QComboBox(); promise.addItems(["TITULAIRE","ROTATION"]); promise.setCurrentText("ROTATION"); form.addWidget(promise,2,1)
+            form.addWidget(QLabel("OPTION D'ACHAT (0 = aucune)"),3,0)
+            option_price_box=QSpinBox(); option_price_box.setRange(0,99999999); option_price_box.setSingleStep(5000); option_price_box.setSuffix(" €"); option_price_box.setValue(0)
+            option_price_box.setToolTip("Prix fixé dès le prêt pour un achat définitif du joueur par le club d'accueil.")
+            form.addWidget(option_price_box,3,1)
             lay.addLayout(form)
 
             detail=QLabel(""); detail.setWordWrap(True); detail.setStyleSheet("color:#9ce6bf;font-weight:800;")
@@ -31928,7 +35416,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 chosen=next((c for c in cands if c["id"]==int(club_combo.currentData() or 0)),None)
                 share="environ 85 % des matchs" if promise.currentText()=="TITULAIRE" else "environ 55 % des matchs"
                 if chosen:
-                    detail.setText(f"{chosen['name']} • Ligue {chosen['division']} • effectif {chosen['count']} • "
+                    partner_txt="  •  PARTENAIRE : accord prioritaire" if chosen.get("partner") else ""
+                    detail.setText(f"{chosen['name']} • Ligue {chosen['division']} • effectif {chosen['count']}{partner_txt} • "
                                    f"promesse {promise.currentText().lower()} : {share}. Réponse sous 1 à 3 jours.")
                 else:
                     detail.setText("Aucun club disponible pour ce profil : réessaie avec un autre jeune ou plus tard.")
@@ -31941,7 +35430,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 if not cands:
                     club_combo.addItem("Aucun club disponible",0)
                 for c in cands:
-                    club_combo.addItem(f"{c['name']} • Ligue {c['division']} • effectif {c['count']}",c["id"])
+                    _tag=" • PARTENAIRE" if c.get("partner") else ""
+                    club_combo.addItem(f"{c['name']} • Ligue {c['division']} • effectif {c['count']}{_tag}",c["id"])
                 club_combo.blockSignals(False)
                 refresh_detail()
 
@@ -31951,15 +35441,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             refresh_clubs()
 
             btns=QHBoxLayout(); btns.addStretch()
-            cancel=QPushButton("ANNULER"); cancel.clicked.connect(dlg.reject); btns.addWidget(cancel)
-            send=QPushButton("ENVOYER LA DEMANDE"); send.setObjectName("Primary"); send.clicked.connect(dlg.accept); btns.addWidget(send)
+            cancel=QPushButton("ANNULER"); cancel.setAutoDefault(False); cancel.clicked.connect(dlg.reject); btns.addWidget(cancel)
+            send=QPushButton("ENVOYER LA DEMANDE"); send.setObjectName("Primary"); send.setDefault(True); send.clicked.connect(dlg.accept); btns.addWidget(send)
             lay.addLayout(btns)
 
             if dlg.exec()!=QDialog.Accepted: return False
             pid=int(player_combo.currentData() or 0); did=int(club_combo.currentData() or 0)
             if not pid or not did:
                 self.show_game_message("Prêt impossible","Choisis un club d'accueil pour envoyer la demande.","warning"); return False
-            ok=request_loan_out(self,pid,did,promise.currentText())
+            ok=request_loan_out(self,pid,did,promise.currentText(),option_price=(option_price_box.value() or None))
             if ok: self.refresh_loans_tab()
             return ok
         except Exception as exc:
@@ -32231,6 +35721,108 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
+    def process_shortlist_alerts(self,conn,current_iso_date):
+        """Alertes de suivi shortlist : valeur ou connaissance qui évolue."""
+        try:
+            rows=conn.execute("""SELECT p.*,COALESCE(sr.knowledge,0) scout_knowledge,
+                                       s.added_value,s.added_knowledge
+                                FROM shortlist s
+                                JOIN player p ON p.id=s.player_id
+                                LEFT JOIN scout_report sr ON sr.player_id=p.id
+                                WHERE COALESCE(p.retired,0)=0 AND p.club_id<>1""").fetchall()
+        except sqlite3.Error:
+            return 0
+        created=0
+        for p in rows:
+            pid=int(p["id"]); name=f"{p['first_name']} {p['last_name']}"
+            new_value=int(p["market_value"] or 0)
+            knowledge=int(p["scout_knowledge"] or 0)
+            try:
+                key_v=f"shortlist_alert_value_{pid}"
+                key_k=f"shortlist_alert_knowledge_{pid}"
+                row_v=conn.execute("SELECT value FROM meta WHERE key=?",(key_v,)).fetchone()
+                row_k=conn.execute("SELECT value FROM meta WHERE key=?",(key_k,)).fetchone()
+                last_value=int(row_v["value"]) if row_v else int(p["added_value"] or 0)
+                last_knowledge=int(row_k["value"]) if row_k else int(p["added_knowledge"] or 0)
+            except Exception:
+                last_value=int(p["added_value"] or 0); last_knowledge=int(p["added_knowledge"] or 0)
+            lines=[]; action={"player_id":pid,"player_name":name}
+            if last_value>0 and new_value>0 and abs(new_value-last_value)>=max(3000,int(last_value*0.12)):
+                direction="up" if new_value>last_value else "down"
+                pct=int(round((new_value-last_value)/max(1,last_value)*100))
+                lines.append(f"Valeur {'en hausse' if direction=='up' else 'en baisse'} : {last_value:,} € → {new_value:,} € ({pct:+d} %).".replace(","," "))
+                action.update({"old_value":last_value,"new_value":new_value,"direction":direction,"kind":"value"})
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",(key_v,str(new_value)))
+            if knowledge-last_knowledge>=25:
+                lines.append(f"Connaissance du dossier : {last_knowledge} % → {knowledge} %.")
+                action.update({"old_knowledge":last_knowledge,"new_knowledge":knowledge,"kind":"knowledge"})
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",(key_k,str(knowledge)))
+            if not lines:
+                continue
+            body=f"Suivi de shortlist — {name} ({p['position']}, {p['age']} ans).\n" + "\n".join(lines)
+            title=f"Alerte shortlist • {name}"
+            conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) "
+                         "VALUES('shortlist_alert',?,?,?,?,'handled',?,0)",
+                         (title,body,str(current_iso_date),str(current_iso_date),json.dumps(action,ensure_ascii=False)))
+            add_news(conn,"Shortlist",body)
+            created+=1
+        return created
+
+    def shortlist_compare_html(self,rows=None):
+        """Tableau comparatif lisible des cibles épinglées (jusqu'à 6)."""
+        if rows is None:
+            rows=self.shortlist_rows()
+        rows=list(rows or [])[:6]
+        if not rows:
+            return ("<div style='font-family:Segoe UI;color:#9fb1c4;padding:18px'>"
+                    "Aucune cible épinglée : ajoute des joueurs à la shortlist pour les comparer.</div>")
+        pricing_season,pricing_keys=self.market_pricing_context()
+        head="<tr><th align='left' style='padding:6px 8px;color:#91a5bb;font-size:8pt'>CRITÈRE</th>"
+        for p in rows:
+            head+=f"<th align='left' style='padding:6px 8px;color:#eaf2ff;font-size:9pt'>{html.escape(p['first_name']+' '+p['last_name'])}</th>"
+        head+="</tr>"
+        def _val(p):
+            if int(p["is_free_agent"] or 0): return "Sans indemnité",0
+            if int(p["transfer_listed"] or 0):
+                ask=int(player_ask_price(p,season=pricing_season,key_player=int(p["id"]) in pricing_keys) or 0)
+                return f"Demandé {ask:,} €".replace(","," "),ask
+            return f"Valeur {int(p['market_value'] or 0):,} €".replace(","," "),int(p["market_value"] or 0)
+        rows_html=[]
+        def line(label, values):
+            cells="".join(f"<td style='padding:5px 8px;color:#d9e5f1;font-size:9pt'>{v}</td>" for v in values)
+            rows_html.append(f"<tr><td style='padding:5px 8px;color:#8195ad;font-size:8pt;font-weight:800'>{label}</td>{cells}</tr>")
+        line("CLUB",[html.escape(str(p["club_name"] or "—")) for p in rows])
+        line("POSTE / ÂGE",[f"{html.escape(str(p['position'] or '—'))} • {int(p['age'] or 0)} ans" for p in rows])
+        line("NIVEAU ESTIMÉ",[html.escape(scout_level_text(p,int(p["scout_knowledge"] or 0),float(p["scout_accuracy"] or 0.6) if "scout_accuracy" in p.keys() else 0.6)) for p in rows])
+        line("CONNAISSANCE",[f"{int(p['scout_knowledge'] or 0)} %" for p in rows])
+        line("VALEUR / PRIX",[html.escape(_val(p)[0]) for p in rows])
+        deltas=[]
+        for p in rows:
+            _v=_val(p)[1]; _added=int(p["added_value"] or 0)
+            if _added>0:
+                _d=_v-_added; deltas.append(("<span style='color:%s'>%s%s €</span>" % ("#66e5a8" if _d>=0 else "#ff8291","+" if _d>=0 else "",f"{_d:,.0f}".replace(","," "))))
+            else: deltas.append("—")
+        line("ÉCART VALEUR",deltas)
+        agents=[html.escape(self.agent_profile_for(p)["name"]) for p in rows]
+        line("AGENT",agents)
+        line("CONFIANCE AGENT",[f"{self.agent_relation(p['id'])}/100" for p in rows])
+        return ("<div style='font-family:Segoe UI;color:#d9e5f1'>"
+                "<div style='font-size:12pt;font-weight:800;color:#f3f8fd;margin-bottom:6px'>COMPARATIF DE LA SHORTLIST</div>"
+                "<table width='100%' cellspacing='0' cellpadding='0' style='background:#101c2c;border:1px solid #243850;border-radius:9px'>"
+                + head + "".join(rows_html) + "</table></div>")
+
+    def _build_shortlist_compare_dialog(self):
+        dlg=QDialog(self); dlg.setWindowTitle("Comparatif de la shortlist"); dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint)
+        dlg.setMinimumWidth(680); lay=QVBoxLayout(dlg); lay.setContentsMargins(16,14,16,14); lay.setSpacing(10)
+        view=QTextBrowser(); view.setOpenLinks(False); view.setMinimumHeight(260)
+        view.setStyleSheet("QTextBrowser{background:#0c1622;border:1px solid #22344a;border-radius:10px;padding:10px;}")
+        view.setHtml(self.shortlist_compare_html()); lay.addWidget(view,1)
+        row=QHBoxLayout(); row.addStretch(); close=QPushButton("FERMER"); close.setObjectName("Primary"); close.setDefault(True); close.clicked.connect(dlg.accept); row.addWidget(close); lay.addLayout(row)
+        return dlg
+
+    def open_shortlist_compare_dialog(self):
+        self._build_shortlist_compare_dialog().exec()
+
     def open_shortlist_row(self,row,column):
 
         item=self.shortlist_table.item(row,0) if row>=0 else None
@@ -32468,6 +36060,18 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
     def hire_scout_staff(self):
 
         current_level=int(getattr(self,"scout_level",0))
+        try:
+            _lc=db(); _lr=_lc.execute("SELECT value FROM meta WHERE key='scout_level'").fetchone()
+            if _lr is None:
+                _lr=_lc.execute("SELECT value FROM meta WHERE key='scout_staff_hired'").fetchone()
+                if _lr is not None and str(_lr["value"] or "")=="1":
+                    current_level=max(current_level,1)
+            elif str(_lr["value"] or "").strip().isdigit():
+                current_level=int(_lr["value"])
+            _lc.close()
+        except Exception:
+            pass
+        self.scout_level=current_level
 
         if current_level>=5:
 
@@ -32477,7 +36081,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         next_level=current_level+1; cost=costs[current_level]
 
-        conn=db(); budget=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"]
+        conn=db(); cost=self._staff_scaled_cost(conn,int(cost)); budget=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"]
 
         if budget<cost:
 
@@ -32511,7 +36115,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         today=self._current_date(conn); queue_manager_message(conn,"club_news","Recruteur recruté / formé",body,today,today,{},is_read=False)
 
-        conn.commit(); conn.close(); self.refresh_all(); self.show_game_message("Service amélioré",f"Scouting niveau {next_level} : capacité de {next_level} joueur(s) en parallèle.","success"); return True
+        conn.commit(); conn.close(); self.scout_level=next_level; self.refresh_all(); self.show_game_message("Service amélioré",f"Scouting niveau {next_level} : capacité de {next_level} joueur(s) en parallèle.","success"); return True
 
 
 
@@ -32715,6 +36319,44 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             self.market_selected_avatar.setPixmap(self.draw_player_avatar(target,54))
 
+            try:
+                _arel=self.agent_relation(int(target["id"]))
+                _agent_prof=self.agent_profile_for(target)
+                if hasattr(self,"market_agent_label"):
+                    self.market_agent_label.setText(agent_engine.profile_line(target,_arel))
+                    _exp=agent_engine.salary_expectation(target,max(250,int(target["salary"] or 0)*1.05),_arel)
+                    self.market_agent_label.setToolTip(f"{_agent_prof['style_line']} Exigence indicative : {format_euros(_exp)} / mois.")
+            except Exception:
+                if hasattr(self,"market_agent_label"):
+                    self.market_agent_label.setText("Agent : information indisponible")
+
+            try:
+                _is_free=bool(int(target["is_free_agent"] or 0))
+                if hasattr(self,"offer_options_frame"):
+                    self.offer_options_frame.setVisible(not _is_free)
+                if hasattr(self,"loan_option_btn"):
+                    _can_loan=(int(target["club_id"] or 0)!=1 and not _is_free
+                               and not int(target["loan_from_club"] or 0)
+                               and int(target["contract_years"] or 0)>1)
+                    self.loan_option_btn.setVisible(bool(_can_loan)); self.loan_option_btn.setEnabled(bool(_can_loan))
+                if hasattr(self,"offer_swap_combo") and not _is_free:
+                    _prev=int(self.offer_swap_combo.currentData() or 0)
+                    _c2=db()
+                    _mates=_c2.execute("""SELECT id,first_name,last_name,position,market_value FROM player
+                                          WHERE club_id=1 AND COALESCE(is_free_agent,0)=0
+                                            AND COALESCE(loan_from_club,0)=0 AND COALESCE(retired,0)=0
+                                          ORDER BY position,last_name""").fetchall()
+                    _c2.close()
+                    self.offer_swap_combo.blockSignals(True); self.offer_swap_combo.clear()
+                    self.offer_swap_combo.addItem("Aucun joueur en échange",0)
+                    for _m in _mates:
+                        self.offer_swap_combo.addItem(f"{_m['first_name']} {_m['last_name']} • {_m['position']} • {int(_m['market_value'] or 0):,} €".replace(","," "),int(_m["id"]))
+                    _idx=self.offer_swap_combo.findData(_prev)
+                    self.offer_swap_combo.setCurrentIndex(_idx if _idx>=0 else 0)
+                    self.offer_swap_combo.blockSignals(False)
+            except Exception:
+                pass
+
             if hasattr(self, "precontract_btn"):
                 try:
                     _can_pre=(int(target["club_id"] or 0)!=1
@@ -32734,7 +36376,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     self.offer_amount.setSuffix(" € / mois")
 
-                    self.offer_amount.setValue(free_agent_ask_salary(target, signing_club)[0])
+                    _free_ask=free_agent_ask_salary(target, signing_club)[0]
+                    try: _free_ask=agent_engine.salary_expectation(target,_free_ask,self.agent_relation(int(target["id"])))
+                    except Exception: pass
+                    self.offer_amount.setValue(_free_ask)
 
                     self.offer_years_frame.setVisible(True)
 
@@ -32825,8 +36470,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         years=self.offer_years_spin.value() if hasattr(self,"offer_years_spin") else 3
 
         player_salary=self.transfer_salary_spin.value() if self.transfer_salary_frame.isVisible() else None
+        try:
+            installments=int(self.offer_installments.currentData() or 1) if hasattr(self,"offer_installments") and self.offer_options_frame.isVisible() else 1
+            clause_pct=int(self.offer_clause_spin.value() or 0) if hasattr(self,"offer_clause_spin") and self.offer_options_frame.isVisible() else 0
+            swap_pid=int(self.offer_swap_combo.currentData() or 0) if hasattr(self,"offer_swap_combo") and self.offer_options_frame.isVisible() else 0
+        except Exception:
+            installments,clause_pct,swap_pid=1,0,0
 
-        self.submit_market_offer(player_id,self.offer_amount.value(),years,player_salary)
+        self.submit_market_offer(player_id,self.offer_amount.value(),years,player_salary,
+                                 installments=installments,clause_pct=clause_pct,swap_player_id=swap_pid)
 
 
 
@@ -32845,6 +36497,27 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         reopens=min([d for d in candidates if d>today] or [date(y+1,7,1)])
         return {"open":False,"label":"MERCATO FERMÉ","closes":None,"reopens":reopens}
 
+    def transfer_window_info(self,conn=None):
+        """État lisible de la fenêtre : phase, jours restants ou avant réouverture."""
+        win=self.transfer_window_state(conn)
+        try:
+            today=parse_iso(self._current_date(conn)) if conn is not None else parse_iso(self._career_day())
+        except Exception:
+            today=date.today()
+        if win["open"]:
+            days_left=max(0,(win["closes"]-today).days)
+            phase="DERNIÈRE LIGNE DROITE" if days_left<=3 else "FENÊTRE OUVERTE"
+            text=f"{win['label']}  •  ferme le {fmt_date_fr(win['closes'].isoformat())} (J-{days_left})"
+            info={"open":True,"phase":phase,"days_left":days_left,"days_to_reopen":0}
+        else:
+            days_to=max(0,(win["reopens"]-today).days)
+            phase="HORS FENÊTRE"
+            text=f"MERCATO FERMÉ  •  ouverture le {fmt_date_fr(win['reopens'].isoformat())} (J-{days_to})"
+            info={"open":False,"phase":phase,"days_left":0,"days_to_reopen":days_to}
+        info.update(win)
+        info.update({"today":today,"text":text})
+        return info
+
     def transfer_effective_date(self,conn,days=2):
         """Date du changement de club : immédiate dans la fenêtre, sinon ouverture."""
         win=self.transfer_window_state(conn)
@@ -32854,7 +36527,138 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             return today+timedelta(days=max(0,int(days)))
         return win["reopens"]
 
-    def submit_market_offer(self,player_id,amount,years=3,player_salary=None):
+    def agent_profile_for(self,player):
+        return agent_engine.agent_for(player)
+
+    def agent_relation(self,player_id,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            return agent_engine.get_relation(conn,int(player_id))
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    def adjust_agent_relation(self,player_id,delta,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            value=agent_engine.adjust_relation(conn,int(player_id),int(delta or 0))
+            if own: conn.commit()
+            return value
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    @staticmethod
+    def first_transfer_installment(fee,installments):
+        n=max(1,min(3,int(installments or 1)))
+        fee=max(0,int(fee or 0))
+        return fee if n<=1 else fee//n
+
+    def schedule_transfer_installments(self,conn,player_id,seller_id,fee,installments,start_date):
+        """Programme les échéances restantes d'un transfert (hors 1re part)."""
+        n=max(1,min(3,int(installments or 1)))
+        fee=max(0,int(fee or 0))
+        if n<=1 or fee<=0: return []
+        first=fee//n
+        remaining=fee-first
+        try: base_date=parse_iso(str(start_date))
+        except Exception: base_date=self._current_date(conn) and parse_iso(self._current_date(conn))
+        label_row=conn.execute("SELECT first_name,last_name FROM player WHERE id=?",(int(player_id),)).fetchone()
+        pname=f"{label_row['first_name']} {label_row['last_name']}" if label_row else f"Joueur #{int(player_id)}"
+        created=[]
+        for index in range(1,n):
+            amount=remaining if index==n-1 else remaining//(n-index)
+            remaining-=amount
+            due=(base_date+timedelta(days=30*index)).isoformat()
+            conn.execute("""INSERT INTO transfer_installment(player_id,seller_club_id,buyer_club_id,amount,due_date,label,created_at,paid)
+                            VALUES(?,?,?,?,?,?,?,0)""",
+                         (int(player_id),int(seller_id or 0),1,int(amount),due,
+                          f"Échéance transfert — {pname}",str(start_date)))
+            created.append({"amount":int(amount),"due_date":due})
+        return created
+
+    def process_transfer_installments(self,conn,current_iso_date):
+        """Paie les échéances de transfert arrivées à terme (budget + journal)."""
+        try:
+            rows=conn.execute("SELECT * FROM transfer_installment WHERE paid=0 AND due_date<=? ORDER BY due_date,id",
+                              (str(current_iso_date),)).fetchall()
+        except sqlite3.Error:
+            return 0
+        paid=0
+        for row in rows:
+            amount=int(row["amount"] or 0)
+            if amount<=0:
+                conn.execute("UPDATE transfer_installment SET paid=1,paid_date=? WHERE id=?",(str(current_iso_date),int(row["id"])))
+                continue
+            seller=int(row["seller_club_id"] or 0); buyer=int(row["buyer_club_id"] or 1)
+            conn.execute("UPDATE club SET budget=budget-? WHERE id=?",(amount,buyer))
+            if seller:
+                conn.execute("UPDATE club SET budget=budget+? WHERE id=?",(amount,seller))
+            label=str(row["label"] or "Échéance de transfert")
+            if buyer==1:
+                conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                             (label,-amount,career_timestamp(conn),"Transfert"))
+            if seller==1:
+                conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                             (label,amount,career_timestamp(conn),"Transfert"))
+            conn.execute("UPDATE transfer_installment SET paid=1,paid_date=? WHERE id=?",
+                         (str(current_iso_date),int(row["id"])))
+            add_news(conn,"Mercato",f"{label} : {amount:,} € réglés.".replace(","," "))
+            paid+=1
+        return paid
+
+    def _apply_negotiated_clause(self,conn,player_id,fee):
+        """Verse la clause de revente négociée lors d'un achat antérieur."""
+        try:
+            pid=int(player_id or 0); fee=int(fee or 0)
+            if pid<=0 or fee<=0: return 0
+            key=f"transfer_clause_{pid}"
+            row=conn.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+            if not row: return 0
+            clause=json.loads(row["value"] or "{}")
+            pct=max(0,min(50,int(clause.get("pct") or 0)))
+            club_id=int(clause.get("club_id") or 0)
+            amount=int(round(fee*pct/100.0))
+            if pct<=0 or club_id<=0 or club_id==1 or amount<=0:
+                conn.execute("DELETE FROM meta WHERE key=?",(key,))
+                return 0
+            conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(amount,))
+            conn.execute("UPDATE club SET budget=budget+? WHERE id=?",(amount,club_id))
+            pname=str(clause.get("player_name") or f"Joueur #{pid}")
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                         (f"Clause de revente négociée — {pname}",-amount,career_timestamp(conn),"Transfert"))
+            conn.execute("DELETE FROM meta WHERE key=?",(key,))
+            add_news(conn,"Mercato",f"Clause de revente : {amount:,} € reversés au club vendeur d'origine pour {pname} ({pct} %).".replace(","," "))
+            return amount
+        except Exception as exc:
+            self.log_error("negotiated_clause",exc)
+            return 0
+
+    def market_rival_clubs(self,player_id,conn=None,min_budget=0):
+        """Clubs IA crédibles pour concurrencer une offre sur ce joueur."""
+        own=conn is None
+        if own: conn=db()
+        try:
+            player=conn.execute("SELECT id,club_id,market_value FROM player WHERE id=?",(int(player_id),)).fetchone()
+            if not player: return []
+            threshold=max(int(min_budget or 0),int(player["market_value"] or 0))
+            rows=conn.execute("""SELECT id,name,budget,reputation FROM club
+                                 WHERE id<>1 AND id<>? AND budget>=?
+                                 ORDER BY reputation DESC, budget DESC LIMIT 6""",
+                              (int(player["club_id"] or 0),threshold)).fetchall()
+            return list(rows)
+        except Exception:
+            return []
+        finally:
+            if own:
+                try: conn.close()
+                except Exception: pass
+
+    def submit_market_offer(self,player_id,amount,years=3,player_salary=None,installments=1,clause_pct=0,swap_player_id=0):
 
         try:
 
@@ -32890,6 +36694,19 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             if int(player["loan_from_club"] or 0):
 
                 conn.close(); self.show_game_message("Joueur prêté","Ce joueur est sous contrat ailleurs et prêté : attends son retour avant de négocier.","info"); return False
+
+            installments=max(1,min(3,int(installments or 1)))
+            clause_pct=max(0,min(25,int(clause_pct or 0)))
+            swap_pid=int(swap_player_id or 0)
+            swap_player=None
+            if swap_pid and not int(player["is_free_agent"] or 0):
+                swap_player=conn.execute("""SELECT * FROM player WHERE id=? AND club_id=1
+                                            AND COALESCE(is_free_agent,0)=0 AND COALESCE(loan_from_club,0)=0
+                                            AND COALESCE(retired,0)=0""",(swap_pid,)).fetchone()
+                if swap_player is None:
+                    conn.close(); self.show_game_message("Échange impossible","Le joueur proposé en échange n'est plus disponible dans ton effectif.","warning"); return False
+            else:
+                swap_pid=0
 
             from wage_budget import can_add_player
 
@@ -32953,11 +36770,24 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 offer_salary=round_money(max(500,int(player_salary if player_salary is not None else player["salary"]*1.05)))
 
-                payload={"player_id":player_id,"player_name":player_name,"club_id":player["club_id"],"club_name":player["club_name"],"bid":bid,"seller_ask":ask,"offer_salary":offer_salary,"offer_years":max(1,min(5,int(years or 3))),"round":0}
+                _opts=[]
+                if installments>1: _opts.append(f"paiement en {installments} échéances")
+                if clause_pct>0: _opts.append(f"clause de revente {clause_pct} %")
+                if swap_player is not None: _opts.append(f"échange avec {swap_player['first_name']} {swap_player['last_name']}")
+                _rivals=self.market_rival_clubs(player_id,conn,min_budget=int(ask))
+                _rival_ids=[int(r["id"]) for r in _rivals]
+                payload={"player_id":player_id,"player_name":player_name,"club_id":player["club_id"],"club_name":player["club_name"],"bid":bid,"seller_ask":ask,"offer_salary":offer_salary,"offer_years":max(1,min(5,int(years or 3))),"round":0,
+                         "installments":installments,"clause_pct":clause_pct,
+                         "rival_ids":_rival_ids,"rival_interest":len(_rival_ids)}
+                if swap_player is not None:
+                    payload.update({"swap_player_id":swap_pid,
+                                    "swap_player_name":f"{swap_player['first_name']} {swap_player['last_name']}",
+                                    "swap_value":int(int(swap_player["market_value"] or 0)*0.90)})
 
                 difficulty=" • joueur déjà sur le marché : négociation facilitée" if player["transfer_listed"] else " • joueur sous contrat : indemnité renforcée"
-
-                body=f"Offre de {bid:,} € + {offer_salary:,} € / mois transmise à {player['club_name']} pour {player_name}{difficulty}. Réponse attendue le {fmt_date_fr(due)}.".replace(","," ")
+                _opt_txt=(" Options : " + ", ".join(_opts) + ".") if _opts else ""
+                _riv_txt=(f" • {len(_rival_ids)} club(s) suivent aussi le dossier" if _rival_ids else "")
+                body=f"Offre de {bid:,} € + {offer_salary:,} € / mois transmise à {player['club_name']} pour {player_name}{difficulty}{_riv_txt}.{_opt_txt} Réponse attendue le {fmt_date_fr(due)}.".replace(","," ")
 
                 queue_manager_message(conn,"market_offer","Offre de transfert envoyée",body,current_date,due,payload,is_read=True)
 
@@ -33375,13 +37205,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             best_own = conn.execute("SELECT * FROM player WHERE club_id=1 ORDER BY market_value DESC, technique DESC LIMIT 1").fetchone()
 
-            _win=self.transfer_window_state(conn)
+            _win=self.transfer_window_info(conn)
             if hasattr(self,"market_window_label"):
+                self.market_window_label.setText(_win["text"])
                 if _win["open"]:
-                    self.market_window_label.setText(f"{_win['label']}  •  ferme le {fmt_date_fr(_win['closes'].isoformat())}")
-                    self.market_window_label.setStyleSheet("font-size:8pt;font-weight:900;color:#7de0aa;")
+                    self.market_window_label.setStyleSheet(
+                        "font-size:8pt;font-weight:900;color:%s;" % ("#ffbd70" if int(_win.get("days_left") or 0)<=3 else "#7de0aa"))
                 else:
-                    self.market_window_label.setText(f"MERCATO FERMÉ  •  accords possibles  •  changements le {fmt_date_fr(_win['reopens'].isoformat())}")
                     self.market_window_label.setStyleSheet("font-size:8pt;font-weight:900;color:#d8bc8a;")
 
             conn.close()
@@ -33625,7 +37455,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                            7: (lvl if knowledge>=75 else int(str(scout_level_text(p,knowledge,accuracy)).split("-")[0].replace("≈","")) if knowledge>=25 else None),
 
-                           8: (potential if reveal_potential else None),
+                           8: None,
 
                            9: rating20(p["condition"]) if reveal_stats else None, 10: int(p["contract_years"]),
 
@@ -33644,30 +37474,25 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 it = SortableTableWidgetItem(str(v))
 
-                if c in (7, 8):
-                    if c == 7:
-                        if reveal_stats:
-                            stars_now=star_value(lvl); unknown_now=False; uncertain_now=False
-                            tip_now=f"Niveau actuel ({int(round(lvl))}/20)"
-                        else:
-                            band_now=scout_star_band(p,knowledge,accuracy,"level",getattr(self,"scout_level",0),int(p["scout_reports"] or 0))
-                            stars_now=(band_now["mid"] if band_now else 0.0)
-                            unknown_now=(band_now is None)
-                            uncertain_now=(bool(band_now) and not band_now["exact"])
-                            tip_now=("Niveau estimé par le recruteur" if band_now else "Niveau non évalué : envoie les scouts")
+                if c == 7:
+                    if reveal_stats:
+                        stars_now=star_value(lvl); unknown_now=False; uncertain_now=False
+                        tip_now=f"Niveau actuel ({int(round(lvl))}/20)"
                     else:
-                        if reveal_potential:
-                            stars_now=star_value(potential); unknown_now=False; uncertain_now=False
-                            tip_now=f"Potentiel ({int(round(potential))}/20)"
-                        else:
-                            band_now=scout_star_band(p,knowledge,accuracy,"potential",getattr(self,"scout_level",0),int(p["scout_reports"] or 0))
-                            stars_now=(band_now["mid"] if band_now else 0.0)
-                            unknown_now=(band_now is None)
-                            uncertain_now=(bool(band_now) and not band_now["exact"])
-                            tip_now=("Potentiel estimé par le recruteur" if band_now else "Potentiel non évalué")
+                        band_now=scout_star_band(p,knowledge,accuracy,"level",getattr(self,"scout_level",0),int(p["scout_reports"] or 0))
+                        stars_now=(band_now["mid"] if band_now else 0.0)
+                        unknown_now=(band_now is None)
+                        uncertain_now=(bool(band_now) and not band_now["exact"])
+                        tip_now=("Niveau estimé par le recruteur" if band_now else "Niveau non évalué : envoie les scouts")
                     it.setText("")
-                    it.setIcon(QIcon(star_pixmap(stars_now,11,"#66e5a8" if (c==7 and reveal_stats and lvl>=15) or (c==8 and reveal_potential and potential>=15) else "#ffd166","#35425c",unknown_now,uncertain_now)))
+                    it.setIcon(QIcon(star_pixmap(stars_now,11,"#66e5a8" if reveal_stats and lvl>=15 else "#ffd166","#35425c",unknown_now,uncertain_now)))
                     it.setToolTip(tip_now)
+                elif c == 8:
+                    # POTENTIEL MASQUÉ hors effectif : jamais de chiffre ni d'étoile
+                    # pour les joueurs des autres clubs.
+                    it.setText("—")
+                    it.setIcon(QIcon())
+                    it.setToolTip("Potentiel masqué : visible uniquement pour les joueurs de votre effectif.")
 
                 if c in sort_values and sort_values[c] is not None:
 
@@ -33693,23 +37518,27 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     it.setForeground(QColor("#c89aff") if p["is_free_agent"] else QColor("#ffd36b") if p["transfer_listed"] else QColor("#77839c") if knowledge < 25 else QColor("#ff8296") if int(p["injury_days"] or 0) > 0 else QColor("#66dda9"))
 
-                elif c in (7, 8):
+                elif c == 7:
 
-                    if (c == 7 and knowledge>=75) or (c == 8 and reveal_potential):
+                    if knowledge>=75:
 
-                        score = lvl if c == 7 else potential
+                        score = lvl
 
-                        it.setForeground(QColor("#66e5a8") if score >= 15 else QColor("#ffc969" if c == 7 else "#c89aff"))
+                        it.setForeground(QColor("#66e5a8") if score >= 15 else QColor("#ffc969"))
 
                         if score >= 15: it.setFont(QFont("Segoe UI", 9, QFont.Bold))
 
-                    elif c==7 and knowledge>=25 or c==8 and knowledge>=75:
+                    elif knowledge>=25:
 
                         it.setForeground(QColor("#9aa8c4")); it.setToolTip("Fourchette du rapport : une mission approfondie affine l'estimation.")
 
                     else:
 
                         it.setForeground(QColor("#6a7690")); it.setToolTip("Non évalué : lance une(s) mission(s) de scouting.")
+
+                elif c == 8:
+
+                    it.setForeground(QColor("#5f7088"))
 
                 elif c == 9:
 
@@ -33818,6 +37647,18 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             else:
 
                 self._loans_dirty=True
+        # ONGLET PARTENARIATS : doctrine de visibilité identique.
+        if getattr(self,"mercato_tabs",None) is not None and hasattr(self,"partners_table"):
+
+            if self.mercato_tabs.currentIndex()==6:
+
+                try: self.refresh_partnerships_tab()
+
+                except Exception as exc: self.log_error("refresh_partnerships_tab",exc)
+
+            else:
+
+                self._partners_dirty=True
 
 
 
@@ -35144,7 +38985,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 except ValueError: notified={}
             done={int(x) for x in (notified.get(str(season)) or [])}
             if str(season) in notified: return  # une seule vague de messages SECRET par saison
-            today=self._career_day() if hasattr(self,"_career_day") else ""
+            today=""
+            try:
+                _rowd=conn.execute('SELECT "current_date" AS d FROM career WHERE id=1').fetchone()
+                today=str(_rowd["d"] or "") if _rowd is not None else ""
+            except Exception:
+                today=""
+            if not today and hasattr(self,"_career_day"):
+                today=self._career_day()
             for off in offers:
                 club_id=int(off.get("club_id") or 0)
                 if not club_id or club_id in done: continue
@@ -35924,10 +39772,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     f"{expiring} contrat(s) à 1 an ou moins, dont {youth_expiring} jeune(s) U21 à prolonger.\n"
                     f"Utilise le filtre « Jeunes à prolonger » dans la barre de recherche.")
 
-                if hasattr(self,"roster_role_labels"):
-
-                    for role,label in self.roster_role_labels.items(): label.setText(f"{role.upper()}  {sum(1 for p in players if p['position']==role)}")
-
+                if hasattr(self, "roster_role_labels"):
+                    self._update_roster_role_chips(players)
             self.roster_count_label.setText(f"{len(filtered_players)} JOUEUR(S)")
 
             self.roster_table.setSortingEnabled(False)
@@ -35937,6 +39783,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.roster_table.setRowCount(len(filtered_players))
 
             self._roster_rows = []
+            roster_row_h = self._roster_table_row_height()
 
             roster_season, roster_keys = self.market_pricing_context()
             loan_club_names={}
@@ -36060,11 +39907,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     item.setData(Qt.UserRole+1,sort_values[c])
 
-                    if c in (12, 13):
-                        _stars_now=star_value(level if c==12 else potential)
-                        item.setText("")
-                        item.setIcon(QIcon(star_pixmap(_stars_now,10,"#66e5a8" if (level if c==12 else potential)>=15 else "#ffd166","#35425c")))
-
+                    if c == 12:
+                        item.setText(str(int(level)))
                     item.setTextAlignment(Qt.AlignVCenter | (Qt.AlignLeft if c == 2 else Qt.AlignCenter))
 
                     # NOMS PLUS PETITS (retour « nom encore trop grand ») : la
@@ -36077,7 +39921,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     if c == 2:
 
-                        item.setIcon(QIcon(self.draw_player_avatar(p, 26)))
+                        item.setIcon(QIcon(self.draw_player_avatar(p, self._roster_avatar_size())))
 
                         item.setData(Qt.UserRole, p["id"])
 
@@ -36145,17 +39989,19 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                         if level>=15: item.setFont(QFont("Segoe UI",9,QFont.Bold))
 
-                        item.setToolTip("Niveau et potentiel affichés en étoiles")
+                        item.setToolTip(f"Niveau actuel : {level}/20")
 
                     elif c == 13:
 
-                        # ÉTOILES POTENTIEL (retour « manque l'etoile du potentiel »).
+                        # POTENTIEL : étoiles seules, sans chiffres (équipe du club).
 
-                        item.setForeground(QColor("#66e5a8") if potential>=15 else QColor("#d8e968") if potential>=12 else QColor("#aebbd0"))
+                        item.setText(stars_compact(star_value(potential)))
+
+                        item.setForeground(QColor("#d9b46a") if potential>=15 else QColor("#d8e968") if potential>=12 else QColor("#aebbd0"))
 
                         if potential>=15: item.setFont(QFont("Segoe UI",9,QFont.Bold))
 
-                        item.setToolTip("Potentiel estimé affiché en étoiles — plafond atteignable avec du travail.")
+                        item.setToolTip("Potentiel affiché en étoiles — plafond atteignable avec du travail.")
 
                     elif c == 14:
 
@@ -36216,7 +40062,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     self.roster_table.setItem(r,c,item)
 
-                self.roster_table.setRowHeight(r,42)
+                self.roster_table.setRowHeight(r,roster_row_h)
 
             self.roster_table.setUpdatesEnabled(True)
             self.roster_table.blockSignals(False)
@@ -36226,6 +40072,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             # de chaque colonne, puis l'espace restant réparti au prorata.
             try: self._fit_roster_columns()
             except Exception: pass
+
+            if getattr(self, "_roster_view_mode", "table") == "cards":
+                try:
+                    self._render_roster_cards(list(filtered_players))
+                except Exception as exc:
+                    self.log_error("roster_cards_render", exc)
 
             available=[p for p in players if p["injury_matches"]<=0 and int(p["injury_days"] or 0)<=0 and p["suspension_matches"]<=0]
 
@@ -36238,6 +40090,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 self.player_name.setText("AUCUN JOUEUR TROUVÉ")
 
                 self.player_meta.setText("Modifie les filtres pour afficher l'effectif.")
+
+                try: self.player_stars.set_stars(0); self.player_potential_stars.set_stars(0)
+                except Exception: pass
 
             selected_by_zone = {name: zone.player_id for name,zone in getattr(self,"pitch_zones",{}).items()}
 
@@ -36868,6 +40723,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 try: self.refresh_loans_tab()
 
                 except Exception as exc: self.log_error("refresh_loans_tab",exc)
+            if (hasattr(self,"partners_table") and getattr(self,"mercato_tabs",None) is not None
+                    and self.mercato_tabs.currentIndex()==6):
+                try: self.refresh_partnerships_tab()
+                except Exception as exc: self.log_error("refresh_partnerships_tab",exc)
 
 
 
@@ -36948,7 +40807,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     self.dashboard_match_pill.setVisible(True)
                     self.dashboard_match_pill.setText(f"{venue}  •  " + ("AUJOURD'HUI" if days_to_match<=0 else f"J−{days_to_match}"))
 
-                self.side_opponent_name.setText(f"{venue} · {next_tag}\n{opponent_name}")
+                self.side_opponent_name.setText(opponent_name or "Adversaire")
+                if hasattr(self,"side_opponent_meta"):
+                    self.side_opponent_meta.setText(f"{venue}  •  {next_tag}")
 
             else:
 
@@ -36966,11 +40827,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 if hasattr(self,"calendar_kpi_next"): self.calendar_kpi_next.setText("FIN DE SAISON")
 
-                self.side_opponent_name.setText("Prochain match : aucun")
+                self.side_opponent_name.setText("Aucun match au calendrier")
+                if hasattr(self,"side_opponent_meta"):
+                    self.side_opponent_meta.setText("SAISON TERMINÉE")
 
                 if hasattr(self,"match_video_report"): self.match_video_report.setVisible(False)
 
-                self.match_countdown_text.setText("FIN DE SAISON — aucune autre rencontre")
+                self.match_countdown_text.setText("Reprise la saison prochaine")
 
 
 
@@ -37030,7 +40893,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.play_matchday_btn.setEnabled(can_open_match_center)
 
-                self.play_matchday_btn.setText("⚽ Voir le match en direct" if active_match else f"⚽ Ouvrir le match J{next_fx['matchday']}" if can_play else "⚽ Aucun match aujourd'hui")
+                self.play_matchday_btn.setText("VOIR LE MATCH EN DIRECT" if active_match else f"OUVRIR LE MATCH  •  J{next_fx['matchday']}" if can_play else "AUCUN MATCH AUJOURD'HUI")
 
             if hasattr(self, "dashboard_open_match_btn"):
 
@@ -37279,23 +41142,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def apply_tactical_preset(self,key):
 
-        presets={
+        preset=TACTICAL_PRESETS.get(key)
 
-            "equilibre":("Équilibré · contrôle",{"formation":"3-1 · Pivot","mentality":"Équilibrée","tempo":"Normal","press_intensity":"Médian","block_height":"Médian","attack_width":"Équilibré","attack_focus":"Équilibré","rotation_style":"Équilibrées","goalkeeper_distribution":"Équilibrée"}),
+        if not preset: return
 
-            "possession":("Possession · mouvement et largeur",{"formation":"4-0 · Mouvement","mentality":"Équilibrée","tempo":"Patient","press_intensity":"Médian","block_height":"Médian","attack_width":"Large","attack_focus":"Ailes","rotation_style":"Équilibrées","goalkeeper_distribution":"Courte"}),
-
-            "contre":("Contre · bloc compact et sortie rapide",{"formation":"2-2 · Largeur","mentality":"Prudente","tempo":"Rapide","press_intensity":"Bas","block_height":"Bas","attack_width":"Étroit","attack_focus":"Pivot","rotation_style":"Équilibrées","goalkeeper_distribution":"Directe"}),
-
-            "pressing":("Pressing haut · récupération agressive",{"formation":"3-1 · Pivot","mentality":"Pressing haut","tempo":"Rapide","press_intensity":"Haut","block_height":"Haut","attack_width":"Large","attack_focus":"Ailes","rotation_style":"Agressives","goalkeeper_distribution":"Rapide"}),
-
-            "powerplay":("Powerplay · gardien volant, risque maximal",{"formation":"Gardien volant · Risqué","mentality":"Offensive","tempo":"Rapide","press_intensity":"Haut","block_height":"Haut","attack_width":"Large","attack_focus":"Axe central","rotation_style":"Agressives","goalkeeper_distribution":"Directe"}),
-
-        }
-
-        if key not in presets: return
-
-        description,values=presets[key]
+        description=preset["title"]; values=preset["values"]
 
         self._applying_tactic_preset=True
 
@@ -37313,6 +41164,373 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self.tactic_feedback.setText(f"PRÉRÉGLAGE APPLIQUÉ  •  {description}. Tu peux ensuite l'affiner.")
 
+    # ------------------------------------------------------------------ plan de match
+    def get_match_plan_config(self, conn=None):
+        """Configuration persistée du plan de match (méta JSON)."""
+        own = False
+        c = conn
+        try:
+            if c is None:
+                c = db(); own = True
+            row = c.execute("SELECT value FROM meta WHERE key='match_plan_config'").fetchone()
+            return normalize_match_plan_config(row["value"] if row else {})
+        except Exception:
+            return normalize_match_plan_config({})
+        finally:
+            if own and c is not None:
+                try: c.close()
+                except Exception: pass
+
+    def save_match_plan_config(self, config):
+        cfg = normalize_match_plan_config(config)
+        c = None
+        try:
+            c = db()
+            c.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT)")
+            c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('match_plan_config',?)",
+                      (json.dumps(cfg, ensure_ascii=False),))
+            c.commit()
+        except Exception as exc:
+            self.log_error("save_match_plan_config", exc)
+        finally:
+            if c is not None:
+                try: c.close()
+                except Exception: pass
+        try: self.refresh_match_plan_summary()
+        except Exception: pass
+        return cfg
+
+    def _current_tactics_preset_key(self):
+        try:
+            for key, preset in TACTICAL_PRESETS.items():
+                if all(getattr(self, attr).currentText() == val for attr, val in preset["values"].items()):
+                    return key
+        except Exception:
+            pass
+        return None
+
+    def match_plan_summary_text(self, config=None, preset_key=None):
+        """Résumé compact du plan : départ + règles automatiques."""
+        cfg = normalize_match_plan_config(config if config is not None else self.get_match_plan_config())
+        key = preset_key
+        if key not in TACTICAL_PRESETS:
+            key = getattr(self, "active_tactic_preset", None)
+        if key not in TACTICAL_PRESETS:
+            key = self._current_tactics_preset_key()
+        start = TACTICAL_PRESETS[key]["label"] if key in TACTICAL_PRESETS else "Personnalisé"
+        if cfg.get("auto"):
+            rules = []
+            for scen in ("reaction", "protect", "final_push"):
+                val = cfg.get(scen)
+                if val != "none" and val in COACH_INSTRUCTIONS:
+                    rules.append(f"{MATCH_PLAN_SCENARIO_LABELS[scen]} → {COACH_INSTRUCTIONS[val]['name']}")
+            auto_txt = ("AUTO : " + " · ".join(rules)) if rules else "AUTO : aucun ajustement choisi"
+        else:
+            auto_txt = "ajustements auto désactivés"
+        return f"Plan de départ : {start}  •  {auto_txt}"
+
+    def opponent_match_plan_report(self, fx=None):
+        """Analyse de l'adversaire et plan conseillé pour le prochain match."""
+        conn = None
+        try:
+            conn = db()
+            fixture = fx if fx is not None else self._next_fixture_for_user(conn)
+            plan = self.get_match_plan_config(conn)
+            if not fixture:
+                info = recommended_plan_for_style("equilibre")
+                info.update({
+                    "available": False, "opponent": "", "opponent_id": 0, "is_home": True,
+                    "formation": "3-1", "pressing": "Médian", "tempo": "Normal",
+                    "form": "—", "star": "", "reputation": 0, "our_reputation": 0,
+                    "level": 0.0, "plan": plan,
+                    "summary_line": "Aucun match programmé — prépare ton plan par défaut.",
+                })
+                return info
+            is_home = int(fixture["home_club_id"]) == 1
+            opp_id = int(fixture["away_club_id"] if is_home else fixture["home_club_id"])
+            opp_name = str(fixture["away_name"] if is_home else fixture["home_name"])
+            opp = conn.execute("SELECT id,name,division,reputation FROM club WHERE id=?", (opp_id,)).fetchone()
+            division = int((opp["division"] if opp else 3) or 3)
+            reputation = int((opp["reputation"] if opp else 30) or 30)
+            me = conn.execute("SELECT reputation,season FROM club WHERE id=1").fetchone()
+            our_rep = int((me["reputation"] if me else 30) or 30)
+            season = int((me["season"] if me else 1) or 1)
+            style_info = self.opponent_tactical_identity(opp_id, division, reputation) or {}
+            style = str(style_info.get("style") or "equilibre")
+            rec = recommended_plan_for_style(style)
+            form_rows = conn.execute(
+                "SELECT home_club_id,away_club_id,home_goals,away_goals FROM fixture "
+                "WHERE played=1 AND season=? AND COALESCE(fixture_type,'championship')='championship' "
+                "AND (home_club_id=? OR away_club_id=?) ORDER BY fixture_date DESC LIMIT 5",
+                (season, opp_id, opp_id)).fetchall()
+            form = []
+            for row in reversed(form_rows):
+                home = int(row["home_club_id"]) == opp_id
+                ours = int((row["home_goals"] if home else row["away_goals"]) or 0)
+                theirs = int((row["away_goals"] if home else row["home_goals"]) or 0)
+                form.append("V" if ours > theirs else "N" if ours == theirs else "D")
+            star_row = conn.execute(
+                "SELECT first_name,last_name FROM player WHERE club_id=? AND COALESCE(retired,0)=0 "
+                "AND COALESCE(is_free_agent,0)=0 ORDER BY market_value DESC LIMIT 1", (opp_id,)).fetchone()
+            star = f"{star_row['first_name']} {star_row['last_name']}".strip() if star_row else ""
+            opp_players = conn.execute(
+                "SELECT * FROM player WHERE club_id=? AND COALESCE(is_free_agent,0)=0 "
+                "AND COALESCE(retired,0)=0", (opp_id,)).fetchall()
+            level = (sum(player_level_from_row(p) for p in opp_players) / len(opp_players)
+                     if opp_players else 0.0)
+            rec.update({
+                "available": True,
+                "opponent": opp_name, "opponent_id": opp_id, "is_home": is_home,
+                "fx_id": int(fixture["id"]) if "id" in fixture.keys() else 0,
+                "fixture_date": str(fixture["fixture_date"] or ""),
+                "fixture_type": str(fixture["fixture_type"] if "fixture_type" in fixture.keys() else "championship"),
+                "matchday": int(fixture["matchday"] if "matchday" in fixture.keys() else 0),
+                "formation": str(style_info.get("formation") or "3-1"),
+                "pressing": str(style_info.get("pressing") or "Médian"),
+                "tempo": str(style_info.get("tempo") or "Normal"),
+                "form": " ".join(form) if form else "—",
+                "star": star, "reputation": reputation, "our_reputation": our_rep,
+                "level": round(float(level), 1), "plan": plan,
+            })
+            rec["summary_line"] = (
+                f"Plan conseillé : {rec['recommended_label']} contre {opp_name} ({rec['style_label']})")
+            return rec
+        except Exception as exc:
+            self.log_error("match_plan_report", exc)
+            info = recommended_plan_for_style("equilibre")
+            info.update({"available": False, "opponent": "", "opponent_id": 0, "is_home": True,
+                         "formation": "3-1", "pressing": "Médian", "tempo": "Normal",
+                         "form": "—", "star": "", "reputation": 0, "our_reputation": 0,
+                         "level": 0.0, "plan": normalize_match_plan_config({}),
+                         "summary_line": "Analyse adversaire indisponible — prépare ton plan par défaut."})
+            return info
+        finally:
+            if conn is not None:
+                try: conn.close()
+                except Exception: pass
+
+    def refresh_match_plan_summary(self):
+        btn = getattr(self, "match_plan_btn", None)
+        if btn is None:
+            return
+        try:
+            cfg = self.get_match_plan_config()
+            btn.setText("PLAN DE MATCH  •  AUTO" if cfg.get("auto") else "PLAN DE MATCH")
+            tip = self.match_plan_summary_text(cfg)
+            try:
+                rep = self.opponent_match_plan_report()
+                if rep.get("available"):
+                    tip = rep["summary_line"] + "\n" + tip
+            except Exception:
+                pass
+            btn.setToolTip("PLAN DE MATCH — " + tip + "\nOuvrir : analyse adversaire, plan conseillé et ajustements automatiques.")
+        except Exception:
+            pass
+
+    def _read_match_plan_dialog(self, dlg):
+        cfg = {"auto": bool(getattr(dlg, "plan_auto_check", None) is not None
+                            and dlg.plan_auto_check.isChecked())}
+        for scen, combo in (getattr(dlg, "plan_scenario_combos", {}) or {}).items():
+            cfg[scen] = combo.currentData() or "none"
+        return normalize_match_plan_config(cfg)
+
+    def _build_match_plan_dialog(self, fx=None):
+        """Dialogue de plan de match : analyse adverse, plan conseillé, règles auto."""
+        report = self.opponent_match_plan_report(fx)
+        cfg = report.get("plan") or self.get_match_plan_config()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Plan de match")
+        dlg.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
+        dlg.setMinimumWidth(720)
+        dlg.resize(840, 690)
+        dlg.setStyleSheet("QDialog{background:#080f18;}")
+        root = QVBoxLayout(dlg); root.setContentsMargins(16, 14, 16, 14); root.setSpacing(9)
+
+        head = QFrame(); head.setObjectName("MatchPlanHeader")
+        head.setStyleSheet("QFrame#MatchPlanHeader{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,"
+                           "stop:0 #111c2a,stop:1 #0d1622);border:1px solid #2b3d55;border-radius:13px;}")
+        hl = QHBoxLayout(head); hl.setContentsMargins(14, 10, 14, 10); hl.setSpacing(10)
+        ico = QLabel(); ico.setFixedSize(38, 38); ico.setAlignment(Qt.AlignCenter)
+        try: ico.setPixmap(self._make_icon(2, 22, "#d6b45d"))
+        except Exception: pass
+        ico.setStyleSheet("background:#1a2740;border:1px solid #3a4d6e;border-radius:10px;")
+        hl.addWidget(ico)
+        htxt = QVBoxLayout(); htxt.setSpacing(1)
+        title = QLabel("PLAN DE MATCH"); title.setStyleSheet("font-size:12.5pt;font-weight:1000;letter-spacing:.5px;color:#eef4fb;")
+        if report.get("available"):
+            date_txt = fmt_date_fr(report.get("fixture_date", "")) if report.get("fixture_date") else "—"
+            where = "Domicile" if report.get("is_home") else "Extérieur"
+            sub_txt = f"{where}  •  {report.get('opponent', 'Adversaire')}  •  {date_txt}"
+        else:
+            sub_txt = "Aucun match programmé — plan par défaut pour les prochaines rencontres."
+        sub = QLabel(sub_txt); sub.setStyleSheet("font-size:7.8pt;color:#93a7bb;"); sub.setWordWrap(True)
+        htxt.addWidget(title); htxt.addWidget(sub); hl.addLayout(htxt, 1)
+        root.addWidget(head)
+
+        analysis = QFrame(); analysis.setObjectName("Panel")
+        al = QVBoxLayout(analysis); al.setContentsMargins(11, 8, 11, 8); al.setSpacing(4)
+        if report.get("available"):
+            opp_detail = (f"<b style='color:#8fd3ff'>{html.escape(report.get('opponent', ''))}</b>"
+                          f"  •  {html.escape(report.get('style_label', 'Jeu équilibré'))}"
+                          f"  •  système {html.escape(str(report.get('formation', '—')))}"
+                          f"  •  pressing {html.escape(str(report.get('pressing', '—')).lower())}"
+                          f"  •  tempo {html.escape(str(report.get('tempo', '—')).lower())}")
+            extra = (f"Forme récente : <b>{html.escape(report.get('form', '—'))}</b>"
+                     f"  •  Niveau estimé : <b>{report.get('level', 0):.1f}/20</b>")
+            if report.get("star"):
+                extra += f"  •  Arme principale : <b>{html.escape(str(report['star']))}</b>"
+            advice = "".join(f"<li>{html.escape(str(a))}</li>" for a in (report.get("advice") or ()))
+            body_txt = (f"{opp_detail}<br>{extra}<br>"
+                        f"<b style='color:#d6b45d'>PLAN CONSEILLÉ : {html.escape(report.get('recommended_title', 'Équilibré'))}</b> — "
+                        f"{html.escape(report.get('summary', ''))}"
+                        + (f"<ul style='margin-left:16px;'>{advice}</ul>" if advice else ""))
+        else:
+            body_txt = ("Aucune rencontre programmée : choisis un plan de départ et des ajustements "
+                        "automatiques par défaut, ils s'appliqueront au prochain match.")
+        analysis_lbl = QLabel(body_txt); analysis_lbl.setTextFormat(Qt.RichText); analysis_lbl.setWordWrap(True)
+        analysis_lbl.setStyleSheet("font-size:8.2pt;color:#cbd9ea;line-height:1.35;")
+        al.addWidget(analysis_lbl)
+        root.addWidget(analysis)
+
+        # Plan de départ + application du conseil
+        start_row = QHBoxLayout(); start_row.setSpacing(7)
+        start_cap = QLabel("PLAN DE DÉPART"); start_cap.setStyleSheet("font-size:7pt;font-weight:900;color:#8fa4bf;letter-spacing:.8px;")
+        start_row.addWidget(start_cap)
+        start_combo = QComboBox(); start_combo.setMinimumHeight(29); start_combo.setMinimumWidth(250)
+        for key, preset in TACTICAL_PRESETS.items():
+            start_combo.addItem(f"{preset['label']} — {preset['title']}", key)
+        cur_key = self._current_tactics_preset_key()
+        if cur_key is None:
+            start_combo.addItem("Plan personnalisé (actuel)", "custom")
+            cur_key = "custom"
+        idx = start_combo.findData(cur_key)
+        start_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        start_row.addWidget(start_combo, 1)
+        rec_key = report.get("recommended_preset") or "equilibre"
+        rec_label = TACTICAL_PRESETS.get(rec_key, TACTICAL_PRESETS["equilibre"])["label"]
+        rec_btn = QPushButton(f"APPLIQUER LE CONSEIL : {rec_label.upper()}")
+        rec_btn.setObjectName("TileButton"); rec_btn.setMinimumHeight(29)
+        rec_btn.setToolTip("Applique immédiatement le plan conseillé sur la page Tactiques.")
+        start_row.addWidget(rec_btn)
+        root.addLayout(start_row)
+        start_status = QLabel(""); start_status.setStyleSheet("font-size:7.4pt;color:#8de5b9;")
+        root.addWidget(start_status)
+
+        # Ajustements automatiques
+        auto_box = QFrame(); auto_box.setObjectName("Panel")
+        ab = QVBoxLayout(auto_box); ab.setContentsMargins(11, 8, 11, 8); ab.setSpacing(5)
+        auto_check = QCheckBox("ACTIVER LES AJUSTEMENTS AUTOMATIQUES EN DIRECT")
+        auto_check.setChecked(bool(cfg.get("auto", False)))
+        auto_check.setToolTip("Quand activé, le plan applique la consigne choisie dès que le scénario se présente (une fois par scénario et par match, sans écraser une consigne manuelle en cours).")
+        ab.addWidget(auto_check)
+        scen_hints = {
+            "reaction": "Dès qu'on est mené (2 buts d'écart, ou après la 25e minute).",
+            "protect": "En tête au score (2 buts d'avance, ou après la 30e minute).",
+            "final_push": "6 dernières minutes avec un score serré (égalité ou retard d'un but).",
+        }
+        scen_combos = {}
+        scen_grid = QGridLayout(); scen_grid.setHorizontalSpacing(9); scen_grid.setVerticalSpacing(4)
+        for row_idx, scen in enumerate(("reaction", "protect", "final_push")):
+            cap = QLabel(MATCH_PLAN_SCENARIO_LABELS[scen].upper())
+            cap.setStyleSheet("font-size:7pt;font-weight:900;color:#8fa4bf;letter-spacing:.5px;")
+            combo = QComboBox(); combo.setMinimumHeight(28)
+            for val, label in MATCH_PLAN_OPTIONS:
+                combo.addItem(label, val)
+            hit = combo.findData(cfg.get(scen, MATCH_PLAN_DEFAULT[scen]))
+            combo.setCurrentIndex(hit if hit >= 0 else 0)
+            hint = QLabel(scen_hints[scen]); hint.setStyleSheet("font-size:7pt;color:#7f93ad;"); hint.setWordWrap(True)
+            scen_grid.addWidget(cap, row_idx * 2, 0)
+            scen_grid.addWidget(combo, row_idx * 2, 1)
+            scen_grid.addWidget(hint, row_idx * 2 + 1, 0, 1, 2)
+            scen_combos[scen] = combo
+        scen_grid.setColumnStretch(1, 1)
+        ab.addLayout(scen_grid)
+        root.addWidget(auto_box)
+
+        preview = QLabel(""); preview.setWordWrap(True)
+        preview.setStyleSheet("background:#0d1725;border:1px solid #1f2f47;border-left:3px solid #d6b45d;border-radius:7px;padding:5px 9px;color:#dce8f8;font-size:8pt;font-weight:600;")
+        root.addWidget(preview)
+        note = QLabel("Les ajustements automatiques utilisent les consignes du direct (5 min), une seule fois par scénario et par match, et n'écrasent jamais une consigne manuelle en cours.")
+        note.setWordWrap(True); note.setStyleSheet("font-size:7pt;color:#7f93ad;")
+        root.addWidget(note)
+        root.addStretch(1)
+
+        def _preview_values():
+            local = {"auto": auto_check.isChecked()}
+            for sc, cb in scen_combos.items():
+                local[sc] = cb.currentData() or "none"
+            key = start_combo.currentData()
+            preset_key = key if key in TACTICAL_PRESETS else None
+            preview.setText(self.match_plan_summary_text(local, preset_key=preset_key))
+
+        def _apply_recommended():
+            try:
+                self.apply_tactical_preset(rec_key)
+                hit_i = start_combo.findData(rec_key)
+                if hit_i >= 0:
+                    start_combo.blockSignals(True); start_combo.setCurrentIndex(hit_i); start_combo.blockSignals(False)
+                start_status.setText(f"Plan conseillé appliqué : {TACTICAL_PRESETS[rec_key]['title']}.")
+                _preview_values()
+            except Exception as exc:
+                self.log_error("match_plan_apply_recommended", exc)
+
+        rec_btn.clicked.connect(lambda checked=False: _apply_recommended())
+        auto_check.toggled.connect(lambda *_: _preview_values())
+        start_combo.currentIndexChanged.connect(lambda *_: _preview_values())
+        for cb in scen_combos.values():
+            cb.currentIndexChanged.connect(lambda *_: _preview_values())
+        _preview_values()
+
+        foot = QHBoxLayout(); foot.setSpacing(8)
+        foot_note = QLabel("Enregistré dans la carrière • Échap pour fermer")
+        foot_note.setStyleSheet("font-size:7pt;color:#7f93ad;")
+        foot.addWidget(foot_note); foot.addStretch(1)
+        cancel = QPushButton("ANNULER"); cancel.clicked.connect(dlg.reject)
+        save = QPushButton("ENREGISTRER LE PLAN"); save.setObjectName("Primary"); save.setMinimumHeight(32); save.setMinimumWidth(160)
+        save.setDefault(True); save.clicked.connect(dlg.accept)
+        foot.addWidget(cancel); foot.addWidget(save)
+        root.addLayout(foot)
+
+        dlg.plan_report = report
+        dlg.plan_start_combo = start_combo
+        dlg.plan_recommended_btn = rec_btn
+        dlg.plan_auto_check = auto_check
+        dlg.plan_scenario_combos = scen_combos
+        dlg.plan_summary_preview = preview
+        return dlg
+
+    def _save_match_plan_from_dialog(self, dlg):
+        try:
+            start_key = dlg.plan_start_combo.currentData()
+            if start_key in TACTICAL_PRESETS:
+                self.apply_tactical_preset(start_key)
+        except Exception:
+            pass
+        cfg = self._read_match_plan_dialog(dlg)
+        saved = self.save_match_plan_config(cfg)
+        try:
+            self.tactic_feedback.setText(f"PLAN DE MATCH ENREGISTRÉ  •  {self.match_plan_summary_text(saved)}.")
+        except Exception:
+            pass
+        return saved
+
+    def open_match_plan_dialog(self, fx=None):
+        try:
+            dlg = self._build_match_plan_dialog(fx)
+            if dlg is None:
+                return False
+            try:
+                if dlg.exec() == QDialog.Accepted:
+                    self._save_match_plan_from_dialog(dlg)
+                    return True
+                return False
+            finally:
+                try: dlg.deleteLater()
+                except Exception: pass
+        except Exception as exc:
+            self.log_error("open_match_plan_dialog", exc)
+            return False
+
 
 
     def clear_tactical_preset_selection(self,*_):
@@ -37327,6 +41545,33 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
+    def _tactics_2d_payload(self):
+        """Traduit les réglages de la page Tactiques vers le vocabulaire du
+        moteur et du terrain 2D/3D (futsal) : largeur « Étroit » -> « Étroite »,
+        « Axe central » -> « Axe », mentalité texte -> 0/1/2 (Prudente/Équilibrée/Offensive)."""
+        try:
+            width={"Étroit":"Étroite","Étroite":"Étroite","Large":"Large"}.get(
+                str(self.attack_width.currentText()),"Normale")
+            focus={"Axe central":"Axe","Axe":"Axe","Ailes":"Ailes","Pivot":"Pivot"}.get(
+                str(self.attack_focus.currentText()),"Équilibré")
+            mentality={"Prudente":0,"Équilibrée":1,"Offensive":2,"Pressing haut":2}.get(
+                str(self.mentality.currentText()),1)
+            try: pressing=int(self.press_intensity.currentIndex())
+            except Exception: pressing=1
+            return {"pressing":max(0,min(2,pressing)),
+                    "mentality":mentality,
+                    "preset":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
+                    "formation":str(self.formation.currentText()).split("—")[0].strip(),
+                    "style":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
+                    "block":str(self.block_height.currentText()),
+                    "width":width,
+                    "focus":focus,
+                    "tempo":str(self.tempo.currentText())}
+        except Exception:
+            return {"pressing":1,"mentality":1,"preset":"equilibre","formation":"3-1",
+                    "style":"equilibre","block":"Médian","width":"Normale",
+                    "focus":"Équilibré","tempo":"Normal"}
+
     def update_tactical_summary(self):
 
         if not hasattr(self,"tactic_fit_label"):
@@ -37339,7 +41584,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         fit="Très bonne" if formation.startswith(("3-1","2-2")) else "Bonne" if formation.startswith(("4-0","1-2")) else "À surveiller"
 
-        risk="Élevé" if mentality in ("Offensive","Pressing haut") or pressing=="Haut" or formation.startswith("Gardien") else "Modéré" if tempo=="Rapide" else "Faible"
+        risk="Élevé" if mentality=="Offensive" or pressing=="Haut" or formation.startswith("Gardien") else "Modéré" if tempo=="Rapide" else "Faible"
 
         control="Fort" if mentality=="Équilibrée" and tempo!="Rapide" and block!="Haut" else "Équilibré" if block=="Médian" else "Fragile"
 
@@ -37542,7 +41787,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self.persist_tactics_settings()
 
-        self.tactic_feedback.setText(f"{target.player_label} placé en {target.zone_name}. Composition enregistrée.")
+        self.tactic_feedback.setText(f"{target.player_label} placé : {target.position_label}. Composition enregistrée.")
 
 
 
@@ -37740,53 +41985,35 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
     def auto_pick_lineup(self):
-
+        """Compose le cinq selon le système courant et les rôles futsal :
+        gardien, fixos, alae, pivot/universel — le meilleur profil pour chaque
+        zone (note sur 20, forme puis endurance)."""
         conn = db()
-
         rows = conn.execute("""SELECT * FROM player WHERE club_id=1 AND COALESCE(is_free_agent,0)=0 AND injury_matches<=0 AND injury_days<=0 AND suspension_matches<=0
-
                               ORDER BY condition DESC, stamina DESC, technique DESC""").fetchall()
-
         conn.close()
-
         if len(rows)<5:
-
             self.tactic_feedback.setText("Il faut cinq joueurs valides pour composer le cinq."); return
-
         gks=sorted((p for p in rows if p["position"]=="Gardien"),key=lambda p:(p["goalkeeper"],p["condition"]),reverse=True)
-
-        keeper=gks[0] if gks else rows[0]
-
-        outfield=[p for p in rows if p["id"]!=keeper["id"]]
-
-        defenders=sorted(outfield,key=lambda p:(p["defense"]+p["stamina"],p["condition"]),reverse=True)
-
-        def_left,def_right=defenders[:2]
-
-        used={keeper["id"],def_left["id"],def_right["id"]}
-
-        remaining=[p for p in outfield if p["id"] not in used]
-
-        winger=max(remaining,key=lambda p:(p["technique"]+p["passing"],p["condition"]))
-
-        remaining.remove(winger)
-
-        pivot=max(remaining,key=lambda p:(p["finishing"]+p["technique"],p["condition"]))
-
-        picks={"Gardien":keeper,"Défenseur G":def_left,"Défenseur D":def_right,"Ailier":winger,"Pivot":pivot}
-
+        keeper=gks[0] if gks else max(rows,key=lambda p:(int(p["goalkeeper"] or 0),int(p["condition"] or 0)))
+        picks={"Gardien":keeper}
+        assigned={keeper["id"]}
+        zones=[(name,zone) for name,zone in self.pitch_zones.items() if name!="Gardien"]
+        order={"Pivot":0,"Fixo":1,"Ala":2,"Universel":3,"Gardien":4}
+        zones.sort(key=lambda item: order.get(str(item[1].rating_role or ""),5))
+        pool=[p for p in rows if p["id"] not in assigned]
+        for name,zone in zones:
+            if not pool: break
+            role=zone.rating_role or zone.zone_name
+            best=max(pool,key=lambda p:(self.tactical_player_rating(p,role),int(p["condition"] or 0),int(p["stamina"] or 0)))
+            picks[name]=best; assigned.add(best["id"]); pool.remove(best)
         for name,zone in self.pitch_zones.items():
-
-            p=picks[name]; self.set_tactical_zone_player(zone,p)
-
+            if name in picks: self.set_tactical_zone_player(zone,picks[name])
         self.refresh_all(); self.persist_tactics_settings()
-
-        self.tactic_feedback.setText("Cinq auto-composé : gardien, deux défenseurs, ailier et pivot. Ajuste les postes par glisser-déposer.")
-
-
+        shape=" · ".join(zone.position_label for zone in self.pitch_zones.values())
+        self.tactic_feedback.setText(f"Cinq auto-composé pour le système ({shape}). Ajuste les rôles par glisser-déposer.")
 
     def reset_drag_lineup(self):
-
         for z in self.pitch_zones.values():
 
             z.reset_zone()
@@ -38066,6 +42293,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             att*=1.0+max(-0.08,min(0.08,mom*0.004))
             talk=state.get("talk_mods") or {}
             att*=float(talk.get("attack",1) or 1); def_*=float(talk.get("defense",1) or 1)
+            if int(state.get("coach_shout_remaining",0) or 0)>0:
+                _sh=next((x for x in TOUCHLINE_SHOUTS if x["key"]==state.get("coach_shout")),None)
+                if _sh is not None:
+                    att*=float(_sh.get("attack",1) or 1); def_*=float(_sh.get("defense",1) or 1)
+                    fin*=float(_sh.get("finishing",1) or 1); pas*=float(_sh.get("passing",1) or 1)
             clamp=lambda v: max(0.82,min(1.18,v))
             return clamp(att),clamp(def_),clamp(fin),clamp(pas)
         except Exception as exc:
@@ -38372,9 +42604,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.apply_daily_background_events(conn, cd.isoformat())
 
+                self.process_transfer_installments(conn,cd.isoformat())
+
+                self.process_shortlist_alerts(conn,cd.isoformat())
+
                 self.auto_delegate_training(conn,cd.isoformat())
                 self.auto_delegate_ticket_price(conn,cd.isoformat())
+                self.apply_dynamic_ticket_price(conn,cd.isoformat())
                 self.auto_delegate_scouting(conn,cd.isoformat())
+                self.process_delegation_weekly_report(conn,cd.isoformat())
 
                 self.apply_training_schedule(conn,cd.isoformat())
 
@@ -38707,7 +42945,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                             add_news(conn, "Anniversaire", message)
 
-                            conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) VALUES('club_news',?,?,?,?, 'ready','{}',0)",
+                            conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) VALUES('club_news',?,?,?,?, 'handled','{}',0)",
 
                                          ("Anniversaire joueur", f"{p['first_name']} {p['last_name']} fête ses {new_age} ans.", current_iso_date, current_iso_date))
 
@@ -38737,7 +42975,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             # sont preleves chaque mois depuis la reforme de la paie).
 
-            amount=4000+6500*max(1,7-division)
+            amount=league_tv_amount(division)
 
             conn.execute("UPDATE club SET budget=budget+? WHERE id=1",(amount,))
 
@@ -38782,13 +43020,29 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 youth=int(conn.execute("SELECT youth_level FROM facility WHERE id=1").fetchone()["youth_level"] or 1)
             except Exception:
                 youth=1
-            academy=0.55+0.06*max(1,min(8,youth))     # 0.61 … 1.03
+            academy=0.58+0.045*max(1,min(8,youth))    # 0.63 … 0.94 (rendements décroissants)
             trained=set()
             for r in conn.execute("""SELECT DISTINCT player_id FROM player_training_log
                                      WHERE created_at>=?""",((today-timedelta(days=21)).isoformat(),)).fetchall():
                 trained.add(int(r["player_id"]))
             rows=conn.execute("""SELECT p.*,c.division club_division FROM player p JOIN club c ON c.id=p.club_id
                                  WHERE p.is_free_agent=0""").fetchall()
+            _youth_plans={}
+            _youth_tutors={}
+            _senior_tutors=set()
+            try:
+                for _r in conn.execute("SELECT key,value FROM meta WHERE key LIKE 'youth_plan_%'").fetchall():
+                    try: _youth_plans[int(str(_r["key"]).rsplit("_",1)[-1])]=academy_plus.normalize_plan(_r["value"])
+                    except Exception: pass
+                for _r in conn.execute("SELECT key,value FROM meta WHERE key LIKE 'youth_tutor_%'").fetchall():
+                    try: _youth_tutors[int(str(_r["key"]).rsplit("_",1)[-1])]=int(_r["value"] or 0)
+                    except Exception: pass
+                _senior_tutors={int(r["id"]) for r in conn.execute("""SELECT id FROM player
+                                     WHERE club_id=1 AND COALESCE(is_free_agent,0)=0
+                                       AND COALESCE(retired,0)=0 AND age>=?""",
+                                     (academy_plus.TUTOR_MIN_AGE,)).fetchall()}
+            except Exception:
+                pass
             attr_by_pos={
                 "Gardien":(("goalkeeper",.50),("positioning",.20),("passing",.15),("technique",.10),("stamina",.05)),
                 "Défenseur":(("defense",.42),("positioning",.20),("stamina",.16),("passing",.12),("technique",.10)),
@@ -38812,17 +43066,29 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 # JEUNES DU CLUB (-18 ans) : le centre de formation amplifie la
                 # progression au-delà de l'entraînement collectif.
                 if own and age<18:
-                    academy_factor*=1.0+0.10*max(0,youth-1)
-                # Calibration : un jeune à fort potentiel gagne ~1 note /20
-                # toutes les 6 à 8 semaines ; un senior ~+0.7/saison.
+                    academy_factor*=1.0+0.055*max(0,youth-1)
+                # Calibration : la progression reste visible mais n'est plus
+                # linéaire ; un superclub garde un avantage mesuré, pas un tapis roulant.
                 gain=0.95*age_growth*room_factor*play_factor*train_factor*morale_factor*academy_factor
+                try:
+                    gain*=random.uniform(0.82,1.18)
+                except Exception:
+                    pass
                 if own and age<=21:
                     try:
                         mentor=conn.execute("SELECT 1 FROM player WHERE club_id=1 AND age>=30 AND (technique+passing+defense+finishing)/4>=65 LIMIT 1").fetchone()
                         if mentor: gain*=1.06
                     except Exception:
                         pass
-                if age<=20 and room>=4: gain*=1.30
+                if age<=20 and room>=4: gain*=1.20
+                _yplan="equilibre"
+                if own and age<=21:
+                    _yplan=_youth_plans.get(pid,"equilibre")
+                    if _yplan!="equilibre":
+                        gain*=1.0+academy_plus.plan_growth_bonus(_yplan)
+                    _ytutor=_youth_tutors.get(pid,0)
+                    if _ytutor and _ytutor!=pid and _ytutor in _senior_tutors:
+                        gain*=1.0+academy_plus.tutor_growth_bonus(True)
                 if age_growth<=0: gain=0.0
                 prog=conn.execute("SELECT points,regress FROM player_dev_progress WHERE player_id=?",(pid,)).fetchone()
                 pts=float(prog["points"] or 0) if prog else 0.0
@@ -38835,6 +43101,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     if _pfocus not in [a for a,_w in attr_plan]:
                         attr_plan=attr_plan+((_pfocus,.55),)
                     gain*=1.04
+                if own and age<=21 and _yplan!="equilibre":
+                    attr_plan=academy_plus.apply_plan_to_weights(attr_plan,_yplan)
                 cap=potential*5
                 applied=[]
                 while pts>=1.0:
@@ -38886,9 +43154,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         """Effets quotidiens vérifiables du staff :
 
-        - ADJOINT : récupération supplémentaire (+1 forme par niveau et par jour) ;
-        - RESPONSABLE MARKETING : réputation +1 (et +1 tous les 2 niveaux) le lundi ;
-        - DIRECTEUR SPORTIF : connaissance de la shortlist +2 par niveau le lundi."""
+        - ADJOINT : récupération supplémentaire (+2 formes au niveau 1, +1 par niveau) ;
+        - RESPONSABLE MARKETING : réputation +1 à +4 le lundi selon le niveau ;
+        - DIRECTEUR SPORTIF : connaissance de la shortlist +4 points (+2 par niveau) le lundi."""
 
         try:
 
@@ -38897,7 +43165,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             if adjoint and adjoint["value"]=="1":
 
                 _adj_lv=self.staff_level(conn,"adjoint_hired")
-                conn.execute("UPDATE player SET condition=MIN(100, condition+?) WHERE club_id=1 AND condition<100",(_adj_lv,))
+                conn.execute("UPDATE player SET condition=MIN(100, condition+?) WHERE club_id=1 AND condition<100",(_adj_lv+1,))
 
             if parse_iso(str(current_iso_date)).weekday()==0:
 
@@ -38906,7 +43174,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 if mkt and mkt["value"]=="1":
 
                     _mkt_lv=self.staff_level(conn,"marketing_hired")
-                    _mkt_gain=1+(_mkt_lv-1)//2
+                    _mkt_gain=min(4,1+(2*_mkt_lv)//3)
                     conn.execute("UPDATE club SET reputation=MIN(100,reputation+?) WHERE id=1",(_mkt_gain,))
 
                 dsd=conn.execute("SELECT value FROM meta WHERE key='directeur_sportif_hired'").fetchone()
@@ -38925,7 +43193,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         """Directeur sportif : chaque lundi, il nourrit l'observation de la shortlist.
 
-        +2 points de connaissance par niveau sur les cibles les moins connues,
+        +4 points de connaissance, plus +2 par niveau, sur les cibles les moins connues,
 
         jusqu'à 2 cibles par niveau (il fait travailler plusieurs dossiers de front)."""
 
@@ -38933,7 +43201,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             level=self.staff_level(conn,"directeur_sportif_hired")
 
-            gain=2*level
+            gain=4+2*level
 
             limit=max(1,min(10,2*level))
 
@@ -38975,7 +43243,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         """Prélève les salaires mensuels du staff le premier jour du mois.
 
-        Le COMPTABLE optimise la paie (4 % au niveau 1, +2 % par niveau, 12 % au 5)
+        Le COMPTABLE optimise la paie (5 % au niveau 1, +2 % par niveau, 13 % au 5)
 
         et place la trésorerie positive (0,15 % par niveau, plafonné)."""
 
@@ -38985,10 +43253,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             comptable=conn.execute("SELECT value FROM meta WHERE key='comptable_hired'").fetchone()
 
-            # RABAIS PROGRESSIF : 4 % au niveau 1, +2 % par niveau (12 % au 5).
+            # RABAIS PROGRESSIF : 5 % au niveau 1, +2 % par niveau (13 % au 5).
             _discount=1.0
             if comptable and comptable["value"]=="1":
-                _discount=1.0-min(0.12,0.04+0.02*(self.staff_level(conn,"comptable_hired")-1))
+                _discount=1.0-min(0.13,0.05+0.02*(self.staff_level(conn,"comptable_hired")-1))
 
             total=0; labels=[]
 
@@ -39305,7 +43573,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 queue_delay=2*max(0,active-level+1)
 
-                days=max(1,4-level)+queue_delay
+                days=max(1,3-level)+queue_delay
 
                 due=(parse_iso(current_iso_date)+timedelta(days=days)).isoformat()
 
@@ -39407,7 +43675,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 position="Gardien" if not has_gk else random.choice(base_positions)
 
-                age=random.randint(16,18)
+                age=random.choices(ACADEMY_YOUTH_AGES, weights=(0.60,0.40))[0]
 
                 base=averages[division]*0.80
                 if cid!=1:
@@ -39433,7 +43701,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 club=conn.execute("SELECT reputation FROM club WHERE id=?",(cid,)).fetchone()
 
-                value=compute_market_value(level,age,potential,position,division,int(club["reputation"] or 20),contract_years=3)
+                value=compute_market_value(level,age,potential,position,division,int(club["reputation"] or 20),contract_years=ACADEMY_YOUTH_CONTRACT_YEARS)
 
                 first,last,nat=random_player_name()
 
@@ -39441,13 +43709,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 conn.execute("""INSERT INTO player(club_id,first_name,last_name,age,position,technique,passing,finishing,defense,goalkeeper,stamina,condition,morale,nationality,salary,contract_years,market_value,is_free_agent,shirt_number,dribble,speed,positioning,potential_fixed)
 
-                               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,3,?,0,?,?,?,?,?)""",
+                               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?)""",
 
                               (cid,first,last,age,position,attributes["technique"],attributes["passing"],attributes["finishing"],attributes["defense"],
 
                                attributes["goalkeeper"],attributes["stamina"],random.randint(85,100),random.randint(62,84),
 
-                               nat,salary,value,shirt,attributes["dribble"],attributes["speed"],attributes["positioning"],potential))
+                               nat,salary,ACADEMY_YOUTH_CONTRACT_YEARS,value,shirt,attributes["dribble"],attributes["speed"],attributes["positioning"],potential))
 
                 pid=int(conn.execute("SELECT id FROM player ORDER BY id DESC LIMIT 1").fetchone()["id"])
 
@@ -39530,198 +43798,138 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
     def process_academy_intake(self, conn, new_season):
-
-        """Génération annuelle du centre de formation : un groupe de 1 à 3 jeunes
-
-        (taille liée au niveau du centre), dont la QUALITÉ suit la note du centre
-
-        (infrastructure, préparateur, recruteur, pôle médical) — sans pépite garantie.
-
-
-
-        Profils variés : âge 15-17, archétype technique/athlétique/buteur…,
-
-        précoce (fort tout de suite, plafond plus bas) ou tardif (grain à
-
-        semer, plafond plus haut). Chaque prospect est gravé dans player_history :
-
-        le manager peut suivre ses promotions dans la durée."""
-
+        """Génération annuelle du centre de formation : PAR DÉFAUT quelques
+        jeunes de 15-16 ans seulement (2 à 5 selon le niveau du centre), avec
+        un contrat de 8 ans pour les protéger (surtout les petits clubs).
+        La qualité suit la note du centre à rendements décroissants : un
+        superclub augmente ses chances mais les potentiels restent tirés au
+        sort (aucune pépite garantie, des déçus possibles partout).
+        Profils variés : archétype technique/athlétique/buteur… appliqué aux
+        attributs, précoce (prêt plus tôt, plafond plus bas) ou tardif (grain
+        à semer, plafond plus haut). Chaque prospect est gravé dans
+        player_history : le manager peut suivre ses promotions dans la durée."""
         try:
-
             if not academy_unlocked(conn):
-
                 # Centre non ouvert : aucune promotion de jeunes (verrou majeur).
-
                 return
-
-            profile=academy_profile(conn)
-
-            grade=int(profile["total"])
-
-            # Investissement engagé dans la saison : +8 points pour UNE génération.
-
-            invested=conn.execute("SELECT value FROM meta WHERE key='academy_invest_season'").fetchone()
-
-            club_season=conn.execute("SELECT season FROM club WHERE id=1").fetchone()
-
-            boost=0
-
-            if invested and club_season and int(invested["value"] or 0)==int(club_season["season"] or 0):
-
-                boost=8
-
-            grade_eff=min(100,grade+boost)
-
-            youth=int(profile["youth_level"] or 1)
-
-            n=academy_group_size(youth)
-
-            averages={1:77,2:70,3:63,4:56,5:49,6:42}
-
-            modifiers={"Gardien":{"technique":-5,"passing":-2,"finishing":-18,"defense":4,"goalkeeper":20,"stamina":0,"dribble":-12,"speed":-2,"positioning":14},
-
-                       "Défenseur":{"technique":-2,"passing":1,"finishing":-8,"defense":14,"goalkeeper":-35,"stamina":5,"dribble":2,"speed":4,"positioning":10},
-
-                       "Ailier":{"technique":10,"passing":5,"finishing":4,"defense":-5,"goalkeeper":-40,"stamina":8,"dribble":14,"speed":14,"positioning":4},
-
-                       "Pivot":{"technique":3,"passing":-2,"finishing":14,"defense":-4,"goalkeeper":-40,"stamina":2,"dribble":10,"speed":-2,"positioning":8},
-
-                       "Universel":{"technique":3,"passing":5,"finishing":2,"defense":2,"goalkeeper":-40,"stamina":5,"dribble":6,"speed":6,"positioning":6}}
-
-            own_div=max(1,min(6,int(conn.execute("SELECT division FROM club WHERE id=1").fetchone()["division"] or 3)))
-
-            base=averages[own_div]*0.80*(0.78+grade_eff*0.0035)
-
-            made=[]
-
-            taken=[]
-
+            profile = academy_profile(conn)
+            grade = int(profile["total"])
+            invested = conn.execute("SELECT value FROM meta WHERE key='academy_invest_season'").fetchone()
+            club_season = conn.execute("SELECT season FROM club WHERE id=1").fetchone()
+            boost = 0
+            if invested and club_season and int(invested["value"] or 0) == int(club_season["season"] or 0):
+                boost = 8
+            grade_eff = min(100, grade + boost)
+            youth = int(profile["youth_level"] or 1)
+            n = academy_group_size(youth)
+            # Plafond de confort : au-delà de 22 joueurs sous contrat, la promotion
+            # est réduite (mais jamais nulle) pour ne pas gonfler les effectifs à l'infini.
+            try:
+                _squad_now = int(conn.execute(
+                    "SELECT COUNT(*) n FROM player WHERE club_id=1 AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0"
+                ).fetchone()["n"] or 0)
+                n = max(1, min(n, max(1, ACADEMY_SQUAD_SOFT_CAP - _squad_now)))
+            except Exception:
+                pass
+            own_row = conn.execute("SELECT division, reputation FROM club WHERE id=1").fetchone()
+            own_div = max(1, min(6, int((own_row["division"] if own_row else 3) or 3)))
+            reputation = int((own_row["reputation"] if own_row else 20) or 20)
+            # Qualité de la génération : un tirage par promotion (année faste
+            # ou creuse), pour que même un grand centre connaisse des classes
+            # moyennes et qu'un petit centre sorte parfois une bonne fournée.
+            class_shift = max(-1.3, min(1.3, random.gauss(0.0, 0.70)))
+            _expected = academy_potential_outlook(grade_eff)
+            _mood = academy_plus.promotion_mood(class_shift)
+            _report_players = []
+            made = []
+            taken = []
             for gi in range(n):
-
-                # Poste : le besoin du groupe d'abord (gardien), puis variété au sein de la promotion.
-
-                has_gk=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=1 AND is_free_agent=0 AND position='Gardien'").fetchone()["n"])
-
-                if not has_gk: position="Gardien"
-
+                has_gk = int(conn.execute(
+                    "SELECT COUNT(*) n FROM player WHERE club_id=1 AND is_free_agent=0 AND position='Gardien'"
+                ).fetchone()["n"])
+                if not has_gk:
+                    position = "Gardien"
                 else:
-
-                    pool=[p for p in self.ACADEMY_POSITION_POOL if p not in taken] if gi else list(self.ACADEMY_POSITION_POOL)
-
-                    position=random.choice(pool) if pool else random.choice(self.ACADEMY_POSITION_POOL)
-
+                    pool = [p for p in self.ACADEMY_POSITION_POOL if p not in taken] if gi else list(self.ACADEMY_POSITION_POOL)
+                    position = random.choice(pool) if pool else random.choice(self.ACADEMY_POSITION_POOL)
                 taken.append(position)
-
-                w15=max(0.08,0.05+grade_eff*0.0022)
-
-                w17=max(0.25,0.55-grade_eff*0.0028)
-
-                age=random.choices((15,16,17),weights=(w15,1.0-w15-w17,w17))[0]
-
-                # Maturité : précoce (prêt de suite, plafond moindre) / tardif (grain à semer).
-
-                maturity=random.random()
-
-                if maturity<0.30: maturity_label,mult,pot_shift="précoce",1.10,-1
-
-                elif maturity<0.80: maturity_label,mult,pot_shift="affirmé",1.0,0
-
-                else: maturity_label,mult,pot_shift="tardif",0.88,1
-
-                archetype=random.choice(["Gardien de race"] if position=="Gardien" else list(ACADEMY_ARCHETYPES))
-
-                arch_offset=ACADEMY_ARCHETYPES[archetype]
-
-                attributes={key:max(12,min(72,int(round(random.gauss(base*mult+offset,6.5))))) for key,offset in modifiers[position].items()}
-
-                probe=dict(attributes); probe["position"]=position
-
-                level=player_level_from_row(probe)
-
-                # Attention aux surchargers archétype : recalage du probe pour le niveau affiché.
-
-                potential=min(20,max(level+2,academy_potential_draw(grade_eff)+pot_shift))
-
-                attributes={key:min(int(attributes[key]),potential*5) for key in attributes}
-
-                probe=dict(attributes); probe["position"]=position
-
-                level=player_level_from_row(probe)
-
-                salary=compute_fair_salary(level,own_div,age,potential)
-
-                club=conn.execute("SELECT reputation FROM club WHERE id=1").fetchone()
-
-                value=compute_market_value(level,age,potential,position,own_div,int(club["reputation"] or 20),contract_years=3)
-
-                first,last,nat=random_player_name()
-
-                shirt=int(conn.execute("SELECT COALESCE(MAX(shirt_number),0) v FROM player WHERE club_id=1").fetchone()["v"])+1
-
+                age = random.choices(ACADEMY_YOUTH_AGES, weights=ACADEMY_YOUTH_AGE_WEIGHTS)[0]
+                core = academy_roll_prospect(grade_eff, own_div, age=age, position=position,
+                                             class_shift=class_shift, reputation=reputation,
+                                             rng=random, attr_cap=ACADEMY_YOUTH_ATTR_CAP)
+                attributes = core["attributes"]
+                level = core["level"]; potential = core["potential"]
+                archetype = core["archetype"]; maturity_label = core["maturity"]
+                salary = compute_fair_salary(level, own_div, age, potential)
+                value = compute_market_value(level, age, potential, position, own_div,
+                                             reputation, contract_years=ACADEMY_YOUTH_CONTRACT_YEARS)
+                first, last, nat = random_player_name()
+                shirt = int(conn.execute(
+                    "SELECT COALESCE(MAX(shirt_number),0) v FROM player WHERE club_id=1"
+                ).fetchone()["v"]) + 1
                 conn.execute("""INSERT INTO player(club_id,first_name,last_name,age,position,technique,passing,finishing,defense,goalkeeper,stamina,condition,morale,nationality,salary,contract_years,market_value,is_free_agent,shirt_number,dribble,speed,positioning,potential_fixed)
-
-                               VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,3,?,0,?,?,?,?,?)""",
-
-                              (first,last,age,position,attributes["technique"],attributes["passing"],attributes["finishing"],attributes["defense"],
-
-                               attributes["goalkeeper"],attributes["stamina"],random.randint(85,100),random.randint(62,84),
-
-                               nat,salary,value,shirt,attributes["dribble"],attributes["speed"],attributes["positioning"],potential))
-
-                pid=int(conn.execute("SELECT id FROM player ORDER BY id DESC LIMIT 1").fetchone()["id"])
-
-                set_birth_date(conn,pid,age,career_year_of(conn))
-
-                record_player_history(conn,pid,1,"formation",f"Formation — {archetype}, {maturity_label}, promotion {new_season}")
-
-                made.append((first,last,age,position,level,potential))
-
+                               VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?)""",
+                             (first, last, age, position, attributes["technique"], attributes["passing"],
+                              attributes["finishing"], attributes["defense"], attributes["goalkeeper"],
+                              attributes["stamina"], random.randint(85, 100), random.randint(62, 84),
+                              nat, salary, ACADEMY_YOUTH_CONTRACT_YEARS, value, shirt, attributes["dribble"], attributes["speed"],
+                              attributes["positioning"], potential))
+                pid = int(conn.execute("SELECT id FROM player ORDER BY id DESC LIMIT 1").fetchone()["id"])
+                set_birth_date(conn, pid, age, career_year_of(conn))
+                record_player_history(conn, pid, 1, "formation",
+                                      f"Formation — {archetype}, {maturity_label}, promotion {new_season}")
+                _report_players.append({"id": int(pid), "name": f"{first} {last}",
+                                        "position": position, "potential": int(potential)})
+                made.append((first, last, age, position, level, potential))
             if made:
-
                 # L'investissement saisonnier est consommé : une génération seulement.
-
                 if boost:
-
                     conn.execute("DELETE FROM meta WHERE key='academy_invest_season'")
-
-                names=" • ".join(f"{f} {l} ({age} ans, {pos})" for f,l,age,pos,lvl,_ in made)
-
-                note=f"note {grade_eff}/100{' (investissement +8)' if boost else ''}"
-
-                add_news(conn,"Centre de formation",f"Promotion {new_season} : {len(made)} jeune(s) intègre(nt) le groupe professionnel — {names}. {note}.")
-
+                names = " • ".join(f"{f} {l} ({age} ans, {pos})" for f, l, age, pos, lvl, _ in made)
+                note = f"note {grade_eff}/100{' (investissement +8)' if boost else ''}"
+                _actual_talents = sum(1 for p in _report_players if int(p.get("potential") or 0) >= 17)
+                _report = {"season": int(new_season), "mood": _mood, "grade": int(grade_eff),
+                           "expected_talent": float(_expected.get("talent", 0.0)),
+                           "expected_solid": float(_expected.get("solid", 0.0)),
+                           "expected_raw": float(_expected.get("raw", 0.0)),
+                           "class_shift": round(float(class_shift), 2), "boost": int(boost),
+                           "players": _report_players}
+                conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                             (f"academy_promo_report_{int(new_season)}",
+                              json.dumps(_report, ensure_ascii=False)))
+                add_news(conn, "Centre de formation",
+                         f"Promotion {new_season} : {len(made)} jeune(s) de 15-16 ans intègre(nt) le groupe professionnel "
+                         f"(contrat {ACADEMY_YOUTH_CONTRACT_YEARS} ans) — {names}. {note}. "
+                         f"Potentiels tirés au sort, aucune pépite garantie. "
+                         f"{_mood} : {_actual_talents} talent(s) 17+ observé(s) contre ≈ {_expected['talent']*100:.0f} % attendu(s).")
         except sqlite3.Error as exc:
-
-            self.log_error("academy_intake",exc)
-
-
-
-
+            self.log_error("academy_intake", exc)
 
     def process_youth_gems(self, conn, new_season):
 
-        """Pepites : de temps en temps (pas a chaque cloture), un tres jeune joueur
+        """Nouvelle génération annuelle : chaque intersaison, 2 à 4 nouveaux
 
-        faible mais au potentiel exceptionnel emerge — la moitie libre sans club,
+        joueurs de 15-17 ans entrent dans le monde du futsal — la moitié libres
 
-        l'autre moitie cachee dans un effectif IA. A detecter au scouting, a signer
+        sans club, l'autre moitié dans un effectif IA. Leur potentiel suit une
 
-        jeune, a faire progresser a l'entrainement puis a revendre : la formule
+        courbe à longue queue : la plupart sont des espoirs moyens (15-17), les
 
-        marchande (bonus age<=20 x marge de progression) fait alors exploser sa valeur.
+        très grands talents (19-20) sont RARES mais possibles chaque année
 
-        Aucune annonce nominative : la decouverte passe par le scouting."""
+        (~7 % des nouveaux). À détecter au scouting, signer jeune, faire
+
+        progresser puis revendre : la prime pépite fait alors exploser la valeur.
+
+        Aucune annonce nominative : la découverte passe par le scouting."""
 
         try:
 
-            roll=random.random()
+            count=random.choice((2,3,3,4))   # de nouveaux joueurs chaque année
 
-            if roll<0.30: return  # ~30% des saisons sans pepite : l'evenement reste rare
+            made=0; stars=0
 
-            count=2 if roll>=0.90 else 1
-
-            # Pas de garde-fou monde ici : 1-2 jeunes par saison, impact nul sur
+            # Pas de garde-fou monde ici : 2-4 jeunes par saison, impact nul sur
 
             # l'inflation ; couper au-dela d'un seuil ferait disparaitre la mecanique
 
@@ -39775,11 +43983,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 level=player_level_from_row(probe)
 
-                # Gros potentiel : 16-20, super-pepite (19-20) dans ~22% des cas.
+                # Potentiel à longue queue : beaucoup d'espoirs moyens, les
+
+                # superstars (19-20) sont rares (~7 % des nouveaux joueurs).
 
                 r=random.random()
 
-                potential=20 if r<0.08 else 19 if r<0.22 else 18 if r<0.45 else 17 if r<0.72 else 16
+                potential=20 if r<0.02 else 19 if r<0.07 else 18 if r<0.18 else 17 if r<0.38 else 16 if r<0.68 else 15
 
                 if not as_free and potential>=18:
 
@@ -39791,7 +44001,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 value=compute_market_value(level,age,potential,position,division,int(club["reputation"] or 20),
 
-                                           contract_years=0 if as_free else 3,is_free_agent=1 if as_free else 0)
+                                           contract_years=0 if as_free else ACADEMY_YOUTH_CONTRACT_YEARS,is_free_agent=1 if as_free else 0)
 
                 first,last,nat=random_player_name()
 
@@ -39805,7 +44015,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                                attributes["goalkeeper"],attributes["stamina"],random.randint(85,100),random.randint(62,84),
 
-                               nat,salary,0 if as_free else 3,value,1 if as_free else 0,shirt,
+                               nat,salary,0 if as_free else ACADEMY_YOUTH_CONTRACT_YEARS,value,1 if as_free else 0,shirt,
 
                                attributes["dribble"],attributes["speed"],attributes["positioning"],potential))
 
@@ -39815,9 +44025,17 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 record_player_history(conn,pid,cid,"formation","Pépite — jeune talent sans club" if as_free else "Pépite — jeune talent détecté")
 
-                if as_free:
+                made+=1
 
-                    add_news(conn,"Rumeurs",f" Les recruteurs murmurent qu'un joueur de {age} ans, actuellement sans club, suscite la curiosité de plusieurs écuries — à surveiller dans Transferts → Joueurs libres.")
+                if as_free and potential>=18:
+
+                    stars+=1
+
+                    add_news(conn,"Rumeurs",f"Les recruteurs murmurent qu'un joueur de {age} ans, actuellement sans club, suscite la curiosité de plusieurs écuries — à surveiller dans Transferts → Joueurs libres.")
+
+            if made:
+
+                add_news(conn,"Nouvelle génération",f"{made} nouveaux joueurs de 15-17 ans entrent dans le monde du futsal cette saison ({stars} très fort potentiel, libres à dénicher au scouting).")
 
         except sqlite3.Error as exc:
 
@@ -40512,6 +44730,29 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         from squad_engine import maintain_minimum_squad
         return maintain_minimum_squad(self,conn,minimum)
 
+    def award_promotion_stability(self, conn, club_id, old_division, new_division, season):
+        """Verse l'enveloppe de maintien à un club promu (budget + journal club 1)."""
+        try:
+            old_div = max(1, min(6, int(old_division or 6)))
+            amount = int(PROMOTION_STABILITY_AIDE.get(old_div, 0) or 0)
+        except Exception:
+            amount = 0
+        if amount <= 0:
+            return 0
+        cid = int(club_id or 0)
+        if cid <= 0:
+            return 0
+        conn.execute("UPDATE club SET budget=budget+? WHERE id=?", (amount, cid))
+        conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                     (f"promotion_stability_{cid}", str(int(season or 0))))
+        if cid == 1:
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                         (f"Enveloppe de maintien • montée en Ligue {int(new_division or 0)}",
+                          amount, career_timestamp(conn), "Performance"))
+            add_news(conn, "Fin de saison",
+                     f"Enveloppe de maintien : {amount:,} € reçus pour préparer la saison en Ligue {int(new_division or 0)}.".replace(",", " "))
+        return amount
+
     def process_season_transition(self, conn):
 
         """Clôture une saison complète : primes, montées, descentes et nouveau calendrier."""
@@ -40644,15 +44885,19 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             # l'annuler (anti-frustration, rebond possible).
 
-            PROMO_PRIZE={6:40000,5:75000,4:120000,3:200000,2:350000,1:600000}
+            PROMO_PRIZE=PROMOTION_PRIZES
 
-            PARA_PRIZE={6:8000,5:15000,4:25000,3:45000,2:90000,1:200000}
+            PARA_PRIZE=PARACHUTE_PRIZES
 
             old_division=int(new_division)+1 if kind=="promotion" else int(new_division)-1
 
-            reward=PROMO_PRIZE.get(max(1,min(6,old_division)),40000) if kind=="promotion" else PARA_PRIZE.get(max(1,min(6,old_division)),8000)
+            reward=PROMO_PRIZE.get(max(1,min(6,old_division)),55000) if kind=="promotion" else PARA_PRIZE.get(max(1,min(6,old_division)),10000)
 
             conn.execute("UPDATE club SET budget=budget+? WHERE id=?", (reward, club_id))
+
+            if kind == "promotion":
+                self.award_promotion_stability(conn, club_id, int(new_division) + 1,
+                                               int(new_division), current_season)
 
             if club_id == 1:
 
@@ -40668,11 +44913,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         # dotations de l'élite) — l'exploitation de tous les jours finit payée.
 
-        RANK_BASE={6:2500,5:6000,4:14000,3:28000,2:52000,1:90000}
+        RANK_BASE=SEASON_RANK_BASE
 
         for division, rows in tables.items():
 
-            rank_base=RANK_BASE.get(division,2500); n=max(1,len(rows))
+            rank_base=RANK_BASE.get(division,5000); n=max(1,len(rows))
 
             for idx,row in enumerate(rows):
 
@@ -40693,6 +44938,24 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                                  (f"Prime de classement • {place} de Ligue {division}",amount,career_timestamp(conn),"Performance"))
 
                     add_news(conn,"Fin de saison",f"Dotation de championnat : {place} place en Ligue {division} = {amount:,} €.".replace(","," "))
+
+        # AIDES ANNUELLES FIXES DES PARTENARIATS : le plus grand club verse au
+
+        # plus petit le montant fixe prévu au partenariat, automatiquement et
+
+        # une seule fois par saison (pas de bouton manuel).
+
+        try:
+
+            import partnerships as _partnerships
+
+            _today=str(conn.execute('SELECT "current_date" d FROM career WHERE id=1').fetchone()["d"])
+
+            _partnerships.process_partnership_annual_aid(conn,int(current_season),_today)
+
+        except Exception as _p_exc:
+
+            self.log_error("partnership_annual_aid",_p_exc)
 
         # Réputation vivante : les résultats (position, titre, montée/relégation),
 
@@ -40772,7 +45035,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         # PRÊTS : retour au club propriétaire en fin de saison.
         for _loan in conn.execute("SELECT id,loan_from_club,loan_until_season FROM player WHERE club_id=1 AND COALESCE(loan_from_club,0)>0").fetchall():
             if int(_loan["loan_until_season"] or 0)<=int(current_season):
-                conn.execute("UPDATE player SET club_id=?,loan_from_club=0,loan_until_season=0,loan_promise='',transfer_listed=0,shirt_number=0 WHERE id=?",
+                conn.execute("UPDATE player SET club_id=?,loan_from_club=0,loan_until_season=0,loan_promise='',loan_option_price=0,transfer_listed=0,shirt_number=0 WHERE id=?",
                              (int(_loan["loan_from_club"]),int(_loan["id"])))
                 record_player_history(conn,int(_loan["id"]),int(_loan["loan_from_club"]),"transfer","Retour de prêt")
 
@@ -41135,6 +45398,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 return bool(opts.get(key, default))
 
+            def _pick(kind, variants, seed=""):
+                """Formulation variable mais déterministe (date + rubrique + sujet) :
+                même jour = même texte, semaine suivante = autre tournure."""
+                _txt = f"{current_iso_date}|{kind}|{seed}"
+                _n = sum((i + 1) * ord(c) for i, c in enumerate(str(_txt))) % 997
+                return variants[_n % len(variants)]
+
 
 
             # === ÉVOLUTIONS DE JOUEUR ===
@@ -41167,7 +45437,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 if rc >= 3 and avg >= 15 and goals >= 5:
 
-                    messages.append(("joueur_buteur", f"⚽ {p['first_name']} {p['last_name']} ({p['position']}) est déjà à {goals} but(s) cette saison ({avg}/20 de moyenne) — les recruteurs s'intéressent sérieusement à lui, sa valeur monte : {mv:,} €."))
+                    messages.append(("joueur_buteur", _pick("joueur_buteur", [
+                        f"⚽ {p['first_name']} {p['last_name']} ({p['position']}) est déjà à {goals} but(s) cette saison ({avg}/20 de moyenne) — les recruteurs s'intéressent sérieusement à lui, sa valeur monte : {mv:,} €.",
+                        f"⚽ {p['first_name']} {p['last_name']} ({p['position']}) — {goals} but(s) cette saison et {avg}/20 de moyenne : les recruteurs se pressent, sa valeur atteint {mv:,} €.",
+                        f"⚽ {p['first_name']} {p['last_name']} ({p['position']}) est en feu : {goals} réalisation(s), {avg}/20 de moyenne — surveillez sa cote ({mv:,} €), elle ne demande qu'à grimper.",
+                    ], f"{p['first_name']} {p['last_name']}")))
 
                 # Gardien solide
 
@@ -41177,19 +45451,31 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     if saves >= 3:
 
-                        messages.append(("joueur_gardien", f"🧤 {p['first_name']} {p['last_name']} ({p['position']}) veille sur les buts : {saves} arrêt(s) cette saison et {avg}/20 de moyenne — une sécurité pour l'équipe."))
+                        messages.append(("joueur_gardien", _pick("joueur_gardien", [
+                            f"🧤 {p['first_name']} {p['last_name']} ({p['position']}) veille sur les buts : {saves} arrêt(s) cette saison et {avg}/20 de moyenne — une sécurité pour l'équipe.",
+                            f"🧤 {p['first_name']} {p['last_name']} ({p['position']}) — {saves} arrêt(s) et {avg}/20 de moyenne cette saison : le dernier rempart tient la maison.",
+                            f"🧤 {p['first_name']} {p['last_name']} ({p['position']}) empile les arrêts ({saves}, {avg}/20 de moyenne) — un calme qui rassure tout le vestiaire.",
+                        ], f"{p['first_name']} {p['last_name']}")))
 
                 # Jeune prometteur
 
                 elif age <= 21 and rc >= 3 and avg >= 13:
 
-                    messages.append(("joueur_prometteur", f"🌟 {p['first_name']} {p['last_name']} ({p['position']}), {age} ans seulement, affiche déjà {avg}/20 de moyenne — un futur crack en devenir !"))
+                    messages.append(("joueur_prometteur", _pick("joueur_prometteur", [
+                        f"🌟 {p['first_name']} {p['last_name']} ({p['position']}), {age} ans seulement, affiche déjà {avg}/20 de moyenne — un futur crack en devenir !",
+                        f"🌟 {p['first_name']} {p['last_name']} ({p['position']}), {age} ans — déjà {avg}/20 de moyenne : la formation fait des merveilles, gardez l'œil sur lui.",
+                        f"🌟 {p['first_name']} {p['last_name']} ({p['position']}) ({age} ans) passe les paliers un à un ({avg}/20) : un profil à choyer avant que les gros ne se réveillent.",
+                    ], f"{p['first_name']} {p['last_name']}")))
 
                 # Joueur en déclin
 
                 elif age >= 32 and rc >= 3 and avg <= 11:
 
-                    messages.append(("joueur_declin", f"⚠ {p['first_name']} {p['last_name']} ({p['position']}, {age} ans) peine à suivre : {avg}/20 de moyenne cette saison. Son valeur baisse."))
+                    messages.append(("joueur_declin", _pick("joueur_declin", [
+                        f"⚠ {p['first_name']} {p['last_name']} ({p['position']}, {age} ans) peine à suivre : {avg}/20 de moyenne cette saison. Sa valeur baisse.",
+                        f"⚠ {p['first_name']} {p['last_name']} ({p['position']}, {age} ans) marque le pas : {avg}/20 de moyenne — un coup de fraîcheur s'impose, sa valeur décline ({mv:,} €).",
+                        f"⚠ {p['first_name']} {p['last_name']} ({p['position']}) ({age} ans) peine cette saison ({avg}/20) : place à la concurrence, son avenir se joue maintenant.",
+                    ], f"{p['first_name']} {p['last_name']}")))
 
 
 
@@ -41201,7 +45487,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 for p in injured:
 
-                    messages.append(("joueur_blesse", f" {p['first_name']} {p['last_name']} est blessé pour encore {p['injury_days']} jour(s) — le médecin s'en occupe."))
+                    messages.append(("joueur_blesse", _pick("joueur_blesse", [
+                        f"{p['first_name']} {p['last_name']} est blessé pour encore {p['injury_days']} jour(s) — le médecin s'en occupe.",
+                        f"{p['first_name']} {p['last_name']} reste à l'infirmerie pour {p['injury_days']} jour(s) — le kiné suit son dossier de près.",
+                        f"{p['first_name']} {p['last_name']} manquera les prochains jours ({p['injury_days']} j d'arrêt) — retour programmé avec le staff médical.",
+                    ], f"{p['first_name']} {p['last_name']}")))
 
 
 
@@ -41209,7 +45499,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if on("msg_staff") and getattr(self, "preparateur_physique_hired", False):
 
-                messages.append(("entrainement", f"💪 Votre préparateur physique a planifié une séance d'entraînement équilibrée pour l'équipe cette semaine."))
+                messages.append(("entrainement", _pick("entrainement", [
+                    "💪 Votre préparateur physique a planifié une séance d'entraînement équilibrée pour l'équipe cette semaine.",
+                    "💪 Le préparateur physique a composé la semaine : technique, défense et récupération au programme.",
+                    "💪 Séances planifiées par le préparateur physique cette semaine — le groupe monte en charge progressivement.",
+                ])))
 
             # Les offres d'embauche sont centralisées dans la page Staff, pas dans les autres écrans.
 
@@ -41221,7 +45515,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if on("msg_staff") and scout_hired:
 
-                messages.append(("scouting", f" Votre recruteur scrute le marché à la recherche de pépites — nouveaux rapports bientôt disponibles."))
+                messages.append(("scouting", _pick("scouting", [
+                    "🔭 Votre recruteur scrute le marché à la recherche de pépites — nouveaux rapports bientôt disponibles.",
+                    "🔭 Votre recruteur épluche le marché à la recherche de pépites — de nouveaux rapports arrivent bientôt.",
+                    "🔭 Votre recruteur suit plusieurs pistes prometteuses — les rapports tombent au fil de la semaine.",
+                ])))
 
 
 
@@ -41231,7 +45529,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if on("msg_staff") and physio_hired and injured:
 
-                messages.append(("medical", f"🩺 Votre kiné soigne les blessés — protocoles individuels disponibles sur les fiches joueurs."))
+                messages.append(("medical", _pick("medical", [
+                    "🩺 Votre kiné soigne les blessés — protocoles individuels disponibles sur les fiches joueurs.",
+                    "🩺 Le kiné supervise les blessés : les protocoles individuels sont ouverts sur les fiches joueurs.",
+                    "🩺 Suivi médical en place : le kiné programme des protocoles adaptés pour chaque blessé.",
+                ])))
 
 
 
@@ -41241,7 +45543,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if on("msg_transfert") and active_offers and int(active_offers["n"]) > 0:
 
-                messages.append(("transfert", f"📬 {int(active_offers['n'])} offre(s) de transfert/contrat en attente dans votre messagerie — répondez avant l'échéance."))
+                _nb_offres = int(active_offers['n'])
+                messages.append(("transfert", _pick("transfert", [
+                    f"📬 {_nb_offres} offre(s) de transfert/contrat en attente dans votre messagerie — répondez avant l'échéance.",
+                    f"📬 {_nb_offres} offre(s) de transfert/contrat attendent ta réponse dans la messagerie — ne laisse pas l'échéance passer.",
+                    f"📬 {_nb_offres} offre(s) de transfert en cours dans ta boîte mail : un coup d'œil s'impose avant les échéances.",
+                ], str(_nb_offres))))
 
 
 
@@ -41259,9 +45566,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     continue
 
-                contract_body=f"📋 {p['first_name']} {p['last_name']} ({p['position']}) est en fin de contrat ({p['contract_years']} an(s) restants) — valeur actuelle {p['market_value']:,} €. Renouvelez ou vendez avant qu'il ne parte gratuitement."
+                contract_body=_pick("contrat_fin", [
+                    f"📋 {p['first_name']} {p['last_name']} ({p['position']}) est en fin de contrat ({p['contract_years']} an(s) restants) — valeur actuelle {p['market_value']:,} €. Renouvelez ou vendez avant qu'il ne parte gratuitement.",
+                    f"📋 {p['first_name']} {p['last_name']} ({p['position']}) arrive en fin de contrat ({p['contract_years']} an(s)) — valeur {p['market_value']:,} € : renouvelle ou vends avant le départ gratuit.",
+                    f"📋 Dossier contrat pour {p['first_name']} {p['last_name']} ({p['position']}) : plus que {p['contract_years']} an(s), valeur {p['market_value']:,} € — trancher tôt évite de le perdre libre.",
+                ], f"{p['first_name']} {p['last_name']}")
 
-                already=conn.execute("SELECT 1 FROM manager_message WHERE kind='club_news' AND body LIKE ? LIMIT 1",(f"%{p['first_name']} {p['last_name']}%fin de contrat%",)).fetchone()
+                already=conn.execute("SELECT 1 FROM manager_message WHERE kind='club_news' AND (body LIKE ? OR body LIKE ?) LIMIT 1",(f"%{p['first_name']} {p['last_name']}%fin de contrat%",f"%Dossier contrat pour {p['first_name']} {p['last_name']}%")).fetchone()
 
                 if not already: messages.append(("contrat_fin",contract_body))
 
@@ -41278,14 +45589,27 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             recent_rows=conn.execute("SELECT body FROM manager_message WHERE kind='club_news' ORDER BY id DESC LIMIT 8").fetchall()
             recent_text="\n".join(str(r["body"] or "") for r in recent_rows)
             cooldown_kind={"joueur_buteur":7,"joueur_gardien":7,"joueur_prometteur":10,
-                           "joueur_declin":10,"entrainement":7,"medical":10,"transfert":5}
+                           "joueur_declin":10,"entrainement":7,"medical":10,"transfert":5,
+                           "joueur_blesse":4,"scouting":7}
+            _kw={"entrainement":"préparateur","medical":"kiné","transfert":"offre(s) de transfert","scouting":"recruteur"}
             filtered=[]
             for kind,body in messages:
-                marker=body.split(" — ")[0]
-                if kind in cooldown_kind and marker in recent_text:
-                    continue
+                if kind in cooldown_kind:
+                    _words=body.lstrip().split()
+                    _name=" ".join(_words[1:3]) if _words and len(_words[0])<=2 else " ".join(_words[:2])
+                    # Marqueur = nom + chiffres clés de TOUTE la ligne : robuste
+                    # aux tournures (le nom seul avant le tiret ne doit pas
+                    # bloquer un joueur dont les stats ont changé).
+                    _nums="|".join(re.findall(r"\d+", body))
+                    _marker=_kw.get(kind) or (_name+"|"+_nums if _nums else _name)
+                    if _marker and _marker in recent_text:
+                        continue
                 filtered.append(body)
             fresh=filtered
+            # Un seul brief par jour : régénérer le même jour ne duplique jamais
+            # (la composition peut changer via le cooldown, le corps entier non).
+            if fresh and conn.execute("SELECT 1 FROM manager_message WHERE kind='club_news' AND created_date=? LIMIT 1",(current_iso_date,)).fetchone():
+                return
             if fresh:
 
                 subjects={"joueur_buteur":"Performance joueur","joueur_gardien":"Performance gardien","joueur_prometteur":"Évolution joueur","joueur_declin":"Alerte performance","joueur_blesse":"Point médical","entrainement":"Planning entraînement","medical":"Suivi médical","transfert":"Dossier transfert","contrat_fin":"Contrat à renouveler"}
@@ -41300,7 +45624,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 add_news(conn,title,body)
 
-                conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) VALUES('club_news',?,?,?,'2099-12-31','ready','{}',0)",(title,body,current_iso_date))
+                conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) VALUES('club_news',?,?,?,'2099-12-31','handled','{}',0)",(title,body,current_iso_date))
 
         except Exception as e:
 
@@ -41458,6 +45782,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                             f"La presse : « {s['fn']} {s['ln']} figure sur la liste courte de {b} ». Notre {s['pos'].lower()} attire les convoitises — valeur estimée à {s['mv']:,} €.".replace(","," ")))
 
+            self._generate_media_preview(conn, current_iso_date)
+
             if not items:
 
                 return
@@ -41472,11 +45798,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             for _k,subject,body in fresh:
 
-                conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) VALUES('media',?,?,?,'2099-12-31','ready','{}',0)",
-
-                             (subject or "Presse sportive",body,current_iso_date))
-
-                add_news(conn,"Presse sportive",body)
+                self._insert_media_message(conn, subject or "Presse sportive", body,
+                                           current_iso_date, "2099-12-31", _k)
 
         except Exception as e:
 
@@ -41600,6 +45923,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                         ask_salary,floor_salary=free_agent_ask_salary(player,signing_club)
 
+                        try:
+                            _arel=agent_engine.get_relation(conn,int(player["id"]))
+                            ask_salary=agent_engine.salary_expectation(player,ask_salary,_arel)
+                            floor_salary=agent_engine.salary_expectation(player,floor_salary,_arel)
+                            ask_salary=max(ask_salary,floor_salary)
+                        except Exception:
+                            pass
+
                         claims=[ask_salary,round_money((ask_salary+floor_salary)//2),floor_salary]
 
                         rounds=int(data.get("rounds",0) or 0)
@@ -41641,6 +45972,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     if int(data.get("offer_salary",0))>=demand_salary and years_ok:
 
                         data.update({"outcome":"accepted","final_salary":int(data["offer_salary"]),"final_years":offer_years})
+
+                        try: agent_engine.adjust_relation(conn,int(player["id"]),5)
+                        except Exception: pass
 
                         title="Contrat • offre acceptée"; body=f"L'agent de {player['first_name']} {player['last_name']} accepte ta proposition. Confirme la signature dans la messagerie."
 
@@ -41688,17 +46022,26 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                         season=int(conn.execute("SELECT season FROM club WHERE id=1").fetchone()["season"] or 1)
                         number=next_shirt_number(conn,1)
+                        _option_price=max(0,int(data.get("option_price") or 0))
                         conn.execute("UPDATE player SET club_id=1,is_free_agent=0,transfer_listed=0,shirt_number=?,"
-                                     "loan_from_club=?,loan_until_season=?,loan_start_matches=?,loan_start_date=?,"
+                                     "loan_from_club=?,loan_until_season=?,loan_start_matches=?,loan_start_date=?,loan_option_price=?,"
                                      "precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?",
                                      (number,int(player["club_id"]),season,int(player["season_matches"] or 0),
-                                      self._career_day(),int(player["id"])))
+                                      self._career_day(),_option_price,int(player["id"])))
                         self.clear_player_precontract(conn,int(player["id"]))
                         self.close_player_dossiers(conn,int(player["id"]),keep_id=int(message["id"]),reason="Prêt accepté")
                         record_player_history(conn,int(player["id"]),1,"transfer",f"Prêt de {player['club_name']}")
-                        add_news(conn,"Mercato",f"{player['first_name']} {player['last_name']} arrive en prêt de {player['club_name']} ({reason}).")
-                        data.update({"outcome":"accepted","loan_from":int(player["club_id"]),"loan_reason":reason})
-                        title="Prêt accepté"; body=f"{player['club_name']} accepte de prêter {player['first_name']} {player['last_name']} jusqu'à la fin de la saison ({reason}). Il est disponible immédiatement."
+                        try:
+                            from partnerships import record_loan_received
+                            record_loan_received(conn, int(player["club_id"]))
+                        except Exception:
+                            pass
+                        add_news(conn,"Mercato",f"{player['first_name']} {player['last_name']} arrive en prêt de {player['club_name']} ({reason})."
+                                 + (f" Option d'achat : {_option_price:,} €.".replace(","," ") if _option_price>0 else ""))
+                        data.update({"outcome":"accepted","loan_from":int(player["club_id"]),"loan_reason":reason,
+                                     "loan_option_price":_option_price})
+                        title="Prêt accepté"; body=(f"{player['club_name']} accepte de prêter {player['first_name']} {player['last_name']} jusqu'à la fin de la saison ({reason}). Il est disponible immédiatement."
+                                                    + (f" Option d'achat fixée à {_option_price:,} €.".replace(","," ") if _option_price>0 else ""))
 
                     else:
 
@@ -41719,6 +46062,20 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                                        WHERE p.id=? AND p.club_id=?""",(data.get("player_id"),data.get("club_id"))).fetchone()
 
+                _swap_pid=int(data.get("swap_player_id") or 0)
+
+                _swap_value=0
+
+                if _swap_pid:
+                    _swap_row=conn.execute("SELECT id,market_value FROM player WHERE id=? AND club_id=1 AND COALESCE(is_free_agent,0)=0 AND COALESCE(loan_from_club,0)=0 AND COALESCE(retired,0)=0",(_swap_pid,)).fetchone()
+                    if _swap_row:
+                        _swap_value=int(int(_swap_row["market_value"] or 0)*0.90)
+                    else:
+                        data.pop("swap_player_id",None); data.pop("swap_player_name",None); data.pop("swap_value",None)
+                        _swap_pid=0
+                _effective_bid=int(data.get("bid",0) or 0)+_swap_value
+                _seller_ask=int(data.get("seller_ask",0) or 0)
+
                 if not player:
 
                     _dest=conn.execute("""SELECT p.club_id,c.name cname FROM player p LEFT JOIN club c ON c.id=p.club_id
@@ -41732,7 +46089,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     else:
                         data["outcome"]="unavailable"; title="Mercato • dossier clos"; body="Le joueur n'est plus disponible dans son club."
 
-                elif (int(data.get("bid",0))<int(data.get("seller_ask",0))
+                elif (_effective_bid<_seller_ask
                       and random.random()<0.18):
                     # CONCURRENCE : une offre SOUS le prix demandé laisse un
                     # club rival doubler. Payer le prix demandé sécurise la
@@ -41753,6 +46110,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         conn.execute("UPDATE club SET budget=budget-? WHERE id=?",(fee,int(buyer["id"])))
                         if seller_id and seller_id!=1:
                             conn.execute("UPDATE club SET budget=budget+? WHERE id=?",(fee,seller_id))
+                        from sell_on import apply_sell_on as _sell_on
+                        _sell_on(self,conn,int(data.get("player_id") or 0),fee,seller_id,int(buyer["id"]))
                         conn.execute("UPDATE player SET club_id=?,transfer_listed=0,shirt_number=? WHERE id=?",
                                      (int(buyer["id"]),_num,int(data.get("player_id") or 0)))
                         record_player_history(conn,int(data.get("player_id") or 0),int(buyer["id"]),
@@ -41761,11 +46120,17 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         self.notify_rival_signing(conn,int(data.get("player_id") or 0),buyer["name"],
                                                   f"offre concurrente {fee:,} €".replace(","," "))
                         continue
-                elif int(data.get("bid",0))>=int(data.get("seller_ask",0)):
+                elif _effective_bid>=_seller_ask:
 
                     signing_club=conn.execute("SELECT division,reputation FROM club WHERE id=1").fetchone()
 
                     demand_salary,division_gap=player_salary_demand(player,signing_club)
+
+                    try:
+                        _arel=agent_engine.get_relation(conn,int(player["id"]))
+                        demand_salary=agent_engine.salary_expectation(player,demand_salary,_arel)
+                    except Exception:
+                        pass
 
                     offer_salary=round_money(int(data.get("offer_salary",max(500,int(player["salary"]*1.05)))))
 
@@ -41995,6 +46360,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         conn.execute("UPDATE club SET budget=budget-? WHERE id=?",(dep_fee,dep_buyer_id))
                         conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
                                      (f"Vente {dep_player['first_name']} {dep_player['last_name']}",dep_fee,career_timestamp(conn),"Transfert"))
+                        from sell_on import apply_sell_on as _sell_on
+                        _sell_on(self,conn,dep_player_id,dep_fee,1,dep_buyer_id)
+                        self._apply_negotiated_clause(conn,dep_player_id,dep_fee)
                         self.close_player_dossiers(conn,dep_player_id,keep_id=int(message["id"]))
                         add_news(conn,"Départ mercato",f"{dep_player['first_name']} {dep_player['last_name']} rejoint {dep_buyer['name']} pour {dep_fee:,} €.".replace(","," "))
                         data.update({"outcome":"completed","final_fee":dep_fee})
@@ -42062,9 +46430,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                     title=f"Scouting • rapport {tier.lower()} ({knowledge} %)"
 
+                    _pot_seg=(f" Potentiel : {potential_txt}." if int(player["club_id"] or 0)==1 else "")
+
                     body=(f"Observation {str(data.get('effort','standard'))} sur {leak}.\n"
 
-                          f"Niveau estimé : {level_txt}. Potentiel : {potential_txt}. Attributs : {(' • '.join(attr_bits))[:400]}.\n"
+                          f"Niveau estimé : {level_txt}.{_pot_seg} Attributs : {(' • '.join(attr_bits))[:400]}.\n"
 
                           f"{conf_txt}. {exercice}")
 
@@ -42314,17 +46684,22 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             if not buyers: return
             current=parse_iso(current_iso_date)
             for player in listed:
-                if player["id"] in active_ids or random.random()>(.20 if self.hard_mode(conn) else .14): continue
+                _grad=is_academy_product(conn,int(player["id"]),1)
+                _wk,_wgap,_wpot=wonderkid_profile(player)
+                _offer_prob=(0.20 if self.hard_mode(conn) else 0.14)+(0.14 if _grad else 0.0)+(0.12 if _wk else 0.0)
+                if player["id"] in active_ids or random.random()>_offer_prob: continue
                 pricing_season,pricing_keys=self.market_pricing_context(conn)
                 ask=player_ask_price(player,season=pricing_season,key_player=int(player["id"]) in pricing_keys)
-                fee=round_money(max(5000,int(max(ask,int(player["market_value"]))*random.uniform(.78,1.02))))
+                _rng=(random.uniform(.98,1.15) if _wk else random.uniform(.92,1.08) if _grad else random.uniform(.78,1.02))
+                fee=round_money(max(5000,int(max(ask,int(player["market_value"]))*_rng)))
                 # Un club ne fait une offre que s'il peut la payer (budgets reels).
                 from ai_finance import can_afford
                 afford=[b for b in buyers if int(b["budget"] or 0)>=fee
                         and can_afford(conn,b,int(player["salary"] or 0),fee,emergency=True)]
                 if not afford: continue
                 weights=[max(1.0,(42.0+float(b["reputation"] or 0))*0.6+float(b["budget"] or 0)/60000.0)
-                         * interest_weight(conn,b,player) for b in afford]
+                         * interest_weight(conn,b,player)*(1.0+float(b["reputation"] or 0)/50.0 if _wk else 1.0)
+                         for b in afford]
                 buyer=random.choices(afford,weights=weights,k=1)[0]
                 buyer_limit=round_money(int(max(fee,ask)*random.uniform(1.02,1.18)))
                 window=random.randint(2,4)
@@ -42402,27 +46777,71 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 pass
 
             # ---- OFFRE SPONTANÉE (joueur hors liste) -------------------------
-            if random.random()<(0.08 if self.hard_mode(conn) else 0.05):
-                ready=True
-                last=conn.execute("SELECT value FROM meta WHERE key='unsolicited_offer_date'").fetchone()
-                if last and last["value"]:
-                    try: ready=(current-parse_iso(str(last["value"]))).days>=18
-                    except Exception: ready=True
-                roster=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=1 AND is_free_agent=0").fetchone()["n"] or 0)
-                if ready and roster>9:
-                    cands=conn.execute("""SELECT * FROM player WHERE club_id=1 AND is_free_agent=0
-                                          AND transfer_listed=0 AND COALESCE(retired,0)=0
-                                          AND COALESCE(loan_from_club,0)=0
-                                          ORDER BY market_value DESC, id""").fetchall()
-                    cands=[p for p in cands if int(p["id"]) not in active_ids]
-                    if cands:
+            # 1) Débauchage des pépites (≤21 ans, potentiel ≥16, marge ≥4) :
+            #    les clubs moyens/gros viennent les chiper avec de belles
+            #    offres (+45 à +120 % de la valeur), plus souvent (tous les 8 j).
+            # 2) Offre spontanée classique : un club vise un joueur hors liste.
+            roster=int(conn.execute("SELECT COUNT(*) n FROM player WHERE club_id=1 AND is_free_agent=0").fetchone()["n"] or 0)
+            _offered_today=False
+            if roster>9:
+                cands=conn.execute("""SELECT * FROM player WHERE club_id=1 AND is_free_agent=0
+                                      AND transfer_listed=0 AND COALESCE(retired,0)=0
+                                      AND COALESCE(loan_from_club,0)=0
+                                      ORDER BY market_value DESC, id""").fetchall()
+                cands=[p for p in cands if int(p["id"]) not in active_ids]
+                _wonder=[p for p in cands if wonderkid_profile(p)[0]]
+                from ai_finance import can_afford as _can_afford
+                if _wonder:
+                    wk_ready=True
+                    _lw=conn.execute("SELECT value FROM meta WHERE key='wonderkid_offer_date'").fetchone()
+                    if _lw and _lw["value"]:
+                        try: wk_ready=(current-parse_iso(str(_lw["value"]))).days>=8
+                        except Exception: wk_ready=True
+                    if wk_ready and random.random()<(0.30 if self.hard_mode(conn) else 0.20):
+                        player=random.choice(_wonder[:max(1,min(len(_wonder),6))])
+                        pricing_season,pricing_keys=self.market_pricing_context(conn)
+                        mv=int(player["market_value"] or 0)
+                        ask=int(player_ask_price(player,season=pricing_season,key_player=int(player["id"]) in pricing_keys) or mv)
+                        fee=round_money(max(int(ask*1.10),int(mv*random.uniform(1.45,2.20)),25000))
+                        afford=[b for b in buyers if int(b["budget"] or 0)>=fee
+                                and _can_afford(conn,b,int(player["salary"] or 0),fee,emergency=True)]
+                        _rich=[b for b in afford if int(b["division"] or 6)<=4]
+                        _pool=_rich or afford
+                        if _pool:
+                            bw=[max(1.0,(42.0+float(b["reputation"] or 0)))
+                                * interest_weight(conn,b,player)
+                                * (1.0+float(b["reputation"] or 0)/40.0+max(0,6-int(b["division"] or 6))*0.15)
+                                for b in _pool]
+                            buyer=random.choices(_pool,weights=bw,k=1)[0]
+                            limit=round_money(int(fee*random.uniform(1.06,1.25)))
+                            prem=int(round((fee/max(1,mv)-1)*100))
+                            window=random.randint(2,4)
+                            nm=f"{player['first_name']} {player['last_name']}"
+                            story=buyer_story(conn,buyer)
+                            data={"player_id":player["id"],"player_name":nm,"buyer_id":buyer["id"],"buyer_name":buyer["name"],
+                                  "fee":fee,"buyer_limit":limit,"unsolicited":True,"wonderkid":True,"premium_pct":prem,"interest_reason":story}
+                            queue_manager_message(conn,"transfer_sale",f"Offre pépite • {buyer['name']}",
+                                                  f"{buyer['name']} ({story}) veut débaucher votre pépite {nm} : {fee:,} € (+{prem} % au-dessus de sa valeur) — décision attendue sous {window} jours.".replace(","," "),
+                                                  current_iso_date,(current+timedelta(days=window)).isoformat(),data,ready=True)
+                            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('wonderkid_offer_date',?)",(current_iso_date,))
+                            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('unsolicited_offer_date',?)",(current_iso_date,))
+                            active_ids.add(int(player["id"]))
+                            _offered_today=True
+                            add_news(conn,"Mercato",f"Offre pépite de {buyer['name']} pour {nm} : {fee:,} € (+{prem} %).".replace(","," "))
+                if not _offered_today and random.random()<(0.10 if self.hard_mode(conn) else 0.07):
+                    ready=True
+                    last=conn.execute("SELECT value FROM meta WHERE key='unsolicited_offer_date'").fetchone()
+                    if last and last["value"]:
+                        try: ready=(current-parse_iso(str(last["value"]))).days>=18
+                        except Exception: ready=True
+                    if ready and cands:
                         pool=cands[:max(1,min(len(cands),12))]
-                        player=random.choice(pool)
+                        _grads=[p for p in pool if int(p["age"] or 0)<=24 and is_academy_product(conn,int(p["id"]),1)]
+                        player=random.choice(_grads[:max(1,min(len(_grads),12))]) if (_grads and random.random()<0.70) else random.choice(pool)
                         pricing_season,pricing_keys=self.market_pricing_context(conn)
                         mv=int(player["market_value"] or 0)
                         ask=int(player_ask_price(player,season=pricing_season,key_player=int(player["id"]) in pricing_keys) or mv)
                         fee=round_money(max(int(ask*1.05),int(mv*random.uniform(1.22,1.85)),25000))
-                        from ai_finance import can_afford as _can_afford
                         afford=[b for b in buyers if int(b["budget"] or 0)>=fee
                                 and _can_afford(conn,b,int(player["salary"] or 0),fee,emergency=True)]
                         if afford:
@@ -42465,9 +46884,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             division=6; reputation=30
 
-        base_gain=(140.0+reputation*4.0)*(0.55+(6-division)*0.05)
+        base_gain=(170.0+reputation*4.5)*(0.55+(6-division)*0.05)
 
-        if roll < 0.08:
+        if roll < 0.10:
 
             gain = max(90,int(base_gain*random.uniform(0.7,1.6)))
 
@@ -42538,7 +46957,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             self.show_game_message("Match en cours","Le kiné peut être engagé après la rencontre.","warning"); return False
 
-        cost=30000; conn=db(); status=conn.execute("SELECT value FROM meta WHERE key='physio_hired'").fetchone()
+        cost=30000; conn=db(); cost=self._staff_scaled_cost(conn,cost); status=conn.execute("SELECT value FROM meta WHERE key='physio_hired'").fetchone()
 
         if status and status["value"]=="1":
 
@@ -42548,7 +46967,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if budget<cost:
 
-            conn.close(); self.show_game_message("Budget insuffisant","L'embauche du kiné coûte 30 000 €.","warning"); return False
+            conn.close(); self.show_game_message("Budget insuffisant",f"L'embauche du kiné coûte {cost:,} €.".replace(","," "),"warning"); return False
 
         if not self._staff_wage_ok(conn,"physio_hired","kiné",1,hire=True):
 
@@ -42556,7 +46975,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         conn.close()
 
-        if not self.show_game_message("Engager le kiné","Le kiné traitera les blessures individuelles. Chaque protocole coûte environ 2 100 € et comporte un risque d'échec.","info",confirm=True,confirm_text="ENGAGER • 30 000 €"):
+        if not self.show_game_message("Engager le kiné","Le kiné traitera les blessures individuelles. Chaque protocole coûte environ 2 100 € et comporte un risque d'échec.","info",confirm=True,confirm_text=f"ENGAGER • {cost:,} €".replace(","," ")):
 
             return False
 
@@ -42580,7 +46999,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             self.show_game_message("Match en cours","Le préparateur peut être engagé après la rencontre.","warning"); return False
 
-        cost=30000; conn=db(); status=conn.execute("SELECT value FROM meta WHERE key='preparateur_physique_hired'").fetchone()
+        cost=30000; conn=db(); cost=self._staff_scaled_cost(conn,cost); status=conn.execute("SELECT value FROM meta WHERE key='preparateur_physique_hired'").fetchone()
 
         if status and status["value"]=="1":
 
@@ -42590,7 +47009,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if budget<cost:
 
-            conn.close(); self.show_game_message("Budget insuffisant","L'embauche du préparateur physique coûte 30 000 €.","warning"); return False
+            conn.close(); self.show_game_message("Budget insuffisant",f"L'embauche du préparateur physique coûte {cost:,} €.".replace(","," "),"warning"); return False
 
         if not self._staff_wage_ok(conn,"preparateur_physique_hired","préparateur physique",1,hire=True):
 
@@ -42598,7 +47017,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         conn.close()
 
-        if not self.show_game_message("Engager le préparateur physique","Le préparateur physique planifie automatiquement un entraînement équilibré chaque semaine (technique, défense, tactique, finition, récupération, repos). Coût : 30 000 €.","info",confirm=True,confirm_text="ENGAGER • 30 000 €"):
+        if not self.show_game_message("Engager le préparateur physique",f"Le préparateur physique planifie automatiquement un entraînement équilibré chaque semaine (technique, défense, tactique, finition, récupération, repos). Coût : {cost:,} €.".replace(","," "),"info",confirm=True,confirm_text=f"ENGAGER • {cost:,} €".replace(","," ")):
 
             return False
 
@@ -42616,7 +47035,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def hire_generic_staff(self, key, name, cost):
 
-        conn=db(); current=conn.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+        conn=db(); cost=self._staff_scaled_cost(conn,int(cost)); current=conn.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
 
         if current and current["value"]=="1": conn.close(); self.show_game_message("Staff déjà engagé",f"Le {name} est déjà en poste.","info"); return False
 
@@ -42750,16 +47169,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             conn.close(); self.show_game_message("Protocole déjà tenté","Le kiné ne peut traiter ce joueur qu'une fois par jour.","info"); return False
 
-        cost=2100; budget=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"]
+        facility=conn.execute("SELECT medical_level FROM facility WHERE id=1").fetchone()
+        _physio_lv=self.staff_level(conn,"physio_hired")
+        _heal_days=_physio_lv//2+1
+        chance=min(.97,.70+max(0,int(facility["medical_level"])-1)*.04+.03*(_physio_lv-1))
+        cost=max(1000,2100-250*(_physio_lv-1)); budget=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"]
 
         if budget<cost:
 
-            conn.close(); self.show_game_message("Budget insuffisant","Le protocole du kiné coûte 2 100 €.","warning"); return False
-
-        facility=conn.execute("SELECT medical_level FROM facility WHERE id=1").fetchone()
-        _physio_lv=self.staff_level(conn,"physio_hired")
-        _heal_days=1+(_physio_lv-1)//2
-        chance=min(.96,.64+max(0,int(facility["medical_level"])-1)*.05+.03*(_physio_lv-1))
+            conn.close(); self.show_game_message("Budget insuffisant",f"Le protocole du kiné coûte {cost:,} €.".replace(","," "),"warning"); return False
 
         success=random.random()<chance
 
@@ -42781,7 +47199,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         add_news(conn,"Protocole kiné",body); conn.commit(); conn.close(); self.refresh_all()
 
-        self.show_game_message("Rapport du kiné",f"{body}\nCoût : 2 100 € • chance de réussite : {int(chance*100)} %.","success" if success else "warning"); return success
+        self.show_game_message("Rapport du kiné",f"{body}\nCoût : {str(cost).replace(',', ' ')} € • chance de réussite : {int(chance*100)} %.","success" if success else "warning"); return success
 
 
 
@@ -42953,6 +47371,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             return
 
         self.last_match_report=None; self.match_report_btn.setVisible(False); self.event_log.clear(); self.match_banner.setVisible(False)
+        self._cancel_match_replay(clear_last=True)
+        self._clear_commentary_queue()
 
         self.score_label.setText("0  —  0"); self.clock_label.setText("00:00"); self.match_progress.setValue(0); self.match_phase.setText("AVANT-MATCH")
 
@@ -43036,9 +47456,34 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         tactics = QLabel(f"SYSTÈME  {self.formation.currentText()}     •     MENTALITÉ  {self.mentality.currentText()}     •     RYTHME  {self.tempo.currentText()}")
 
-        tactics.setStyleSheet("font-weight:800;color:#cbb6ff;padding:5px;")
+        tactics.setStyleSheet("font-weight:800;color:#cbb6ff;padding:2px 5px;")
 
-        root.addWidget(tactics)
+        plan_report = self.opponent_match_plan_report(fx)
+        plan_summary = QLabel("")
+        plan_summary.setWordWrap(True); plan_summary.setObjectName("Muted")
+        plan_summary.setStyleSheet("font-size:7.4pt;color:#8fa3bd;padding:0 5px;")
+        plan_btn = QPushButton("PLAN DE MATCH"); plan_btn.setMinimumHeight(26)
+        plan_btn.setToolTip("Ouvrir l'analyse adversaire, le plan conseillé et les ajustements automatiques.")
+
+        def _refresh_prematch_plan_labels():
+            try:
+                tactics.setText(f"SYSTÈME  {self.formation.currentText()}     •     MENTALITÉ  {self.mentality.currentText()}     •     RYTHME  {self.tempo.currentText()}")
+                rep_now = self.opponent_match_plan_report(fx)
+                plan_summary.setText(rep_now.get("summary_line", "") + "\n" + self.match_plan_summary_text(
+                    rep_now.get("plan"), preset_key=self._current_tactics_preset_key()))
+            except Exception:
+                pass
+
+        def _open_plan_from_prematch():
+            self.open_match_plan_dialog(fx)
+            _refresh_prematch_plan_labels()
+
+        plan_btn.clicked.connect(lambda checked=False: _open_plan_from_prematch())
+        _refresh_prematch_plan_labels()
+        tactics_row = QHBoxLayout(); tactics_row.setSpacing(8)
+        tactics_row.addWidget(tactics, 1); tactics_row.addWidget(plan_btn)
+        root.addLayout(tactics_row)
+        root.addWidget(plan_summary)
 
         root.addWidget(QLabel("CINQ DE DÉPART  •  vérifie les titulaires avant le coup d'envoi"))
 
@@ -43302,6 +47747,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self._goal_pause_active = False; self._goal_was_running = False
 
+        self._cancel_match_replay(clear_last=True)
+        self._clear_commentary_queue()
+
         try:
             if self._goal_slow_timer is not None: self._goal_slow_timer.stop()
         except Exception: pass
@@ -43385,6 +47833,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             "red_penalty": {"h": 0, "a": 0},
 
             "coach_instruction":"","coach_instruction_remaining":0,"coach_original_tactics":{},
+            "coach_shout":"","coach_shout_remaining":0,"coach_shout_cooldown":0,"coach_shout_short":"",
 
             "individual_instructions": {},
 
@@ -43408,6 +47857,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         }
 
+        try:
+            _mp_cfg = self.get_match_plan_config()
+            self._match_plan_runtime = {"config": dict(_mp_cfg), "triggered": set(),
+                                        "active": None, "used": []}
+        except Exception:
+            self._match_plan_runtime = {"config": normalize_match_plan_config({}),
+                                        "triggered": set(), "active": None, "used": []}
+
         # PHOTO TACTIQUE POUR LE MOUCHARD 2D (retour « plus de deplacement en
 
         # fonction de la tactique ») : pressing, mentalite et preset du club du
@@ -43416,24 +47873,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         try:
 
-            _user_t={"pressing": int(self.press_intensity.currentIndex()) if hasattr(self,"press_intensity") else 1,
-
-                     "mentality": int(self.mentality.currentIndex()) if hasattr(self,"mentality") else 0,
-
-                     "preset": str(getattr(self,"active_tactic_preset","equilibre")),
-
-                     "formation": str(self.formation.currentText()).split("—")[0].strip() if hasattr(self,"formation") else "2-2",
-
-                     "style": str(getattr(self,"active_tactic_preset","equilibre")),
-
-                     "block": str(self.block_height.currentText()) if hasattr(self,"block_height") else "Médian",
-
-                     "width": str(self.attack_width.currentText()) if hasattr(self,"attack_width") else "Normale",
-
-                     "focus": str(self.attack_focus.currentText()) if hasattr(self,"attack_focus") else "Axe",
-
-                     "tempo": str(self.tempo.currentText()) if hasattr(self,"tempo") else "Normal"}
-
+            _user_t=self._tactics_2d_payload()
         except Exception:
 
             _user_t={"pressing":1,"mentality":0,"preset":"equilibre"}
@@ -43499,6 +47939,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             for b in self.match_speed_buttons.buttons(): b.setEnabled(True)
 
         self.coach_instruction_combo.setEnabled(True); self.coach_instruction_btn.setEnabled(True); self.coach_sub_btn.setEnabled(bool(bench)); self.coach_status_label.setText("COACH PRÊT")
+        self._refresh_shout_buttons()
 
         for v in self.stats_labels.values(): v.setText("0")
 
@@ -43507,6 +47948,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.match_banner.animate_action(kickoff_side,"kickoff")
 
         self._pitch_sync()
+
+        self._reset_key_moment_watch(show_kickoff=True)
 
         self.timer.start(self.match_interval_ms()); self.auto_btn.setText("Ⅱ  PAUSE")
 
@@ -43605,7 +48048,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 elif effective=="3d":
                     caption.setText("TERRAIN  •  VUE 3D  •  SALLE IMMERSIVE")
                 elif mode=="3d":
-                    caption.setText("TERRAIN  •  VUE 2D  •  REPLI AUTOMATIQUE (3D INDISPONIBLE)")
+                    if getattr(self,"_match_view_gated",False):
+                        caption.setText(self._match_3d_gate_caption())
+                    else:
+                        caption.setText("TERRAIN  •  VUE 2D  •  REPLI AUTOMATIQUE (3D INDISPONIBLE)")
                 else:
                     caption.setText("TERRAIN  •  VUE 2D  •  VUE DU DIRECT")
             combo=getattr(self,"match_view_combo",None)
@@ -43618,6 +48064,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 tip="Affichage du match : texte, terrain 2D ou salle 3D."
                 if mode=="3d" and effective=="2d" and reason:
                     tip+=f" Repli 2D : {reason}"
+                elif mode=="3d" and effective=="2d" and getattr(self,"_match_view_gated",False):
+                    tip+=" " + self._match_3d_gate_caption().replace("TERRAIN  •  ","")
                 combo.setToolTip(tip)
             cam=getattr(self,"match_camera_btn",None)
             if cam is not None:
@@ -43625,19 +48073,89 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 pitch=getattr(self,"match_pitch",None)
                 if pitch is not None and hasattr(pitch,"camera_label"):
                     cam.setText(f"CAMÉRA : {pitch.camera_label()}")
+                if cam.isVisible():
+                    cam.setToolTip("Changer de caméra 3D : tactique, TV (bord de salle) ou derrière le but.")
+            rep=getattr(self,"match_replay_btn",None)
+            if rep is not None:
+                rep.setVisible(mode!="text" and bool(getattr(self,"_last_replay_clip",None)))
+            if mode=="text":
+                self._cancel_match_replay(clear_last=False)
+        except Exception:
+            pass
+
+    def _match_3d_gate_allowed(self):
+        """La 3D est réservée aux vitesses 1×/2× ou aux temps forts du mode
+        MOMENTS CLÉS (ralenti sur action chaude / but)."""
+        s = getattr(self, "match_state", None)
+        active = bool(s and not s.get("finished", True))
+        if not active:
+            return True
+        # Un but s'affiche TOUJOURS en 3D (temps bloqué de la célébration),
+        # même si la vitesse courante est 4×/8× ou hors mode moments clés.
+        if bool(getattr(self, "_goal_pause_active", False)):
+            return True
+        if self._key_moments_enabled():
+            now = time.monotonic()
+            return now < float(getattr(self, "_key_play_until", 0.0) or 0.0)
+        try:
+            speed = int(self.match_speed_slider.value())
+        except Exception:
+            speed = 1
+        return speed <= 2
+
+    def _match_3d_gate_caption(self):
+        if self._key_moments_enabled():
+            return "TERRAIN  •  VUE 2D  •  MOMENTS CLÉS (3D SUR LES TEMPS FORTS)"
+        return "TERRAIN  •  VUE 2D  •  3D RÉSERVÉE À 1×/2× (VITESSE ACTUELLE)"
+
+    def _refresh_match_3d_gate(self):
+        try:
+            mode = str((self.game_options or {}).get("match_view_mode", "3d") or "3d").lower()
+            if mode != "3d":
+                return
+            pitch = getattr(self, "match_pitch", None)
+            if pitch is None or not hasattr(pitch, "set_view_mode"):
+                return
+            allowed = self._match_3d_gate_allowed()
+            target = "3d" if allowed else "2d"
+            if (getattr(pitch, "effective_mode", None) == target
+                    and bool(getattr(self, "_match_view_gated", False)) == (not allowed)):
+                self._sync_match_view_ui("3d", target)
+                return
+            self._match_view_fallback_reason = ""
+            try:
+                eff = pitch.set_view_mode(target)
+            except Exception as exc:
+                self._match_view_fallback_reason = str(exc)
+                eff = "2d"
+            try:
+                if hasattr(pitch, "fallback_reason") and callable(pitch.fallback_reason):
+                    reason = pitch.fallback_reason()
+                    if reason:
+                        self._match_view_fallback_reason = reason
+            except Exception:
+                pass
+            self._match_view_gated = bool((not allowed) and eff == "2d")
+            self._sync_match_view_ui("3d", eff)
         except Exception:
             pass
 
     def apply_match_view_mode(self):
-        """Applique le mode d'affichage du match : texte, 2D ou 3D avec repli 2D."""
+        """Applique le mode d'affichage du match : texte, 2D ou 3D (3D ciblée
+        1×/2× ou temps forts MOMENTS CLÉS, avec repli 2D automatique)."""
         mode=str((self.game_options or {}).get("match_view_mode","3d") or "3d").lower()
         if mode not in ("text","2d","3d"): mode="3d"
         self._match_view_fallback_reason=""
+        self._match_view_gated=False
         pitch=getattr(self,"match_pitch",None)
-        effective=mode
+        target_mode=mode
+        if mode=="3d" and not self._match_3d_gate_allowed():
+            target_mode="2d"
+            self._match_view_gated=True
+        effective=target_mode
         if pitch is not None and hasattr(pitch,"set_view_mode"):
             try:
-                effective=pitch.set_view_mode(mode)
+                effective=pitch.set_view_mode(target_mode)
             except Exception as exc:
                 self._match_view_fallback_reason=str(exc)
                 effective="2d"
@@ -43648,26 +48166,94 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                         self._match_view_fallback_reason=reason
             except Exception:
                 pass
+            if effective=="3d":
+                self._match_view_gated=False
+            elif not self._match_view_gated and mode=="3d" and target_mode=="3d":
+                self._match_view_gated=False
         elif mode=="3d":
             effective="2d"
-            self._match_view_fallback_reason="module 3D indisponible"
+            if target_mode=="3d":
+                self._match_view_fallback_reason="module 3D indisponible"
         self._sync_match_view_ui(mode,effective)
+
+    def _show_commentary_line(self, display, color, category):
+        try:
+            if not hasattr(self, "commentary_label"):
+                return
+            self.commentary_label.setText(display)
+            accent = MATCH_COMMENTARY_ACCENTS.get(str(category or ""), "#5d86b8")
+            self.commentary_label.setStyleSheet(
+                f"background:#0d1725;border:1px solid #1f2f47;border-left:3px solid {accent};"
+                f"border-radius:7px;padding:3px 10px;color:#ccd9ea;font-size:8.2pt;font-weight:600;")
+        except Exception:
+            pass
+
+    def _ensure_commentary_timer(self):
+        try:
+            t = getattr(self, "_commentary_timer", None)
+            if t is None:
+                return
+            if self._commentary_queue:
+                if not t.isActive():
+                    t.start()
+            else:
+                t.stop()
+        except Exception:
+            pass
+
+    def _pump_commentary_queue(self):
+        """Affiche la ligne suivante quand la précédente a eu le temps d'être lue."""
+        try:
+            now = time.monotonic()
+            if now < float(getattr(self, "_commentary_show_until", 0.0) or 0.0):
+                return
+            q = getattr(self, "_commentary_queue", None)
+            if not q:
+                self._ensure_commentary_timer()
+                return
+            display, color, category = q.pop(0)
+            self._show_commentary_line(display, color, category)
+            self._commentary_show_until = now + 1.15
+            if not q:
+                self._ensure_commentary_timer()
+        except Exception:
+            pass
+
+    def _clear_commentary_queue(self):
+        try:
+            self._commentary_queue = []
+            self._commentary_show_until = 0.0
+            self._commentary_timer.stop()
+        except Exception:
+            pass
 
     def _append_commentary(self, line, category, elapsed):
         if not line or not hasattr(self, "commentary_label"):
             return
         stamp=f"{int(elapsed)//60:02d}:{int(elapsed)%60:02d}"
-        colors={"goal":"#8fe0a3","shot":"#ffd98a","save":"#9cc9ff",
-                "yellow_card":"#ffd166","red":"#ff9daa","fulltime":"#c9a8ff",
-                "halftime":"#c9a8ff","kickoff":"#7fb7e8"}
-        color=colors.get(str(category or ""),"#dce8f8")
-        self.commentary_label.setText(f"{stamp}  •  {line}")
+        cat=str(category or "")
+        color=MATCH_COMMENTARY_ACCENTS.get(cat,"#dce8f8")
+        display=f"{stamp}  •  {line}"
         try:
             self.commentary_log.append(
                 f"<span style='color:{color};'><b>{stamp}</b> — {html.escape(line)}</span>")
             self.commentary_log.ensureCursorVisible()
         except Exception:
             pass
+        # Les temps forts passent devant ; le jeu courant attend son tour si
+        # une ligne précédente est encore affichée (lisibilité en 4×/8×).
+        now = time.monotonic()
+        priority = cat in MATCH_COMMENTARY_PRIORITY
+        if not priority and (self._commentary_queue
+                             or now < float(getattr(self, "_commentary_show_until", 0.0) or 0.0)):
+            self._commentary_queue.append((display, color, cat))
+            if len(self._commentary_queue) > 8:
+                del self._commentary_queue[:len(self._commentary_queue) - 8]
+            self._ensure_commentary_timer()
+            return
+        self._show_commentary_line(display, color, cat)
+        self._commentary_show_until = now + (1.45 if priority else 1.10)
+        self._ensure_commentary_timer()
 
     def log_match_event(self, markup, category="event", minute=None):
 
@@ -43680,6 +48266,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         if not state:
 
             return
+
+        if self._key_moments_enabled() and str(category or "") in KEY_MOMENT_CATEGORIES:
+
+            state["_key_signal"] = str(category)
 
         plain = re.sub(r"<br\s*/?>", "\n", markup, flags=re.IGNORECASE)
 
@@ -43711,19 +48301,155 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if sound_name and getattr(self,"arena_sound",None) is not None:
 
+                if category=="fulltime":
+
+                    self.arena_sound.stop_ambience()
+
                 if category=="kickoff" and elapsed<=1:
 
                     self.arena_sound.start_ambience()
 
-                elif category=="fulltime":
-
-                    self.arena_sound.stop_ambience()
-
-                self.arena_sound.play(sound_name)
+                # Micro-sons du jeu courant : jamais en accéléré 4×/8× ni en
+                # FINIR, et espacés pour éviter la mitraillette de passes.
+                _now=time.monotonic()
+                _min_gap={"pass":0.34,"ooh":0.80,"applause":1.00,"shot":0.08,
+                          "save":0.08,"whistle":0.28,"buzzer":0.50,"goal":0.30,
+                          "post":0.10}.get(str(sound_name),0.05)
+                if category in ("pass","interception","turnover"):
+                    try: _speed=int(self.match_speed_slider.value())
+                    except Exception: _speed=1
+                    if getattr(self,"_fast_forward_match",False) or (_speed>2 and not self._key_moments_live()):
+                        _min_gap=None
+                    else:
+                        _min_gap=0.36
+                if getattr(self,"_fast_forward_match",False) and category!="fulltime":
+                    _min_gap=None
+                if not isinstance(getattr(self,"_last_match_sfx_at",None),dict):
+                    self._last_match_sfx_at={}
+                if _min_gap is not None and (_now-float(self._last_match_sfx_at.get(str(sound_name),-99.0)))>=_min_gap:
+                    self.arena_sound.play(sound_name)
+                    self._last_match_sfx_at[str(sound_name)]=_now
 
         except Exception as exc:
 
             self.log_error("match_commentary",exc)
+
+        try:
+
+            self._schedule_match_replay(category, plain)
+
+        except Exception as exc:
+
+            self.log_error("match_replay_schedule", exc)
+
+    # ------------------------------------------------------------------ replays
+    def _match_replay_allowed(self):
+        s = getattr(self, "match_state", None)
+        if not s or s.get("finished", True) or s.get("half_time_break"):
+            return False
+        if getattr(self, "_fast_forward_match", False):
+            return False
+        if str((self.game_options or {}).get("match_view_mode", "3d") or "3d").lower() == "text":
+            return False
+        pitch = getattr(self, "match_pitch", None)
+        panel = getattr(self, "pitch_panel", None)
+        if pitch is None or panel is None or panel.isHidden():
+            return False
+        inset = getattr(self, "match_replay_inset", None)
+        return inset is not None
+
+    def _schedule_match_replay(self, category, plain=""):
+        """Programme la capture d'un replay juste après un temps fort."""
+        cat = str(category or "")
+        if cat not in MATCH_REPLAY_CATEGORIES:
+            return False
+        if not self._match_replay_allowed():
+            return False
+        txt = re.sub(r"^\s*\d{1,2}:\d{2}\s*[—–-]\s*", "", str(plain or "")).strip()
+        self._pending_replay_kind = cat
+        self._pending_replay_detail = txt[:90]
+        delay = int(MATCH_REPLAY_DELAYS.get(cat, 300) or 300)
+        try:
+            self._replay_schedule_timer.start(max(0, delay))
+        except Exception:
+            return False
+        return True
+
+    def _start_scheduled_replay(self):
+        kind = str(getattr(self, "_pending_replay_kind", "") or "")
+        if not kind:
+            return False
+        detail = str(getattr(self, "_pending_replay_detail", "") or "")
+        self._pending_replay_kind = ""
+        self._pending_replay_detail = ""
+        if not self._match_replay_allowed():
+            return False
+        if kind == "goal":
+            try:
+                goals = (self.match_state or {}).get("goals") or []
+                if goals and goals[-1].get("scorer"):
+                    detail = str(goals[-1]["scorer"])
+            except Exception:
+                pass
+        pitch = getattr(self, "match_pitch", None)
+        inset = getattr(self, "match_replay_inset", None)
+        try:
+            clip = pitch.capture_replay(kind, detail)
+        except Exception as exc:
+            self.log_error("match_replay_capture", exc)
+            clip = None
+        if not clip or inset is None:
+            return False
+        self._last_replay_clip = clip
+        btn = getattr(self, "match_replay_btn", None)
+        if btn is not None:
+            try:
+                btn.setVisible(True)
+                btn.setToolTip(f"Rejouer le dernier temps fort en ralenti ({clip.get('label', 'TEMPS FORT')}).")
+            except Exception:
+                pass
+        return bool(inset.show_clip(clip))
+
+    def _replay_last_highlight(self):
+        """Bouton REPLAY : rejoue le dernier temps fort (ou l'instant présent)."""
+        if not self._match_replay_allowed():
+            return False
+        inset = getattr(self, "match_replay_inset", None)
+        pitch = getattr(self, "match_pitch", None)
+        if inset is None or pitch is None:
+            return False
+        clip = getattr(self, "_last_replay_clip", None)
+        if clip is None:
+            try:
+                clip = pitch.capture_replay("highlight", "Dernier temps fort")
+            except Exception:
+                clip = None
+        if not clip:
+            return False
+        self._last_replay_clip = clip
+        return bool(inset.show_clip(clip))
+
+    def _cancel_match_replay(self, clear_last=False):
+        try:
+            self._replay_schedule_timer.stop()
+        except Exception:
+            pass
+        self._pending_replay_kind = ""
+        self._pending_replay_detail = ""
+        inset = getattr(self, "match_replay_inset", None)
+        if inset is not None:
+            try:
+                inset.stop()
+            except Exception:
+                pass
+        if clear_last:
+            self._last_replay_clip = None
+            btn = getattr(self, "match_replay_btn", None)
+            if btn is not None:
+                try:
+                    btn.setVisible(False)
+                except Exception:
+                    pass
 
 
 
@@ -44048,6 +48774,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             "tactics": {key:getattr(self,key).currentText() for key in ("formation","mentality","tempo","press_intensity","block_height","attack_width","attack_focus","rotation_style","goalkeeper_distribution")},
 
+            "match_plan": list((getattr(self, "_match_plan_runtime", {}) or {}).get("used") or []),
+
         }
 
 
@@ -44086,6 +48814,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             shoot_block="SÉANCE DE 10 M\n"+"\n".join(lines)+"\n\n"
 
+        plan_used = report.get("match_plan") or []
+        if plan_used:
+            plan_auto_block = "AJUSTEMENTS AUTO : " + " • ".join(
+                f"{int(item.get('minute', 0) or 0)}e {item.get('label', '')} → {item.get('instruction_name', '')}"
+                for item in plan_used)
+        else:
+            plan_auto_block = "AJUSTEMENTS AUTO : aucun déclenché."
+
         return (
 
             f"RAPPORT DE MATCH — {score_line}\n"
@@ -44100,7 +48836,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             f"Changements : {report['subs']} (club) – {report['opponent_subs']} (adversaire) • Jaunes : {report['yellow_cards'][0]}–{report['yellow_cards'][1]} • Rouges : {report['red_cards_by_team'][0]}–{report['red_cards_by_team'][1]} • Blessures : {len(report['injuries'])}\n\n"
 
-            f"PLAN DE MATCH\n{report['tactics']['formation']} • {report['tactics']['mentality']} • {report['tactics']['tempo']} • pressing {report['tactics']['press_intensity']} • bloc {report['tactics']['block_height']}\n\n"
+            f"PLAN DE MATCH\n{report['tactics']['formation']} • {report['tactics']['mentality']} • {report['tactics']['tempo']} • pressing {report['tactics']['press_intensity']} • bloc {report['tactics']['block_height']}\n{plan_auto_block}\n\n"
 
             f"{shoot_block}"
 
@@ -44357,11 +49093,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             try: self.match_pitch.set_paused(True)
             except Exception: pass
 
+            self._refresh_match_speed_ui()
+
         elif self.match_state.get("half_time_break"):
 
             self.resume_second_half()
 
         else:
+
+            self._refresh_match_speed_ui()
 
             self.timer.start(self.match_interval_ms()); self.auto_btn.setText("Ⅱ  PAUSE")
 
@@ -44372,76 +49112,108 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
-    def apply_match_instruction(self):
-
+    def apply_match_instruction(self, key=None, source_label=""):
+        """Applique une consigne du direct (5 min). `key` permet au plan de
+        match automatique de déclencher la même mécanique sans second clic."""
         state=self.match_state
-
         if not state or state.get("finished",True): return False
-
-        instructions={
-
-            "pressing":("Pressing haut",{"mentality":"Pressing haut","tempo":"Rapide","press_intensity":"Haut","block_height":"Haut"}),
-
-            "counter":("Bloc bas & contre",{"formation":"2-2 · Largeur","mentality":"Prudente","tempo":"Rapide","press_intensity":"Bas","block_height":"Bas","attack_focus":"Pivot"}),
-
-            "possession":("Conserver le ballon",{"mentality":"Équilibrée","tempo":"Patient","press_intensity":"Médian","block_height":"Médian","attack_width":"Large","goalkeeper_distribution":"Courte"}),
-
-            "wings":("Attaquer les ailes",{"formation":"4-0 · Mouvement","mentality":"Offensive","tempo":"Rapide","attack_width":"Large","attack_focus":"Ailes"}),
-
-            "powerplay":("Gardien volant",{"formation":"Gardien volant · Risqué","mentality":"Offensive","tempo":"Rapide","press_intensity":"Haut","block_height":"Haut"}),
-
-        }
-
-        key=self.coach_instruction_combo.currentData(); instruction=instructions.get(key)
-
-        if not instruction: return False
-
-        name,values=instruction
-
-        if not state.get("coach_instruction_remaining",0):
-
-            state["coach_original_tactics"]={key:getattr(self,key).currentText() for key in values}
-
-        previous_flag=getattr(self,"_applying_tactic_preset",False); self._applying_tactic_preset=True
-
-        for control,value in values.items(): getattr(self,control).setCurrentText(value)
-
-        self._applying_tactic_preset=previous_flag
-
+        if key is None:
+            key=self.coach_instruction_combo.currentData()
+        spec=COACH_INSTRUCTIONS.get(key)
+        if not spec: return False
+        name=spec["name"]; values=spec["values"]; short_name=spec["short"]
         try:
-            _t=state.setdefault("tactics_2d",{}).setdefault("h",{})
-            _t.update({"pressing":int(self.press_intensity.currentIndex()),
-                       "mentality":int(self.mentality.currentIndex()),
-                       "preset":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
-                       "formation":str(self.formation.currentText()).split("—")[0].strip(),
-                       "style":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
-                       "block":str(self.block_height.currentText()),
-                       "width":str(self.attack_width.currentText()),
-                       "focus":str(self.attack_focus.currentText()),
-                       "tempo":str(self.tempo.currentText())})
+            combo=getattr(self,"coach_instruction_combo",None)
+            if combo is not None and key is not None:
+                idx=combo.findData(key)
+                if idx>=0 and combo.currentIndex()!=idx:
+                    combo.blockSignals(True); combo.setCurrentIndex(idx); combo.blockSignals(False)
         except Exception:
             pass
-
+        if not state.get("coach_instruction_remaining",0):
+            state["coach_original_tactics"]={control:getattr(self,control).currentText() for control in values}
+        previous_flag=getattr(self,"_applying_tactic_preset",False); self._applying_tactic_preset=True
+        for control,value in values.items(): getattr(self,control).setCurrentText(value)
+        self._applying_tactic_preset=previous_flag
+        try:
+            _t=state.setdefault("tactics_2d",{}).setdefault("h",{})
+            _t.update(self._tactics_2d_payload())
+        except Exception:
+            pass
         state["coach_instruction"]=name; state["coach_instruction_remaining"]=5
-
-        short_name={"Pressing haut":"PRESSING HAUT","Bloc bas & contre":"BLOC BAS","Conserver le ballon":"POSSESSION","Attaquer les ailes":"JEU SUR LES AILES","Gardien volant":"GARDIEN VOLANT"}.get(name,name.upper())
-
         state["coach_instruction_short"]=short_name
-
-        self.coach_status_label.setText(f"{short_name}  •  5 MIN")
-
+        state["coach_instruction_source"]="plan" if source_label else "coach"
+        status=f"{short_name}  •  5 MIN"
+        if source_label:
+            status+=f"  •  PLAN AUTO ({source_label})"
+        self.coach_status_label.setText(status)
         stamp=self.current_match_timestamp()
-
-        self.log_match_event(f"<span style='color:#c9a8ff'><b>{stamp} — Consigne coach :</b></span> {name} (5 minutes).","coach",state["minute"])
-
-        side="h" if state.get("is_home",True) else "a"; self.match_banner.animate_action(side,"build")
-
+        if source_label:
+            self.log_match_event(f"<span style='color:#d6b45d'><b>{stamp} — Plan de match ({source_label}) :</b></span> {name} (5 minutes).","coach",state["minute"])
+        else:
+            self.log_match_event(f"<span style='color:#c9a8ff'><b>{stamp} — Consigne coach :</b></span> {name} (5 minutes).","coach",state["minute"])
+        side="h" if state.get("is_home",True) else "a"; self.match_banner.animate_action(side,"instruction",detail=name)
         try: self._update_live_match_widgets()
         except Exception: pass
-
+        try: self._pitch_sync()
+        except Exception: pass
         return True
 
 
+
+    def _evaluate_match_plan(self):
+        """Applique la règle automatique du plan de match si le scénario se présente.
+
+        Une seule utilisation par scénario et par match, sans écraser une
+        consigne manuelle ou automatique déjà en cours (5 min)."""
+        s = getattr(self, "match_state", None)
+        rt = getattr(self, "_match_plan_runtime", None)
+        if not s or s.get("finished") or s.get("half_time_break") or not rt:
+            return None
+        if getattr(self, "_fast_forward_match", False):
+            return None
+        cfg = normalize_match_plan_config(rt.get("config") or {})
+        if not cfg.get("auto"):
+            return None
+        if int(s.get("coach_instruction_remaining", 0) or 0) > 0:
+            return None
+        elapsed = int(s.get("elapsed_seconds", 0) or 0)
+        if elapsed <= 0 or elapsed >= 2400 or elapsed == 1200:
+            return None
+        is_home = bool(s.get("is_home", True))
+        hg, ag = int(s.get("hg", 0) or 0), int(s.get("ag", 0) or 0)
+        ours, theirs = (hg, ag) if is_home else (ag, hg)
+        diff = ours - theirs
+        remaining = 2400 - elapsed
+        triggered = rt.setdefault("triggered", set())
+        scenario = None
+        if (remaining <= 360 and diff <= 0 and abs(diff) <= 1
+                and cfg.get("final_push") not in (None, "", "none")):
+            scenario = "final_push"
+        elif (diff < 0 and (diff <= -2 or elapsed >= 1500)
+              and cfg.get("reaction") not in (None, "", "none")):
+            scenario = "reaction"
+        elif (diff > 0 and (diff >= 2 or elapsed >= 1800)
+              and cfg.get("protect") not in (None, "", "none")):
+            scenario = "protect"
+        if scenario is None or scenario in triggered:
+            return None
+        rule_key = cfg.get(scenario)
+        if rule_key not in COACH_INSTRUCTIONS:
+            return None
+        triggered.add(scenario)
+        label = MATCH_PLAN_SCENARIO_LABELS.get(scenario, scenario)
+        ok = self.apply_match_instruction(rule_key, source_label=label)
+        if not ok:
+            triggered.discard(scenario)
+            return None
+        entry = {"scenario": scenario, "label": label, "instruction": rule_key,
+                 "instruction_name": COACH_INSTRUCTIONS[rule_key]["name"],
+                 "elapsed": elapsed, "minute": int(s.get("minute", 0) or 0),
+                 "score": (hg, ag)}
+        rt["active"] = entry
+        rt.setdefault("used", []).append(entry)
+        return entry
 
     def _restore_match_instruction(self,state,announce=False):
 
@@ -44459,15 +49231,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         try:
             _t=state.setdefault("tactics_2d",{}).setdefault("h",{})
-            _t.update({"pressing":int(self.press_intensity.currentIndex()),
-                       "mentality":int(self.mentality.currentIndex()),
-                       "preset":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
-                       "formation":str(self.formation.currentText()).split("—")[0].strip(),
-                       "style":str(getattr(self,"active_tactic_preset","equilibre") or "equilibre"),
-                       "block":str(self.block_height.currentText()),
-                       "width":str(self.attack_width.currentText()),
-                       "focus":str(self.attack_focus.currentText()),
-                       "tempo":str(self.tempo.currentText())})
+            _t.update(self._tactics_2d_payload())
+            self._pitch_sync()
             self._update_live_match_widgets()
         except Exception:
             pass
@@ -44502,25 +49267,94 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
+    def _refresh_shout_buttons(self):
+        """Boutons du bord du terrain : actifs en direct, repos pendant/après un cri."""
+        s=getattr(self,"match_state",None)
+        live=bool(s and not s.get("finished",True) and not s.get("half_time_break"))
+        active=bool(s and int(s.get("coach_shout_remaining",0) or 0)>0)
+        cd=int(s.get("coach_shout_cooldown",0) or 0) if s else 0
+        for b in getattr(self,"shout_buttons",{}).values():
+            try: b.setEnabled(live and not active and cd<=0)
+            except Exception: pass
+        if hasattr(self,"shout_status_label"):
+            if not live: txt=""
+            elif active: txt=f"{s.get('coach_shout_short','')}  •  {s.get('coach_shout_remaining')} MIN"
+            elif cd>0: txt=f"CRIS EN REPOS  •  {cd} MIN"
+            else: txt="À VOUS DE JOUER"
+            self.shout_status_label.setText(txt)
+
+    def apply_touchline_shout(self,key):
+        """Cri du bord du terrain : effet immédiat (moral, forme, momentum)
+        + modificateurs temporaires (3-4 min) via _tactical_profile_mods,
+        puis temps de repos. Se cumule avec la consigne tactique en cours."""
+        s=self.match_state
+        shout=next((x for x in TOUCHLINE_SHOUTS if x["key"]==key),None)
+        if not s or shout is None or s.get("finished",True): return False
+        if s.get("half_time_break"): return False
+        if int(s.get("coach_shout_remaining",0) or 0)>0 or int(s.get("coach_shout_cooldown",0) or 0)>0: return False
+        if key=="gagnez_temps":
+            _diff=(int(s.get("hg",0) or 0)-int(s.get("ag",0) or 0)) if s.get("is_home",True) else (int(s.get("ag",0) or 0)-int(s.get("hg",0) or 0))
+            if _diff<=-2:
+                self.log_match_event(f"{self.current_match_timestamp()} — Perdre du temps en étant menés de {abs(_diff)} buts ? Le banc refuse.","coach",s.get("minute",1))
+                return False
+        _mom=float(shout.get("momentum",0) or 0)
+        if _mom:
+            s["momentum"]=max(-20,min(20,float(s.get("momentum",0) or 0)+_mom))
+        _cond=float(shout.get("condition",0) or 0)
+        if _cond:
+            for _pid in [int(pl["id"]) for pl in (s.get("lineup") or []) if pl.get("id")]:
+                s.setdefault("conditions",{})[_pid]=max(5,min(100,float(s.get("conditions",{}).get(_pid,70) or 70)+_cond))
+        _mor=int(shout.get("morale",0) or 0)
+        if _mor:
+            _c=None
+            try:
+                _c=db(); _c.execute("UPDATE player SET morale=MIN(100,MAX(0,morale+?)) WHERE club_id=1",(_mor,)); _c.commit()
+            except Exception as exc:
+                self.log_error("shout_morale",exc)
+            finally:
+                if _c is not None: _c.close()
+        s["coach_shout"]=key; s["coach_shout_short"]=str(shout.get("short") or key.upper())
+        s["coach_shout_remaining"]=int(shout.get("duration",3) or 3)
+        try:
+            _t=s.setdefault("tactics_2d",{}).setdefault("h",{})
+            if shout.get("tempo"): _t["tempo"]=shout["tempo"]
+        except Exception:
+            pass
+        self.log_match_event(f"<b>{self.current_match_timestamp()} — Bord du terrain :</b> {shout['message']}","coach",s.get("minute",1))
+        try: self.match_banner.animate_action("h" if s.get("is_home",True) else "a","instruction",detail=str(shout.get("short") or shout.get("label") or "CRI"))
+        except Exception: pass
+        try: self._pitch_sync()
+        except Exception: pass
+        self._refresh_shout_buttons()
+        return True
+
+    def tick_match_shout(self,minute):
+        s=self.match_state
+        if not s: return
+        if int(s.get("coach_shout_remaining",0) or 0)>0:
+            s["coach_shout_remaining"]-=1
+            if s["coach_shout_remaining"]<=0:
+                _sh=next((x for x in TOUCHLINE_SHOUTS if x["key"]==s.get("coach_shout")),None)
+                s["coach_shout_cooldown"]=int(_sh.get("cooldown",6) or 6) if _sh else 6
+                s["coach_shout"]=""
+                try:
+                    _t=s.setdefault("tactics_2d",{}).setdefault("h",{})
+                    _t.update(self._tactics_2d_payload())
+                    self._pitch_sync()
+                except Exception: pass
+                self.log_match_event(f"{self.current_match_timestamp()} — Fin du cri « {_sh['label'] if _sh else ''} ». Retour au plan de jeu.","coach",minute)
+        elif int(s.get("coach_shout_cooldown",0) or 0)>0:
+            s["coach_shout_cooldown"]-=1
+        self._refresh_shout_buttons()
+
     def open_live_substitution_dialog(self):
+
+        if not self._live_substitution_guard():
+            return False
 
         state=self.match_state
 
-        if not state or state.get("finished",True):
-
-            self.show_game_message("Remplacement","Les changements seront disponibles au coup d'envoi.","info"); return False
-
-        manager_side="h" if state.get("is_home",True) else "a"
-
-        if int(state.get("players_on",{}).get(manager_side,5))<5:
-
-            self.show_game_message("Infériorité numérique","Attends la fin des deux minutes d'exclusion ou un but encaissé qui autorise le remplacement.","info"); return False
-
-        if not state.get("bench"):
-
-            self.show_game_message("Banc vide","Aucun remplaçant n'est disponible.","warning"); return False
-
-        dialog=QDialog(self); dialog.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dialog.setWindowTitle("Remplacement en direct"); dialog.setFixedWidth(560)
+        dialog=QDialog(self); dialog.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dialog.setWindowTitle("Remplacement en direct"); dialog.setFixedWidth(580)
 
         root=QVBoxLayout(dialog); root.setContentsMargins(16,16,16,16); root.setSpacing(10)
 
@@ -44528,17 +49362,46 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         title=QLabel("CHANGEMENT VOLANT"); title.setStyleSheet("font-size:12pt;font-weight:900;color:#cdb8ff;")
 
-        layout.addWidget(title); layout.addWidget(QLabel("Choisis le joueur qui sort et son remplaçant. Le changement est immédiat.")); root.addWidget(panel)
+        layout.addWidget(title); layout.addWidget(QLabel("Choisis le joueur qui sort et son remplaçant. Le changement est immédiat sur le terrain.")); root.addWidget(panel)
 
         out_combo=QComboBox(); in_combo=QComboBox()
 
-        for player in state.get("lineup",[]): out_combo.addItem(f"#{int(player['shirt_number'] or 0):02d}  {player['first_name']} {player['last_name']}  •  {player['position']}",player["id"])
+        # Les plus fatigués en premier ; le remplaçant conseillé est présélectionné
+        # pour qu'un simple Entrée valide la meilleure rotation.
+        lineup_sorted = sorted(state.get("lineup", []),
+                               key=lambda p: (self._live_sub_condition(p), str(p.get("position") or "")))
+        for player in lineup_sorted:
+            cond = self._live_sub_condition(player)
+            out_combo.addItem(f"#{int(player['shirt_number'] or 0):02d}  {player['first_name']} {player['last_name']}  •  {player['position']}  •  forme {rating20(cond)}/20",player["id"])
 
-        for player in state.get("bench",[]): in_combo.addItem(f"#{int(player['shirt_number'] or 0):02d}  {player['first_name']} {player['last_name']}  •  {player['position']}",player["id"])
+        def _fill_in_combo(*_args):
+            in_combo.blockSignals(True)
+            in_combo.clear()
+            out_id = out_combo.currentData()
+            rows = self._live_sub_candidates_for(out_id)
+            for row in rows:
+                player = row["in"]
+                in_combo.addItem(
+                    f"#{int(player['shirt_number'] or 0):02d}  {player['first_name']} {player['last_name']}  "
+                    f"•  {player['position']}  •  forme {rating20(row['in_cond'])}/20  ({row['gain']:+.1f})",
+                    player["id"])
+            if not in_combo.count():
+                for player in state.get("bench", []):
+                    cond = self._live_sub_condition(player)
+                    in_combo.addItem(f"#{int(player['shirt_number'] or 0):02d}  {player['first_name']} {player['last_name']}  •  {player['position']}  •  forme {rating20(cond)}/20", player["id"])
+            in_combo.blockSignals(False)
+
+        out_combo.currentIndexChanged.connect(_fill_in_combo)
+        _fill_in_combo()
 
         root.addWidget(QLabel("JOUEUR À SORTIR")); root.addWidget(out_combo); root.addWidget(QLabel("REMPLAÇANT À FAIRE ENTRER")); root.addWidget(in_combo)
 
-        buttons=QHBoxLayout(); buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.clicked.connect(dialog.reject); confirm=QPushButton("EFFECTUER LE CHANGEMENT"); confirm.setObjectName("Primary"); confirm.clicked.connect(dialog.accept); buttons.addWidget(cancel); buttons.addWidget(confirm); root.addLayout(buttons)
+        suggestion = QLabel("Entrée valide directement la rotation conseillée.")
+        suggestion.setObjectName("Muted")
+        suggestion.setStyleSheet("font-size:7.5pt;color:#8fa0b8;")
+        root.addWidget(suggestion)
+
+        buttons=QHBoxLayout(); buttons.addStretch(); cancel=QPushButton("ANNULER"); cancel.clicked.connect(dialog.reject); confirm=QPushButton("EFFECTUER LE CHANGEMENT"); confirm.setObjectName("Primary"); confirm.clicked.connect(dialog.accept); confirm.setDefault(True); confirm.setAutoDefault(True); buttons.addWidget(cancel); buttons.addWidget(confirm); root.addLayout(buttons)
 
         if dialog.exec()==QDialog.Accepted:
 
@@ -44575,6 +49438,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.log_match_event(f"{self.current_match_timestamp()} — Remplacement {source} : {outgoing['first_name']} {outgoing['last_name']} ⇢ {incoming['first_name']} {incoming['last_name']}.","substitution",stamp)
 
         self._update_live_match_widgets()
+        try: self._pitch_sync()
+        except Exception: pass
 
         side="h" if state.get("is_home",True) else "a"; self.match_banner.animate_action(side,"substitution",detail=f"{outgoing['first_name']} {outgoing['last_name']} ⇢ {incoming['first_name']} {incoming['last_name']}")
 
@@ -44586,11 +49451,153 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def match_interval_ms(self):
 
+        if self._key_moments_live():
+
+            if time.monotonic() < float(getattr(self, "_key_play_until", 0.0) or 0.0):
+
+                return int(getattr(self, "_key_watch_interval_override", None) or KEY_MOMENT_WATCH_MS)
+
+            return KEY_MOMENT_SKIP_MS
+
         intervals={1:20000,2:10000,3:5000,4:2000,5:1000,6:600,7:300,8:100}
 
         return intervals.get(self.match_speed_slider.value() if hasattr(self,"match_speed_slider") else 2,600)
 
+    # ------------------------------------------------------------------ remplacements rapides
+    def _live_sub_condition(self, player):
+        try:
+            s = self.match_state or {}
+            pid = player.get("id")
+            conds = s.get("conditions") or {}
+            if pid in conds:
+                return float(conds.get(pid) or 75)
+            return float(player.get("condition", 75) or 75)
+        except Exception:
+            return 75.0
 
+    @staticmethod
+    def _live_sub_rating(player):
+        try:
+            keys = ("technique", "passing", "dribble", "finishing", "defense", "speed")
+            vals = []
+            for k in keys:
+                v = player.get(k)
+                if v is not None:
+                    try:
+                        vals.append(float(v))
+                    except Exception:
+                        pass
+            if vals:
+                return sum(vals) / len(vals)
+        except Exception:
+            pass
+        try:
+            return float(player.get("condition", 70) or 70)
+        except Exception:
+            return 70.0
+
+    def _live_substitution_guard(self):
+        state = self.match_state
+        if not state or state.get("finished", True):
+            self.show_game_message("Remplacement", "Les changements seront disponibles au coup d'envoi.", "info")
+            return False
+        manager_side = "h" if state.get("is_home", True) else "a"
+        if int(state.get("players_on", {}).get(manager_side, 5)) < 5:
+            self.show_game_message("Infériorité numérique",
+                                   "Attends la fin des deux minutes d'exclusion ou un but encaissé qui autorise le remplacement.",
+                                   "info")
+            return False
+        if not state.get("bench"):
+            self.show_game_message("Banc vide", "Aucun remplaçant n'est disponible.", "warning")
+            return False
+        return True
+
+    def _live_sub_candidates_for(self, out_player_id):
+        """Remplacements possibles pour un sortant, du plus utile au moins utile."""
+        state = self.match_state
+        if not state:
+            return []
+        out_player = next((p for p in state.get("lineup", []) if p.get("id") == out_player_id), None)
+        if out_player is None:
+            return []
+        out_cond = self._live_sub_condition(out_player)
+        out_rate = self._live_sub_rating(out_player)
+        out_pos = str(out_player.get("position") or "")
+        out_gk = (out_pos == "Gardien")
+        rows = []
+        for p in state.get("bench", []) or []:
+            if p.get("id") == out_player_id:
+                continue
+            in_cond = self._live_sub_condition(p)
+            in_rate = self._live_sub_rating(p)
+            in_pos = str(p.get("position") or "")
+            in_gk = (in_pos == "Gardien")
+            score = (in_cond - out_cond) + (in_rate - out_rate) * 0.12
+            if out_gk != in_gk:
+                score -= 18.0
+            elif out_pos and in_pos == out_pos:
+                score += 8.0
+            rows.append({"out": out_player, "in": p, "out_id": out_player.get("id"),
+                         "in_id": p.get("id"), "out_cond": out_cond, "in_cond": in_cond,
+                         "gain": round(float(score), 1)})
+        rows.sort(key=lambda r: (-r["gain"], -r["in_cond"]))
+        return rows
+
+    def quick_substitution_candidates(self, limit=4):
+        """Meilleures rotations proposées en un clic (un sortant → un entrant)."""
+        state = self.match_state
+        if not state:
+            return []
+        out_rows = []
+        seen_in = set()
+        for p in state.get("lineup", []) or []:
+            rows = self._live_sub_candidates_for(p.get("id"))
+            if not rows:
+                continue
+            best = next((r for r in rows if r.get("in_id") not in seen_in), rows[0])
+            seen_in.add(best.get("in_id"))
+            out_rows.append(best)
+        out_rows.sort(key=lambda r: -r["gain"])
+        result = []
+        for r in out_rows[:max(1, int(limit or 4))]:
+            o = r["out"]; i = r["in"]
+            result.append({
+                "out_id": r["out_id"], "in_id": r["in_id"],
+                "out_name": f"{o.get('first_name', '')} {o.get('last_name', '')}".strip(),
+                "in_name": f"{i.get('first_name', '')} {i.get('last_name', '')}".strip(),
+                "out_cond": r["out_cond"], "in_cond": r["in_cond"],
+                "gain": r["gain"],
+                "text": (f"{o.get('first_name', '')} {o.get('last_name', '')} "
+                         f"({rating20(r['out_cond'])}/20)  ⇢  {i.get('first_name', '')} {i.get('last_name', '')} "
+                         f"({rating20(r['in_cond'])}/20)  •  {r['gain']:+.1f}"),
+            })
+        return result
+
+    def open_live_substitution_menu(self):
+        """Menu de remplacement express : meilleures rotations en un clic."""
+        if not self._live_substitution_guard():
+            return None
+        menu = QMenu(self)
+        cands = self.quick_substitution_candidates(limit=4)
+        if cands:
+            head = menu.addAction("ROTATIONS CONSEILLÉES")
+            head.setEnabled(False)
+            for c in cands:
+                act = menu.addAction(c["text"])
+                act.triggered.connect(
+                    lambda checked=False, o=c["out_id"], i=c["in_id"]:
+                    self.perform_live_substitution(o, i, source="coach"))
+            menu.addSeparator()
+        manual = menu.addAction("CHOISIR MANUELLEMENT…")
+        manual.triggered.connect(lambda checked=False: self.open_live_substitution_dialog())
+        self._live_sub_menu = menu
+        try:
+            btn = getattr(self, "coach_sub_btn", None)
+            pos = btn.mapToGlobal(btn.rect().bottomLeft()) if btn is not None else self.cursor().pos()
+            menu.popup(pos)
+        except Exception:
+            pass
+        return menu
 
     def _set_match_speed(self,value):
 
@@ -44612,7 +49619,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             btns=self.match_speed_buttons.buttons()
 
-            for idx,b in enumerate(btns,start=1): b.setChecked(idx==value)
+            for b in btns: b.setChecked(int(self.match_speed_buttons.id(b))==int(value))
 
         except Exception:
 
@@ -44620,17 +49627,174 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
 
+    def _key_moments_enabled(self):
+
+        cb = getattr(self, "match_key_moments_check", None)
+        if cb is not None:
+            try:
+                return bool(cb.isChecked())
+            except Exception:
+                pass
+        return bool((getattr(self, "game_options", None) or {}).get("match_key_moments", False))
+
+
+
+    def _key_moments_live(self):
+
+        if not self._key_moments_enabled():
+            return False
+        s = getattr(self, "match_state", None)
+        if not s or s.get("finished", True) or s.get("half_time_break"):
+            return False
+        if getattr(self, "_goal_pause_active", False):
+            return False
+        if getattr(self, "_fast_forward_match", False):
+            return False
+        return True
+
+
+
+    def _stop_key_moment_watch(self):
+
+        self._key_play_until = 0.0
+        self._key_watch_interval_override = None
+        try:
+            if getattr(self, "_key_moment_watch_timer", None) is not None:
+                self._key_moment_watch_timer.stop()
+        except Exception:
+            pass
+
+
+
+    def _reset_key_moment_watch(self, show_kickoff=False, window=None, watch_interval=None):
+
+        self._stop_key_moment_watch()
+        if show_kickoff and self._key_moments_enabled():
+            _win = float(window if window is not None else KEY_MOMENT_WINDOW_S)
+            self._key_play_until = time.monotonic() + _win
+            self._key_watch_interval_override = watch_interval
+            try:
+                if getattr(self, "_key_moment_watch_timer", None) is not None:
+                    self._key_moment_watch_timer.start(int(_win * 1000))
+            except Exception:
+                pass
+        self._refresh_match_speed_ui()
+        self._refresh_match_3d_gate()
+
+
+
+    def _resync_live_timer(self):
+
+        try:
+            s = getattr(self, "match_state", None)
+            if (getattr(self, "timer", None) is not None and self.timer.isActive()
+                    and s and not s.get("finished", True) and not s.get("half_time_break")
+                    and not getattr(self, "_goal_pause_active", False)):
+                self.timer.setInterval(self.match_interval_ms())
+                self._start_live_clock(int(s.get("elapsed_seconds", 0) or 0))
+        except Exception:
+            pass
+
+
+
+    def _refresh_match_speed_ui(self):
+
+        labels={1:"1×  •  TEMPS RÉEL",2:"2×  •  RAPIDE",3:"3×  •  TRÈS RAPIDE",4:"4×  •  ACCÉLÉRÉ",5:"5×  •  TURBO",6:"6×  •  EXPRESS",7:"7×  •  HYPER",8:"8×  •  INSTANT"}
+        try:
+            value = int(self.match_speed_slider.value())
+            self._sync_speed_buttons(value)
+            if self._key_moments_enabled():
+                if self._key_moments_live() and time.monotonic() < float(getattr(self, "_key_play_until", 0.0) or 0.0):
+                    txt = "MOMENTS CLÉS  •  RALENTI"
+                elif self._key_moments_live():
+                    txt = "MOMENTS CLÉS  •  ACCÉLÉRÉ"
+                else:
+                    txt = "MOMENTS CLÉS"
+                self.match_speed_label.setText(txt)
+                self.match_speed_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#c4b5fd;")
+            else:
+                self.match_speed_label.setText(labels.get(value, f"{value}×"))
+                self.match_speed_label.setStyleSheet("font-size:7.5pt;font-weight:800;color:#8fa0b8;")
+        except Exception:
+            pass
+
+
+
+    def _on_match_key_moments_toggled(self, checked):
+
+        try:
+            self.match_key_moments_check.setText("✓  MOMENTS CLÉS" if checked else "MOMENTS CLÉS")
+        except Exception:
+            pass
+        self._stop_key_moment_watch()
+        opts = getattr(self, "game_options", None)
+        if isinstance(opts, dict):
+            opts["match_key_moments"] = bool(checked)
+            try: save_game_options(opts)
+            except Exception:
+                pass
+        self._refresh_match_speed_ui()
+        self._resync_live_timer()
+        self._refresh_match_3d_gate()
+
+
+
+    def _activate_key_moment_watch(self):
+
+        if not self._key_moments_enabled():
+            return
+        s = getattr(self, "match_state", None)
+        if not s or s.get("finished", True) or s.get("half_time_break"):
+            return
+        if getattr(self, "_goal_pause_active", False):
+            self._refresh_match_speed_ui()
+            return
+        self._key_watch_interval_override = None
+        self._key_play_until = time.monotonic() + float(KEY_MOMENT_WINDOW_S)
+        try:
+            if getattr(self, "_key_moment_watch_timer", None) is not None:
+                self._key_moment_watch_timer.start(int(KEY_MOMENT_WINDOW_S * 1000))
+        except Exception:
+            pass
+        self._resync_live_timer()
+        self._refresh_match_speed_ui()
+        self._refresh_match_3d_gate()
+
+
+
+    def _end_key_moment_watch(self):
+
+        self._key_play_until = 0.0
+        self._key_watch_interval_override = None
+        self._resync_live_timer()
+        self._refresh_match_speed_ui()
+        self._refresh_match_3d_gate()
+
+
+
     def update_simulation_speed(self,value):
 
         value=int(value)
 
-        labels={1:"1×  •  TEMPS RÉEL",2:"2×  •  RAPIDE",3:"3×  •  TRÈS RAPIDE",4:"4×  •  ACCÉLÉRÉ",5:"5×  •  TURBO",6:"6×  •  EXPRESS",7:"7×  •  HYPER",8:"8×  •  INSTANT"}
+        try:
 
-        self.match_speed_label.setText(labels.get(value,f"{value}×"))
+            slider=getattr(self,"match_speed_slider",None)
 
-        self._sync_speed_buttons(value)
+            if slider is not None and int(slider.value())!=value:
 
-        if self.timer.isActive(): self.timer.setInterval(self.match_interval_ms())
+                slider.blockSignals(True); slider.setValue(value); slider.blockSignals(False)
+
+            self._sync_speed_buttons(value)
+
+            self._refresh_match_speed_ui()
+
+            if self.timer.isActive(): self.timer.setInterval(self.match_interval_ms())
+
+            self._refresh_match_3d_gate()
+
+        except Exception:
+
+            pass
 
 
 
@@ -44678,6 +49842,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self._goal_was_running = bool(self.timer.isActive() and live)
 
         self._goal_pause_active = True
+
+        try: self._refresh_match_3d_gate()
+        except Exception: pass
 
         try: self.timer.stop()
 
@@ -44753,6 +49920,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if should_run and not getattr(self, "_fast_forward_match", False):
 
+            if self._key_moments_enabled():
+
+                self._reset_key_moment_watch(show_kickoff=True,
+                                             window=KEY_MOMENT_GOAL_WINDOW_S,
+                                             watch_interval=KEY_MOMENT_GOAL_WATCH_MS)
+
             try:
 
                 self.next_btn.setEnabled(True)
@@ -44775,6 +49948,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             try: self.auto_btn.setText("▶  REPRENDRE")
 
             except Exception: pass
+
+        try: self._refresh_match_3d_gate()
+        except Exception: pass
 
 
 
@@ -44886,9 +50062,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                                (target.height() - self.goal_overlay.height()) // 2)
 
-        self.goal_overlay.show()
-
-        self.goal_overlay.raise_()
+        self.goal_overlay.hide()
 
         self._goal_flash_on = True
 
@@ -44899,6 +50073,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self._goal_celebration_timer.timeout.connect(self._tick_goal_celebration)
 
         self._goal_celebration_ticks = 0
+
+        self._goal_celebration_delay = 2
 
         self._goal_celebration_timer.start(300)
 
@@ -44912,6 +50088,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         self._goal_celebration_ticks = 0
 
+        self._goal_celebration_delay = 0
+
         self._goal_flash_on = False
 
         if hasattr(self, "goal_overlay"):
@@ -44921,6 +50099,19 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
 
     def _tick_goal_celebration(self):
+
+        _delay = int(getattr(self, "_goal_celebration_delay", 0) or 0)
+        if _delay > 0:
+            self._goal_celebration_delay = _delay - 1
+            # Cohérence des modes : en 2D/3D, le popup du terrain annonce déjà
+            # le but sur l'action ; le grand encadré de page ne sert qu'en
+            # mode Texte (terrain masqué), sinon les deux se superposent.
+            _pitch_on = bool(getattr(self, "pitch_panel", None) is not None and self.pitch_panel.isVisible())
+            if self._goal_celebration_delay == 0 and hasattr(self, "goal_overlay") and not _pitch_on:
+                self.goal_overlay.show()
+                self.goal_overlay.raise_()
+                self._goal_flash_on = True
+            return
 
         self._goal_celebration_ticks += 1
 
@@ -44959,6 +50150,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
     def finish_match_now(self):
 
         if not self.match_state or self.match_state.get("finished",True): return
+
+        self._stop_key_moment_watch()
+        self._cancel_match_replay(clear_last=False)
 
         self.timer.stop(); self.auto_btn.setText("▶  REPRENDRE"); self.finish_match_btn.setEnabled(False)
 
@@ -45026,6 +50220,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         if not s or s["finished"]: return
 
+        s.pop("_key_signal", None)
+
         s["elapsed_seconds"]=min(2400,int(s.get("elapsed_seconds",0))+20)
 
         elapsed=s["elapsed_seconds"]; minute=max(1,min(40,(elapsed+59)//60)); s["minute"]=minute
@@ -45070,7 +50266,20 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             if boundary and elapsed<2400: self.apply_fatigue_and_rotation(minute)
 
-        if boundary: self.tick_match_instruction(minute)
+        if self._key_moments_enabled() and s.get("_key_signal"):
+
+            s.pop("_key_signal", None)
+
+            if not (halftime or fulltime):
+
+                self._activate_key_moment_watch()
+
+        if boundary: self.tick_match_instruction(minute); self.tick_match_shout(minute)
+
+        try:
+            self._evaluate_match_plan()
+        except Exception as exc:
+            self.log_error("match_plan", exc)
 
         self.clock_label.setText(f"{elapsed//60:02d}:{elapsed%60:02d}")
 
@@ -45173,6 +50382,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             except Exception: pass
 
         self.timer.stop()
+
+        self._stop_key_moment_watch()
+
+        self._refresh_match_speed_ui()
+
+        self._refresh_match_3d_gate()
 
         self.match_phase.setText("MI-TEMPS  •  CHRONO BLOQUÉ")
 
@@ -45643,46 +50858,119 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             self.log_error("postmatch_dressing_room", exc)
             return True
 
-    def _show_postmatch_interview(self,report,state):
-        """Interview d'après-match : réponses adaptées au résultat."""
+    def _press_relation(self,conn=None):
+        """Relation avec la presse (0..100, mémoire persistante entre conférences)."""
+        own=conn is None
+        if own: conn=db()
         try:
-            if getattr(self,"_fast_forward_match",False): return
-            outcome=str(report.get("outcome","NUL"))
-            if self._delegation_active("postmatch_interview"):
-                self._apply_postmatch_answer(self._assistant_interview_choice(outcome),outcome)
-                return
-            answers=POSTMATCH_ANSWERS.get(outcome) or POSTMATCH_ANSWERS["NUL"]
-            dlg=QDialog(self); dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dlg.setModal(True); dlg.setFixedWidth(590)
-            chosen={"kind":None}
-            root=QVBoxLayout(dlg); root.setContentsMargins(16,14,16,14); root.setSpacing(7)
-            hg=int(state.get("hg",0) or 0) if isinstance(state,dict) else 0
-            ag=int(state.get("ag",0) or 0) if isinstance(state,dict) else 0
-            is_home=bool(state.get("is_home",True)) if isinstance(state,dict) else True
-            ours,thers=(hg,ag) if is_home else (ag,hg)
-            head=QLabel(f"CONFÉRENCE DE PRESSE  •  {outcome} {ours}-{thers}")
-            head.setStyleSheet("font-size:12pt;font-weight:1000;letter-spacing:.6px;color:#9cc9ff;")
-            question={"VICTOIRE":"Comment jugez-vous cette victoire ?","DÉFAITE":"Comment analysez-vous cette défaite ?"}.get(outcome,"Ce match nul, quel regard portez-vous dessus ?")
-            q=QLabel(question); q.setWordWrap(True); q.setStyleSheet("font-weight:900;color:#eaf0fb;")
-            room=QLabel("Salle de presse du gymnase — les journalistes attendent ta réaction.")
-            room.setObjectName("Muted"); room.setWordWrap(True)
-            root.addWidget(head); root.addWidget(room); root.addWidget(q)
-            def _pick(kind):
-                chosen["kind"]=kind; dlg.accept()
-            for ans in answers:
-                b=QPushButton(f"{ans['label']}\n{ans['effect']}")
-                b.setMinimumHeight(42); b.setStyleSheet("text-align:left;padding:5px 10px;")
-                b.clicked.connect(lambda checked=False,k=ans["key"]: _pick(k)); root.addWidget(b)
-            skip=QPushButton("PASSER"); skip.clicked.connect(dlg.reject); root.addWidget(skip)
-            if dlg.exec()!=QDialog.Accepted or not chosen["kind"]: return
-            self._apply_postmatch_answer(chosen["kind"],outcome)
-            self._show_postmatch_fans_question(outcome)
-        except Exception as exc:
-            self.log_error("postmatch_interview",exc)
+            row=conn.execute("SELECT value FROM meta WHERE key='media_relation'").fetchone()
+            return max(0,min(100,int(row["value"] or 55))) if row else 55
+        except Exception:
+            return 55
+        finally:
+            if own: conn.close()
 
-    def _apply_postmatch_answer(self,kind,outcome):
-        answers=POSTMATCH_ANSWERS.get(outcome) or POSTMATCH_ANSWERS["NUL"]
-        ans=next((a for a in answers if a["key"]==kind),None)
-        if ans is None: return None
+    @staticmethod
+    def _press_journalist_for(seed_text,offset=0):
+        digest=int(hashlib.md5(str(seed_text or "").encode("utf-8")).hexdigest()[:8],16)
+        return PRESS_JOURNALISTS[(digest+int(offset))%len(PRESS_JOURNALISTS)]
+
+    @staticmethod
+    def _press_relation_label(relation):
+        try: rel=int(relation)
+        except Exception: rel=55
+        if rel>=75: return "Bienveillante"
+        if rel>=60: return "Favorable"
+        if rel>=40: return "Neutre"
+        if rel>=25: return "Fragile"
+        return "Hostile"
+
+    def _journalist_relation(self,journo,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            key="press_journalist_%s" % self._mail_slug(str((journo or {}).get("name") or "journaliste"))
+            row=conn.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+            return max(0,min(100,int(row["value"]))) if row else 50
+        except Exception:
+            return 50
+        finally:
+            if own: conn.close()
+
+    def _apply_journalist_delta(self,journo,delta,conn=None):
+        own=conn is None
+        if own: conn=db()
+        try:
+            key="press_journalist_%s" % self._mail_slug(str((journo or {}).get("name") or "journaliste"))
+            row=conn.execute("SELECT value FROM meta WHERE key=?",(key,)).fetchone()
+            base=max(0,min(100,int(row["value"]))) if row else 50
+            value=max(0,min(100,base+int(delta or 0)))
+            conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",(key,str(value)))
+            if own: conn.commit()
+            return value
+        except Exception as exc:
+            self.log_error("journalist_relation",exc)
+            return 50
+        finally:
+            if own: conn.close()
+
+    def _insert_media_message(self,conn,title,body,created_date,due_date,article_key,extra=None,add_to_news=True):
+        relation=self._press_relation(conn)
+        journo=self._press_journalist_for(f"{created_date}|{article_key}|{title}")
+        data={"article_type":str(article_key or "article"),"journalist":journo["name"],
+              "outlet":journo["outlet"],"style":journo["style"],"relation":int(relation)}
+        if extra: data.update(extra)
+        conn.execute("INSERT INTO manager_message(kind,title,body,created_date,due_date,status,action_data,is_read) "
+                     "VALUES('media',?,?,?,?,'handled',?,0)",
+                     (str(title or "Presse sportive"),str(body or ""),str(created_date or ""),
+                      str(due_date or "2099-12-31"),json.dumps(data,ensure_ascii=False)))
+        if add_to_news:
+            add_news(conn,"Presse sportive",body)
+        return data
+
+    def _generate_media_preview(self,conn,current_iso_date):
+        """La veille d'un match, la presse présente l'affiche si l'option est active."""
+        try:
+            today=parse_iso(current_iso_date)
+            tomorrow=(today+timedelta(days=1)).isoformat()
+            fx=conn.execute("""SELECT f.id,f.fixture_date,f.fixture_type,f.home_club_id,f.away_club_id,
+                                      h.name hn,a.name an
+                               FROM fixture f JOIN club h ON h.id=f.home_club_id
+                                              JOIN club a ON a.id=f.away_club_id
+                               WHERE f.played=0 AND f.fixture_date=?
+                                 AND (f.home_club_id=1 OR f.away_club_id=1)
+                               ORDER BY f.id LIMIT 1""",(tomorrow,)).fetchone()
+            if not fx: return
+            our=conn.execute("SELECT name,division FROM club WHERE id=1").fetchone()
+            if not our: return
+            is_home=int(fx["home_club_id"] or 0)==1
+            opp=str(fx["an"] if is_home else fx["hn"])
+            ftype=str(fx["fixture_type"] or "").lower()
+            comp="Coupe" if ("cup" in ftype or "coupe" in ftype) else f"Ligue {int(our['division'] or 0)}"
+            rel=self._press_relation(conn)
+            tone=("La presse croit en vous" if rel>=65 else
+                  "La presse reste prudente" if rel>=45 else "La presse doute")
+            venue=f"au gymnase face à {opp}" if is_home else f"sur le parquet de {opp}"
+            title=f"Avant-match • {fx['hn']} — {fx['an']}"
+            body=(f"{tone}. Demain, {our['name']} joue {venue} en {comp}. "
+                  f"Un rendez-vous important pour la suite de la saison.")
+            hero=conn.execute("""SELECT id,first_name,last_name,COALESCE(season_goals,0) AS g
+                                 FROM player WHERE club_id=1
+                                 ORDER BY g DESC, id LIMIT 1""").fetchone()
+            extra={}
+            if hero is not None and int(hero["g"] or 0)>0:
+                body+=f" {hero['first_name']} {hero['last_name']} arrive en confiance avec {int(hero['g'])} but(s) cette saison."
+                extra={"player_id":int(hero["id"]),"player_name":f"{hero['first_name']} {hero['last_name']}"}
+            exists=conn.execute("SELECT 1 FROM manager_message WHERE kind='media' AND created_date=? AND body=?",
+                                (current_iso_date,body)).fetchone()
+            if exists: return
+            self._insert_media_message(conn,title,body,current_iso_date,"2099-12-31","preview",extra=extra,add_to_news=True)
+        except Exception as exc:
+            self.log_error("media_preview",exc)
+
+    def _apply_press_answer(self,ans,notify=True):
+        """Applique morale/supporters/relation presse d'une réponse de conférence."""
+        relation=self._press_relation()
         c=None
         try:
             c=db()
@@ -45692,14 +50980,215 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 row=c.execute("SELECT value FROM meta WHERE key='fan_confidence'").fetchone()
                 base=int(row["value"]) if row else 55
                 c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('fan_confidence',?)",(str(max(0,min(100,base+int(ans["fans"])))),))
-            add_news(c,"Presse",ans["message"]); c.commit()
+            _md=int(ans.get("media",0) or 0)
+            if _md:
+                relation=max(0,min(100,relation+_md))
+                c.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('media_relation',?)",(str(relation),))
+            add_news(c,"Presse",ans.get("message","")); c.commit()
         except Exception as exc:
-            self.log_error("apply_postmatch_answer",exc)
+            self.log_error("apply_press_answer",exc)
         finally:
             if c is not None:
                 try: c.close()
                 except Exception: pass
-        self.show_game_message("Interview",ans["message"],"info")
+        if notify:
+            try: self.show_game_message("Interview",ans.get("message",""),"info")
+            except Exception: pass
+        return relation
+
+    def _queue_press_echo(self,report,state,outcome,quotes):
+        """Le lendemain, la presse raconte la conférence dans la boîte mail."""
+        if not quotes: return
+        s=state if isinstance(state,dict) else {}
+        hg=int(s.get("hg",0) or 0); ag=int(s.get("ag",0) or 0); is_home=bool(s.get("is_home",True))
+        ours,thers=(hg,ag) if is_home else (ag,hg)
+        rel=self._press_relation()
+        rel_label=self._press_relation_label(rel)
+        today=str(s.get("current_date") or "")
+        if not today:
+            try: today=str(self._career_day())
+            except Exception: today=""
+        title=f"Conférence de presse • {outcome} {ours}-{thers}"
+        journo=self._press_journalist_for(f"{today}|echo|{title}")
+        tone=("La presse vous défend ce matin" if rel>=65 else "La presse reste mesurée ce matin" if rel>=45 else "La presse vous cherche des noises ce matin")
+        body=(f"{journo['outlet']} — {journo['name']} signe le compte rendu de la conférence de presse.\n\n"
+              f"{tone} — vos mots marquants : " + " ".join(quotes[:3]) +
+              f"\n\nRelation presse : {rel}/100 ({rel_label}).")
+        try: due=(parse_iso(today)+timedelta(days=1)).isoformat() if today else today
+        except Exception: due=today
+        c=None
+        try:
+            c=db()
+            self._insert_media_message(c,title,body,today,due,"echo",
+                                       extra={"outcome":outcome,"relation":rel},add_to_news=False)
+            c.commit()
+        except Exception as exc:
+            self.log_error("press_echo",exc)
+        finally:
+            if c is not None:
+                try: c.close()
+                except Exception: pass
+
+    def _press_context_question(self,report,state,outcome):
+        """Deuxième question de la conférence, tirée du vrai déroulé du match."""
+        s=state if isinstance(state,dict) else {}
+        is_home=bool(s.get("is_home",True))
+        ours=int(s.get("hg",0) or 0) if is_home else int(s.get("ag",0) or 0)
+        theirs=int(s.get("ag",0) or 0) if is_home else int(s.get("hg",0) or 0)
+        goals_map={int(k):int(v) for k,v in (s.get("player_goals") or {}).items()}
+        hero_id=max(goals_map, key=lambda k: goals_map[k], default=None) if goals_map else None
+        hero_name=""
+        if hero_id:
+            for pl in (s.get("lineup") or []):
+                if int(pl.get("id",0) or 0)==int(hero_id):
+                    hero_name=f"{pl.get('first_name','')} {pl.get('last_name','')}".strip(); break
+        user_reds=int(s.get("red_h",0) or 0) if is_home else int(s.get("red_a",0) or 0)
+        mom=float(s.get("momentum",0) or 0)
+        if hero_id and goals_map.get(hero_id,0)>=2 and hero_name:
+            return ("doublé", f"{hero_name} signe un doublé ce soir. Vous attendiez un tel match de sa part ?", (
+                {"label":"LE PLACER EN VALEUR","quote":f"« {hero_name} a été énorme, mais c'est le travail du collectif qui l'a mis en situation. »","morale":2,"fans":1,"media":2},
+                {"label":"RESTER PRUDENT","quote":"« Un doublé ne fait pas une saison. On va l'aider à confirmer. »","morale":1,"fans":0,"media":1},
+                {"label":"LE PROJETER","quote":f"« S'il continue comme ça, tout le monde va parler de {hero_name.split()[-1] if hero_name.split() else 'lui'} — à nous de le protéger. »","morale":1,"fans":1,"media":0},
+            ))
+        if user_reds>=1:
+            return ("arbitrage", "L'arbitre a distribué les cartons ce soir, dont un rouge pour votre équipe. Votre sentiment ?", (
+                {"label":"RESTER MESURÉ","quote":"« On ne commente pas l'arbitrage ce soir. On regarde nos erreurs. »","morale":1,"fans":0,"media":2},
+                {"label":"DÉFENDRE MES JOUEURS","quote":"« Le rouge change notre match. Mes garçons se sont battus jusqu'au bout. »","morale":2,"fans":1,"media":-1},
+                {"label":"CONTESTER","quote":"« Il y a des décisions incompréhensibles ce soir. On fera remonter. »","morale":0,"fans":2,"media":-4},
+            ))
+        if outcome=="VICTOIRE" and theirs==0:
+            return ("défense", "Cage inviolée ce soir : la défense a-t-elle été la clé du match ?", (
+                {"label":"SÉCURITÉ D'ABORD","quote":"« Zéro encaissé, c'est la base. Devant, on a su patienter. »","morale":2,"fans":1,"media":2},
+                {"label":"COLLECTIF","quote":"« Tout le monde a défendu, du premier rideau à la cage. »","morale":2,"fans":1,"media":1},
+                {"label":"ON VEUT MIEUX","quote":"« Bien, mais on peut produire plus devant. »","morale":1,"fans":0,"media":0},
+            ))
+        if abs(mom)>=10:
+            _sens="vous a souri" if mom>0 else "vous a tourné le dos"
+            return ("tournant", f"Le match a basculé sur un momentum de {mom:+.0f} {_sens}. À quel moment l'avez-vous senti ?", (
+                {"label":"LE MOMENT CLÉ","quote":"« Tout s'est joué sur notre réaction après le premier tournant du match. »","morale":1,"fans":0,"media":1},
+                {"label":"LE BANC A CHANGÉ","quote":"« Les changements ont changé la dynamique, les entrants ont apporté. »","morale":2,"fans":0,"media":1},
+                {"label":"LA CHANCE DU SPORT","quote":"« À ce niveau, tout se joue à des détails. Ce soir, ils ont tourné. »","morale":0,"fans":0,"media":-1},
+            ))
+        return ("pression", "Les supporters attendent une réaction la semaine prochaine. Qu'avez-vous à leur dire ?", (
+            {"label":"ASSUMER","quote":"« Les supporters ont raison d'attendre mieux. On va répondre présent. »","morale":1,"fans":2,"media":2},
+            {"label":"PROTEGER LE GROUPE","quote":"« Derrière ces joueurs, il y a un vestiaire soudé. Laissez-nous travailler. »","morale":2,"fans":-1,"media":0},
+            {"label":"REMERCIER D'ABORD","quote":"« Merci pour leur soutien, on leur doit une réaction la semaine prochaine. »","morale":1,"fans":3,"media":1},
+        ))
+
+    @staticmethod
+    def _press_effect_text(ans):
+        parts=[]
+        if ans.get("morale"): parts.append(f"moral {int(ans['morale']):+d}")
+        if ans.get("fans"): parts.append(f"supporters {int(ans['fans']):+d}")
+        if ans.get("media"): parts.append(f"presse {int(ans['media']):+d}")
+        return " • ".join(parts) or "sans effet mesurable"
+
+    def _show_postmatch_interview(self,report,state):
+        """Conférence de presse interactive : trois questions contextualisées,
+        journalistes nommés, réactions à chaque réponse, relation presse
+        persistante et écho dans la boîte mail le lendemain."""
+        try:
+            if getattr(self,"_fast_forward_match",False): return
+            outcome=str(report.get("outcome","NUL"))
+            s=state if isinstance(state,dict) else {}
+            if self._delegation_active("postmatch_interview"):
+                _chosen=self._assistant_interview_choice(outcome)
+                _msg=self._apply_postmatch_answer(_chosen,outcome)
+                self._apply_press_answer({"morale":1,"fans":2,"media":1,"message":"Interview (déléguée) : le coach remercie les supporters."},notify=False)
+                self._queue_press_echo(report,state,outcome,[f"« {_msg or _chosen} » (réponse préparée par l'adjoint)"])
+                return
+            hg=int(s.get("hg",0) or 0); ag=int(s.get("ag",0) or 0); is_home=bool(s.get("is_home",True))
+            ours,thers=(hg,ag) if is_home else (ag,hg)
+            _seed=sum((i+1)*ord(c) for i,c in enumerate(f"{s.get('current_date','')}|{s.get('home','')}|{s.get('away','')}|{ours}-{thers}"))
+            def _journo(off):
+                return PRESS_JOURNALISTS[(_seed+off)%len(PRESS_JOURNALISTS)]
+            _ctx_topic,_ctx_q,_ctx_answers=self._press_context_question(report,state,outcome)
+            _q1={"VICTOIRE":"Comment jugez-vous cette victoire ?","DÉFAITE":"Comment analysez-vous cette défaite ?"}.get(outcome,"Ce match nul, quel regard portez-vous dessus ?")
+            _fans_answers=[
+                {"label":"REMERCIER LES SUPPORTERS","quote":"« Merci pour l'ambiance. Ce point est aussi pour vous. »","morale":1,"fans":2,"media":2},
+                {"label":"DEMANDER LEUR SOUTIEN","quote":"« On a besoin de vous pour la suite. Poussez-nous. »","morale":1,"fans":1,"media":1},
+                {"label":"PROMETTRE DU TRAVAIL","quote":"« On retourne au travail dès demain. »","morale":1,"fans":0,"media":0},
+            ]
+            questions=[
+                {"journo":_journo(0),"question":_q1,
+                 "answers":[{**a,"media":PRESS_MEDIA_DELTA.get(a["key"],0),"quote":str(a.get("message","")).replace("Interview : ","")} for a in (POSTMATCH_ANSWERS.get(outcome) or POSTMATCH_ANSWERS["NUL"])]},
+                {"journo":_journo(2),"question":_ctx_q,"answers":list(_ctx_answers)},
+                {"journo":_journo(1),"question":"Un dernier mot pour les supporters ?","answers":_fans_answers},
+            ]
+            dlg=QDialog(self); dlg.setWindowFlags(Qt.Dialog|Qt.FramelessWindowHint); dlg.setModal(True); dlg.setFixedWidth(640)
+            dlg.setWindowTitle("Conférence de presse")
+            root=QVBoxLayout(dlg); root.setContentsMargins(16,14,16,14); root.setSpacing(7)
+            head=QLabel(f"CONFÉRENCE DE PRESSE  •  {outcome} {ours}-{thers}")
+            head.setStyleSheet("font-size:12pt;font-weight:1000;letter-spacing:.6px;color:#9cc9ff;")
+            room=QLabel("Salle de presse du gymnase — les journalistes attendent ta réaction.")
+            room.setObjectName("Muted"); room.setWordWrap(True)
+            root.addWidget(head); root.addWidget(room)
+            flow={"i":0,"quotes":[],"relation":self._press_relation(),"rendered":-1}
+            progress=QLabel(""); progress.setStyleSheet("font-size:8pt;font-weight:900;letter-spacing:.8px;color:#7fb7e8;")
+            rel_label=QLabel(""); rel_label.setStyleSheet("font-size:8pt;font-weight:800;color:#8fa0b8;")
+            def _rel_text():
+                return f"RELATION PRESSE  {flow['relation']}/100"
+            rel_label.setText(_rel_text())
+            _ph=QHBoxLayout(); _ph.addWidget(progress); _ph.addStretch(); _ph.addWidget(rel_label); root.addLayout(_ph)
+            transcript=QTextBrowser(); transcript.setObjectName("PressTranscript"); transcript.setMinimumHeight(150); transcript.setMaximumHeight(230)
+            transcript.setStyleSheet("QTextBrowser#PressTranscript{background:#0d1725;border:1px solid #22314a;border-radius:9px;padding:8px;color:#d6e2f2;font-size:9pt;}")
+            root.addWidget(transcript)
+            q_label=QLabel(""); q_label.setWordWrap(True); q_label.setStyleSheet("font-weight:900;color:#eaf0fb;font-size:10pt;")
+            root.addWidget(q_label)
+            answers_box=QVBoxLayout(); answers_box.setSpacing(6); root.addLayout(answers_box)
+            skip=QPushButton("TERMINER LA CONFÉRENCE"); skip.setMinimumHeight(32)
+            root.addWidget(skip)
+            def _clear_answers():
+                while answers_box.count():
+                    _it=answers_box.takeAt(0); _w=_it.widget()
+                    if _w is not None: _w.setParent(None); _w.deleteLater()
+            def _finish():
+                self._queue_press_echo(report,state,outcome,flow["quotes"])
+                dlg.accept()
+            def _answer(ans,journo):
+                _rel=self._apply_press_answer({"morale":ans.get("morale",0),"fans":ans.get("fans",0),"media":ans.get("media",0),"message":str(ans.get("quote") or ans.get("label",""))},notify=False)
+                flow["relation"]=_rel; rel_label.setText(_rel_text())
+                _trust_delta=int(ans.get("media",0) or 0)
+                if _trust_delta:
+                    try: self._apply_journalist_delta(journo,_trust_delta)
+                    except Exception as exc: self.log_error("press_journalist_relation",exc)
+                _quote=str(ans.get("quote") or ans.get("label",""))
+                flow["quotes"].append(_quote)
+                _md=int(ans.get("media",0) or 0); _sign=1 if _md>0 else -1 if _md<0 else 0
+                _react=PRESS_REACTIONS.get((journo["style"],_sign),"« Noté. »")
+                transcript.append(f"<div style='color:#9fc3ff'><b>{html.escape(str(ans.get('label','')))}</b> — <i>{html.escape(_quote)}</i></div>")
+                transcript.append(f"<div style='color:#7f93ad;font-size:8.5pt'>{html.escape(journo['name'])} ({html.escape(journo['outlet'])}) : {_react}</div>")
+                flow["i"]+=1
+                if flow["i"]>=len(questions):
+                    _finish()
+                else:
+                    _render()
+            def _render():
+                if flow["rendered"]==flow["i"]: return
+                flow["rendered"]=flow["i"]
+                _clear_answers()
+                _q=questions[flow["i"]]; _j=_q["journo"]
+                progress.setText(f"QUESTION {flow['i']+1}/{len(questions)}  •  {_j['name'].upper()} — {_j['outlet'].upper()}")
+                q_label.setText(f"« {_q['question']} »")
+                _trust=self._journalist_relation(_j)
+                transcript.append(f"<div style='color:#eaf0fb'><b>{html.escape(_j['name'])}</b> <span style='color:#7f93ad'>({html.escape(_j['outlet'])} • confiance {_trust}/100)</span> — {html.escape(_q['question'])}</div>")
+                for _ans in _q["answers"]:
+                    _b=QPushButton(f"{_ans['label']}\n{self._press_effect_text(_ans)}")
+                    _b.setMinimumHeight(42); _b.setStyleSheet("text-align:left;padding:5px 10px;")
+                    _b.clicked.connect(lambda checked=False,a=_ans,j=_j: _answer(a,j))
+                    answers_box.addWidget(_b)
+            skip.clicked.connect(lambda: _finish() if flow["quotes"] else dlg.reject())
+            _render()
+            dlg.exec()
+        except Exception as exc:
+            self.log_error("postmatch_interview",exc)
+
+    def _apply_postmatch_answer(self,kind,outcome):
+        answers=POSTMATCH_ANSWERS.get(outcome) or POSTMATCH_ANSWERS["NUL"]
+        ans=next((a for a in answers if a["key"]==kind),None)
+        if ans is None: return None
+        merged=dict(ans); merged["media"]=PRESS_MEDIA_DELTA.get(kind,0)
+        self._apply_press_answer(merged,notify=True)
         return ans["message"]
 
     def _show_postmatch_fans_question(self, outcome):
@@ -45844,6 +51333,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.next_btn.setEnabled(True)
 
         self.auto_btn.setText("Ⅱ  PAUSE")
+
+        self._reset_key_moment_watch(show_kickoff=True)
 
         self.timer.start(self.match_interval_ms())
 
@@ -46049,7 +51540,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.log_match_event(f"{self.current_match_timestamp()} — {s['away'] if opponent_side=='a' else s['home']} fait entrer {incoming['first_name']} {incoming['last_name']} pour faire tourner.","substitution",minute)
 
-                self.match_banner.animate_action(opponent_side,"substitution"); self._update_live_match_widgets()
+                self.match_banner.animate_action(opponent_side,"substitution",detail=f"⇢ {incoming['first_name']} {incoming['last_name']}"); self._update_live_match_widgets()
 
 
 
@@ -47020,6 +52511,11 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 s["player_passes"][passer["id"]]=s["player_passes"].get(passer["id"],0)+1
 
+                s.setdefault("last_touch", {})[side] = {
+                    "id": receiver.get("id"),
+                    "name": f"{receiver.get('first_name','')} {receiver.get('last_name','')}".strip(),
+                }
+
                 self.log_match_event(f"{stamp} — Passe réussie : {passer['last_name']} trouve {receiver['last_name']} ({prefix}).","pass",minute)
 
             else:
@@ -47060,7 +52556,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             # Buteur : la finition domine, le dribble crée la demi-mesure, l'explosivité place dans les contre-attaques.
 
-            weights=[max(1,float(p.get("finishing",45))*.52+float(p.get("technique",45))*.20+float(p.get("dribble",50))*.12+float(p.get("speed",50))*.06+float(p.get("condition",70))*.10) for p in active]
+            _last = (s.get("last_touch") or {}).get(side) or {}
+            _last_id = _last.get("id") if isinstance(_last, dict) else None
+            weights=[]
+            for p in active:
+                w=max(1,float(p.get("finishing",45))*.52+float(p.get("technique",45))*.20+float(p.get("dribble",50))*.12+float(p.get("speed",50))*.06+float(p.get("condition",70))*.10)
+                if _last_id is not None and p.get("id") == _last_id: w *= 3.2
+                weights.append(w)
 
             p=self.match_rng.choices(active,weights=weights,k=1)[0]
 
@@ -47464,7 +52966,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             gate=int(self.facility_matchday_revenue(club,facility,att,int(facility["ticket_price"]))["total"])
         except Exception:
             gate=0
-        tv=4000+6500*max(1,7-div)
+        tv=league_tv_amount(div)
         sponsor=0
         try:
             deal=self._sponsor_deal(conn)
@@ -47475,6 +52977,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         try:
             if facility_value(facility,"has_rental_courts",0): fac_week+=2200+int(facility_value(facility,"marketing_level",1))*950
             if facility_value(facility,"has_events_hall",0): fac_week+=1800+int(facility_value(facility,"arena_level",1))*1400
+            try:
+                online=conn.execute("SELECT value FROM meta WHERE key='shop_online'").fetchone()
+                if facility_value(facility,"has_shop",0) and online and str(online["value"] or "")=="1":
+                    fac_week+=economy_plus.online_shop_weekly(int(facility_value(facility,"marketing_level",1)),int(club["reputation"] or 20))
+            except Exception:
+                pass
         except Exception:
             fac_week=0
         placements=self.comptable_placement_monthly(conn)
@@ -47596,6 +53104,24 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.finance_hero_balance.setText(f"{balance:,} €".replace(","," "))
 
         self.finance_hero_balance.setStyleSheet(f"font-size:22pt;font-weight:900;color:{'#ff8d8d' if balance<0 else '#9ce6bf'};")
+        try:
+            _dash=self.finance_dashboard_data()
+            _alerts=_dash.get("alerts") or []
+            if hasattr(self,"finance_alert_badge"):
+                if _alerts:
+                    _crit=any(a.get("level")=="critical" for a in _alerts)
+                    _lbl=("CRITIQUE" if _crit else "ATTENTION")
+                    _txt=f"{_lbl} : {_alerts[0].get('label')}"
+                    if len(_alerts)>1: _txt+=f" (+{len(_alerts)-1})"
+                    self.finance_alert_badge.setText(_txt)
+                    self.finance_alert_badge.setStyleSheet("font-size:7pt;font-weight:900;color:%s;" % ("#ff8d8d" if _crit else "#ffcf70"))
+                else:
+                    self.finance_alert_badge.setText("Aucune alerte")
+                    self.finance_alert_badge.setStyleSheet("font-size:7pt;font-weight:900;color:#9ce6bf;")
+            if hasattr(self,"finance_dashboard_btn"):
+                self.finance_dashboard_btn.setToolTip("Tableau de bord mensuel : recettes/dépenses par mois, budget prévisionnel et %d alerte(s)." % len(_alerts))
+        except Exception as exc:
+            self.log_error("finance_alerts_badge",exc)
 
         if not locals().get("est"):
             self.finance_health_label.setText(("ÉQUILIBRE FINANCIER  •  SOLIDE" if balance>=150000 else "ÉQUILIBRE FINANCIER  •  SOUS SURVEILLANCE" if balance>=0 else "ÉQUILIBRE FINANCIER  •  DÉFICIT"))
@@ -47967,7 +53493,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
     def _training_development_context(self):
         """Centre, séances de la semaine, points en cours et mentor : une seule lecture."""
         center={"youth_level":1,"medical_level":1,"academy_open":False,"dev_bonus":0.0,
-                "prep_hired":False,"prep_level":1,"academy_factor":0.61,"u18_factor":0.0,
+                "prep_hired":False,"prep_level":1,"academy_factor":0.625,"u18_factor":0.0,
                 "prep_factor":0.85,"quality_expected":70.5,"base_speed_pct":0}
         sessions=[]; points={}; mentor=False
         try:
@@ -48050,14 +53576,27 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             else: txt="Aucune séance : jour libre."
             lab.setText(txt); lab.setStyleSheet("font-size:7pt;font-weight:800;color:#8fa4bf;")
             return
-        fatigue={"Faible":1,"Normale":1,"Élevée":3}.get(intensity,1)
+        try:
+            _settings=self.training_settings()
+        except Exception:
+            _settings={"intensity":"Normale","focus":"Équilibré"}
+        eff=training_effective_intensity(intensity,_settings.get("intensity","Normale"))
+        fatigue=TRAINING_FATIGUE.get(eff,1)
         med=int(center.get("medical_level",1) or 1)
         prep_cut=(0.0009*(int(center.get("prep_level",1) or 1)-1)) if center.get("prep_hired") else 0.0
-        base={"Faible":.002,"Normale":.006,"Élevée":.015}.get(intensity,.006)
+        base=TRAINING_RISK_BASE.get(eff,.006)
         risk=max(.001,base-med*.001-prep_cut)
         quality=float(center.get("quality_expected",70))
-        lab.setText(f"{activity} ({intensity}) • qualité ≈ {quality:.0f}/100 • fatigue -{fatigue} • "
-                    f"risque ≈ {risk*100:.1f} % • centre niv. {int(center.get('youth_level',1))}/8")
+        _attr_names={"technique":"Technique","passing":"Passe","finishing":"Finition","defense":"Défense","stamina":"Endurance"}
+        _plan=TRAINING_PLANS.get(activity,(("passing",.58),("defense",.42)))
+        _attrs=" + ".join(_attr_names.get(a,a) for a,_w in _plan)
+        _focus_attrs={"Technique":("technique","passing"),"Finition":("finishing","technique"),
+                      "Défense":("defense","stamina"),"Physique":("stamina","defense"),
+                      "Tactique":("passing","defense")}.get(_settings.get("focus","Équilibré"),())
+        _focus_txt=" • focus collectif +45 %" if _focus_attrs and any(a in _focus_attrs for a,_w in _plan) else ""
+        _load=TRAINING_LOAD_POINTS.get(eff,2)
+        lab.setText(f"{activity} ({eff}) • {_attrs}{_focus_txt} • qualité ≈ {quality:.0f}/100 • fatigue -{fatigue} • "
+                    f"risque ≈ {risk*100:.1f} %/joueur • charge +{_load} • centre niv. {int(center.get('youth_level',1))}/8")
         lab.setStyleSheet("font-size:7pt;font-weight:800;color:#9fc3ff;")
 
     def _training_target_info(self,player,focus):
@@ -48223,8 +53762,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                              else f"{total} point(s) gagné(s) depuis le début de saison." if total>0
                              else "Aucun point gagné depuis le début de saison.")
             top.addWidget(state)
-            more=QPushButton("FICHE →"); more.setObjectName("TileButton"); more.setMinimumHeight(24)
-            more.setMaximumWidth(60); more.setMinimumWidth(56)
+            more=QPushButton("FICHE →"); more.setObjectName("TileButton"); more.setMinimumHeight(28); more.setStyleSheet("text-align:center;padding:3px 6px;font-size:8pt;")
+            more.setMaximumWidth(76); more.setMinimumWidth(64)
             more.clicked.connect(lambda _=False,pid=int(p["id"]): self.open_player_profile(pid))
             top.addWidget(more)
             col.addLayout(top)
@@ -48395,6 +53934,13 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 "SELECT player_id,SUM(delta) g FROM player_training_log WHERE delta>0 AND created_at>=? GROUP BY player_id",(since,)).fetchall()}
             conn.close()
             center,sessions,points_map,mentor=self._training_development_context()
+            try:
+                _week_entries=self._training_week_entries()
+                _wraw=sum(TRAINING_LOAD_POINTS.get(str(i),2)*{"Repos":0.0,"Récupération":0.3}.get(str(a),1.0) for a,i in _week_entries.values())
+                _team_load20=max(0,min(20,int(round(_wraw/21*20))))
+            except Exception:
+                _week_entries={}; _team_load20=0
+            _loads_map={int(r["id"]):r for r in staff_plus.team_player_loads(players,_team_load20)}
             self._update_training_center_widgets(center)
             manual=sum(1 for pl in players if str(pl["training_focus"] or "").strip())
             total_gain=sum(gains.values())
@@ -48428,6 +53974,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 if _filter=="Plafond atteint" and not capped: continue
                 if _filter=="Sans gain sur 30 j" and gains.get(pid,0)>0: continue
                 cond=rating20(pl["condition"]); gain=gains.get(pid,0)
+                _pl_load=_loads_map.get(pid) or staff_plus.team_player_loads([dict(pl)],_team_load20)[0]
                 last_gain=None
                 try:
                     _lg=str(pl["last_gain"] or "")
@@ -48479,8 +54026,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 _accent="#e0a07a" if capped else "#7de0aa" if gain>0 else "#3d5a7a"
                 card.setStyleSheet(f"QFrame#IndivCard{{background:#101b2a;border:1px solid #24344a;border-left:3px solid {_accent};border-radius:11px;}}")
                 top.addWidget(state)
-                more=QPushButton("FICHE →"); more.setObjectName("TileButton"); more.setMinimumHeight(24)
-                more.setMaximumWidth(60); more.setMinimumWidth(56)
+                more=QPushButton("FICHE →"); more.setObjectName("TileButton"); more.setMinimumHeight(28); more.setStyleSheet("text-align:center;padding:3px 6px;font-size:8pt;")
+                more.setMaximumWidth(76); more.setMinimumWidth(64)
                 more.clicked.connect(lambda _=False,pid=pid: self.open_player_profile(pid))
                 top.addWidget(more)
                 col.addLayout(top)
@@ -48510,7 +54057,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 _bar_cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.5px;")
                 _pot_bar=LevelBar(max(0,min(20,int(round(level)))),max(1,min(20,int(round(pot)))),
                                   "#7de0aa" if level>=15 else "#d9b46a" if level>=10 else "#e0838f")
-                _pot_bar.setToolTip(f"Niveau {level:.1f}/20 sur un potentiel de {pot:.1f}/20.")
+                _pot_bar.setToolTip("Niveau actuel et potentiel affichés en étoiles.")
                 _bar_row.addWidget(_bar_cap); _bar_row.addWidget(_pot_bar,1); col.addLayout(_bar_row)
                 focus_row=QHBoxLayout(); focus_row.setSpacing(6)
                 focus_cap=QLabel("FOCUS"); focus_cap.setFixedWidth(42)
@@ -48541,10 +54088,29 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 form_row.addWidget(form_cap); form_row.addWidget(form_bar,1); form_row.addWidget(form_val)
                 form_row.addSpacing(6); form_row.addWidget(prog); form_row.addSpacing(6); form_row.addWidget(last)
                 col.addLayout(form_row)
+                load_row=QHBoxLayout(); load_row.setSpacing(6)
+                load_cap=QLabel("CHARGE"); load_cap.setFixedWidth(42)
+                load_cap.setStyleSheet("font-size:6.5pt;font-weight:900;color:#7f93ad;letter-spacing:.7px;")
+                load_bar=LevelBar(int(_pl_load["load"]),20,_pl_load["color"])
+                load_val=QLabel(f"{int(_pl_load['load'])}/20"); load_val.setFixedWidth(36); load_val.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                load_val.setStyleSheet("font-size:7pt;font-weight:900;color:#9fb2c8;")
+                load_alert=QLabel(str(_pl_load["status"]))
+                load_alert.setStyleSheet(f"font-size:6.8pt;font-weight:900;color:{_pl_load['color']};")
+                load_alert.setToolTip(str(_pl_load["advice"]))
+                load_row.addWidget(load_cap); load_row.addWidget(load_bar,1); load_row.addWidget(load_val)
+                load_row.addSpacing(6); load_row.addWidget(load_alert)
+                col.addLayout(load_row)
                 h.addLayout(col,1)
                 card.setToolTip(f"{TRAINING_ATTRIBUTE_NAMES.get(cur, 'attribut du poste') if cur else 'Automatique (poste)'} • "
                                 "niveau et potentiel affichés en étoiles")
                 self.training_indiv_cards.append(card)
+            _summary=staff_plus.alerts_summary(list(_loads_map.values()))
+            if hasattr(self,"training_indiv_alert"):
+                _ac="#e0838f" if _summary["count"] else "#8fc4a8"
+                _ab="#e0838f" if _summary["count"] else "#2b3d55"
+                self.training_indiv_alert.setText(f"ALERTES : {_summary['count']}")
+                self.training_indiv_alert.setStyleSheet("font-size:7pt;font-weight:900;color:%s;background:#0f1926;border:1px solid %s;border-radius:6px;padding:4px 9px;" % (_ac,_ab))
+                self.training_indiv_alert.setToolTip(_summary.get("text",""))
             self._reflow_training_cards(grid,self.training_indiv_cards)
             if hasattr(self,"training_indiv_empty"):
                 self.training_indiv_empty.setVisible(not self.training_indiv_cards)
@@ -48794,12 +54360,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def _update_training_load_ui(self):
         if not hasattr(self,"training_kpi_load"): return
-        weights={"Faible":1,"Normale":2,"Élevée":3}; factors={"Repos":0.0,"Récupération":0.3}
+        weights=TRAINING_LOAD_POINTS; factors={"Repos":0.0,"Récupération":0.3}
         load=sum(weights.get(intensity,2)*factors.get(activity,1.0)
                  for activity,intensity in self._training_week_entries().values())
         value=max(0,min(20,int(round(load/21*20))))
         self.training_kpi_load.setText(f"{value}/20")
-        self.training_kpi_load.setToolTip("Charge cumulée de la semaine, notée sur 20.")
+        self.training_kpi_load.setToolTip("Charge cumulée de la semaine, notée sur 20 (conseillée : 11–16).")
+        _lc="#8fc4a8" if 11<=value<=16 else "#e0838f" if value>16 else "#d9c08a"
+        self.training_kpi_load.setStyleSheet(f"font-size:8.5pt;font-weight:1000;color:{_lc};")
 
     def refresh_training_schedule(self,current_date=None):
         self._training_indiv_dirty=True
@@ -48861,7 +54429,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 self._training_evo_dirty=False
                 self.refresh_training_evolution(current_date)
             try:
-                weights={"Faible":1,"Normale":2,"Élevée":3}; factors={"Repos":0.0,"Récupération":0.3}
+                weights=TRAINING_LOAD_POINTS; factors={"Repos":0.0,"Récupération":0.3}
                 load=sum(weights.get(str(r["intensity"] or "Normale"),2)*factors.get(str(r["activity_key"] or r["focus"] or ""),1.0) for r in week_rows)
                 load_pct=min(100,round(load/21*100))
                 load20=max(0,min(20,round(load/21*20)))
@@ -48893,8 +54461,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     high=any(str(r["intensity"] or "")=="Élevée" and 0<=(parse_iso(str(r["planned_date"]))-parse_iso(current_date)).days<=match_days for r in week_rows)
                     if high: warn="Séance élevée trop proche du match : privilégie une activation légère."
                 if hasattr(self,"training_feedback"):
-                    self.training_feedback.setText(warn or "Charge conseillée : 11–16/20. Une séance élevée la veille d'un match est déconseillée.")
-                    self.training_feedback.setStyleSheet("font-size:7.5pt;font-weight:800;color:#d9b46a;" if warn else "font-size:7.5pt;color:#7f93ad;")
+                    _alert_info=self.training_alerts_info()
+                    if _alert_info.get("count"):
+                        self.training_feedback.setText(f"Alertes entraînement — {_alert_info['text']} {_alert_info.get('first_advice','')}".strip())
+                    else:
+                        self.training_feedback.setText(warn or "Charge conseillée : 11–16/20. Une séance élevée la veille d'un match est déconseillée.")
+                    if _alert_info.get("count"):
+                        self.training_feedback.setStyleSheet("font-size:7.5pt;font-weight:800;color:#e0838f;")
+                    else:
+                        self.training_feedback.setStyleSheet("font-size:7.5pt;font-weight:800;color:#d9b46a;" if warn else "font-size:7.5pt;color:#7f93ad;")
             except Exception as exc:
                 self.log_error("training_kpi",exc)
         self._training_apply_group_visibility()
@@ -49069,7 +54644,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 # club si la semaine charge plusieurs ateliers (recalibrage retour joueur).
 
-                fatigue_loss={"Faible":1,"Normale":1,"Élevée":3}.get(intensity,1)
+                fatigue_loss=TRAINING_FATIGUE.get(intensity,1)
 
                 quality=max(40,min(100,random.randint(55,82)+int(facility["youth_level"])*2+int(facility["medical_level"])))
 
@@ -49091,15 +54666,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     _dev_bonus=0.0
                 _acad_factor=min(2.4,1.0+0.10*max(0,_youth_lv-1)+_dev_bonus) if _acad_open else 0.0
 
-                plans={"Technique":(("technique",.62),("passing",.38)),
-
-                       "Finition":(("finishing",.64),("technique",.36)),
-
-                       "Défense":(("defense",.62),("stamina",.38)),
-
-                       "Physique":(("stamina",.72),("defense",.28)),
-
-                       "Tactique":(("passing",.58),("defense",.42))}
+                plans={k:list(v) for k,v in TRAINING_PLANS.items()}
 
                 _focus=_opts.get("training_focus","Équilibré")
                 _focus_attrs={"Technique":("technique","passing"),"Finition":("finishing","technique"),
@@ -49111,7 +54678,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 growth_count=0; injuries_count=0; injury_days_total=0; injured_names=[]; injured_ids=[]
 
                 _prep_cut=(0.0009*(prep_level-1)) if prep_hired else 0.0
-                injury_risk=max(.001,(.002 if intensity=="Faible" else .006 if intensity=="Normale" else .015)-int(facility["medical_level"])*.001-_prep_cut)
+                injury_risk=max(.001,TRAINING_RISK_BASE.get(intensity,.006)-int(facility["medical_level"])*.001-_prep_cut)
 
                 for player in conn.execute("SELECT p.* FROM player p WHERE p.club_id=1 AND p.injury_matches<=0 AND p.injury_days<=0").fetchall():
 
@@ -49366,6 +54933,16 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 total+=weekly; labels.append(f"Salle d'événements • séminaires et réceptions ({weekly:,} €)")
 
+            try:
+                online=conn.execute("SELECT value FROM meta WHERE key='shop_online'").fetchone()
+                if int(facility_value(facility,"has_shop",0)) and online and str(online["value"] or "")=="1":
+                    club_row=conn.execute("SELECT reputation FROM club WHERE id=1").fetchone()
+                    rep=int(club_row["reputation"] or 20) if club_row else 20
+                    weekly=economy_plus.online_shop_weekly(int(facility_value(facility,"marketing_level",1)),rep)
+                    total+=weekly; labels.append(f"Boutique en ligne • ventes web ({weekly:,} €)")
+            except Exception:
+                pass
+
             if total<=0: return
 
             conn.execute("UPDATE club SET budget=budget+? WHERE id=1",(total,))
@@ -49436,7 +55013,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         level=max(1,min(5,int(lv["value"] or 1) if lv else 1))
 
-        return min(0.075,0.015*level), min(0.15,0.03*level)
+        return min(0.10,0.02*level), min(0.20,0.04*level)
 
 
 
@@ -49462,38 +55039,55 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         # tribunes/médical/formation/éclairage = chantiers lourds.
 
+        # Rééquilibrage : bases abaissées, exponentiel adouci (1.32) et tarif
+
+        # dégressif selon la division pour rester accessible aux petits clubs.
+
         specs={
 
-            # GROS CHANTIERS RAFFINES (retour : réduire tout de même les gros » » » » : 
+            "arena_level":(160000,175,22),
 
-            "arena_level":(180000,175,22),
+            "medical_level":(85000,76,12),
 
-            "medical_level":(95000,76,12),
+            "youth_level":(110000,100,15),
 
-            "youth_level":(125000,100,15),
+            "marketing_level":(70000,40,6),
 
-            "marketing_level":(80000,40,6),
+            "lighting_level":(95000,66,10),
 
-            "lighting_level":(110000,66,10),
+            "parking_level":(60000,30,5),
 
-            "parking_level":(70000,30,5),
-            "video_level":(60000,20,5),
-            "volunteer_level":(25000,10,3),
-            "restaurant_level":(35000,14,6),
+            "video_level":(52000,20,5),
+
+            "volunteer_level":(22000,10,3),
+
+            "restaurant_level":(30000,14,6),
 
         }
 
         base,duration_base,duration_step=specs[key]
 
-        multiplier=max(1,int(current_level))**1.38
+        multiplier=max(1,int(current_level))**1.32
 
         cost=int(round(base*multiplier/5000))*5000
+
+        # Dégressif selon la division du club (les petits clubs construisent moins cher).
+
+        try:
+
+            _c=db(); _r=_c.execute("SELECT division FROM club WHERE id=1").fetchone(); _c.close()
+
+            _d=max(1,min(6,int((_r["division"] if _r else 3) or 3)))
+
+        except Exception:
+
+            _d=3
+
+        cost=int(round(cost*{1:1.0,2:0.93,3:0.86,4:0.79,5:0.72,6:0.65}.get(_d,0.86)/5000))*5000
 
         cost,dur=self._architect_terms(cost,duration_base+max(0,int(current_level)-1)*duration_step)
 
         return cost,dur
-
-
 
     def facility_project_snapshot(self,project,current_date):
 
@@ -49759,6 +55353,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 {"facility_key":project["facility_key"],"label":project["label"],"completed_date":current_date},
                 is_read=False)
 
+        self.auto_start_planned_projects(conn,current_date)
+
     def start_facility_project(self,key,cost,label,target_level,duration_days):
 
         allowed={"arena_level","medical_level","youth_level","marketing_level","lighting_level","parking_level",
@@ -49779,7 +55375,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.show_game_message("Centre de formation fermé",
 
-                    f"Aucun chantier de centre tant qu'il n'est pas ouvert : clique OUVRIR • {ACADEMY_UNLOCK_COST:,} € sur la page Centre de formation.".replace(","," "),
+                    f"Aucun chantier de centre tant qu'il n'est pas ouvert : clique OUVRIR • {academy_unlock_cost():,} € sur la page Centre de formation.".replace(","," "),
 
                     "warning"); self.refresh_all(); return False
 
@@ -50078,6 +55674,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     "font-size:10.5pt;font-weight:1000;color:%s;" % ("#e0b07a" if len(projects)>=project_slots else "#e6c07a"))
             if hasattr(self,"facility_gestion_available"):
                 self.facility_gestion_available.setText(f"{_avail}")
+            if hasattr(self,"facility_plan_btn"):
+                _plan_count=len(self.facility_plan_items())
+                self.facility_plan_btn.setText(f"PLAN • {_plan_count}")
         except Exception:
             pass
 
@@ -50118,7 +55717,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             if key=="medical_level":
                 return f"Risque de blessure −{0.1*lv:.1f} % → −{0.1*nx:.1f} %  •  soins +{5*lv} % → +{5*nx} %"
             if key=="youth_level":
-                return f"Qualité d'atelier +{2*lv} → +{2*nx}  •  bonus jeunes +{10*max(0,lv-1)} % → +{10*max(0,nx-1)} %"
+                return f"Qualité d'atelier +{2*lv} → +{2*nx}  •  bonus jeunes +{round(5.5*max(0,lv-1),1):g} % → +{round(5.5*max(0,nx-1),1):g} %"
             if key=="marketing_level":
                 return f"Attractivité +{1.8*lv:.1f} % → +{1.8*nx:.1f} %  •  sponsors et réputation"
             if key=="video_level":
@@ -50309,6 +55908,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         try:
             unlocked=academy_unlocked(conn)
             budget=int(conn.execute("SELECT budget FROM club WHERE id=1").fetchone()["budget"] or 0)
+            invest_cost=academy_annual_invest_cost(conn)
             if complete_academy_dev_project(conn,today):
                 conn.commit()
             levels=academy_dev_levels(conn)
@@ -50392,8 +55992,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 self.academy_boost_btn.setText("ENGAGÉ"); self.academy_boost_btn.setEnabled(False)
                 self.academy_boost_hint.setText("Moyens renforcés cette saison")
             else:
-                self.academy_boost_btn.setText("50 000 €"); self.academy_boost_btn.setEnabled(True)
-                self.academy_boost_hint.setText("+8 de note sur la promo" if budget>=50000 else "Budget insuffisant")
+                self.academy_boost_btn.setText(f"{invest_cost:,} €".replace(","," ")); self.academy_boost_btn.setEnabled(True)
+                self.academy_boost_hint.setText("+8 de note sur la promo" if budget>=invest_cost else "Budget insuffisant")
 
     def buy_academy_dev(self,key):
         defn=ACADEMY_DEV_PROJECTS.get(key)
@@ -50450,43 +56050,32 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         self.refresh_all()
 
     def _generate_academy_prospect(self,conn,grade,foreign=False,foreign_level=0):
-        div=max(1,min(6,int(conn.execute("SELECT division FROM club WHERE id=1").fetchone()["division"] or 3)))
-        rep=int(conn.execute("SELECT reputation FROM club WHERE id=1").fetchone()["reputation"] or 20)
-        averages={1:77,2:70,3:63,4:56,5:49,6:42}
-        modifiers={"Gardien":{"technique":-5,"passing":-2,"finishing":-18,"defense":4,"goalkeeper":20,"stamina":0,"dribble":-12,"speed":-2,"positioning":14},
-                   "Défenseur":{"technique":-2,"passing":1,"finishing":-8,"defense":14,"goalkeeper":-35,"stamina":5,"dribble":2,"speed":4,"positioning":10},
-                   "Ailier":{"technique":10,"passing":5,"finishing":4,"defense":-5,"goalkeeper":-40,"stamina":8,"dribble":14,"speed":14,"positioning":4},
-                   "Pivot":{"technique":3,"passing":-2,"finishing":14,"defense":-4,"goalkeeper":-40,"stamina":2,"dribble":10,"speed":-2,"positioning":8},
-                   "Universel":{"technique":3,"passing":5,"finishing":2,"defense":2,"goalkeeper":-40,"stamina":5,"dribble":6,"speed":6,"positioning":6}}
-        position=random.choice(("Défenseur","Défenseur","Ailier","Ailier","Pivot","Universel","Gardien"))
-        age=random.choices((15,16,17),weights=(0.30,0.42,0.28))[0]
-        maturity=random.random()
-        if maturity<0.30: maturity_label,mult,pot_shift="précoce",1.10,-1
-        elif maturity<0.80: maturity_label,mult,pot_shift="affirmé",1.0,0
-        else: maturity_label,mult,pot_shift="tardif",0.88,1
-        archetype=random.choice(["Gardien de race"] if position=="Gardien" else list(ACADEMY_ARCHETYPES))
-        offset=ACADEMY_ARCHETYPES[archetype]
-        base=averages[div]*0.80*(0.78+grade*0.0035)
-        attributes={k:max(12,min(72,int(round(random.gauss(base*mult+o,6.5))))) for k,o in modifiers[position].items()}
-        probe=dict(attributes); probe["position"]=position
-        level=int(round(player_level_from_row(probe)))
-        potential=min(20,max(level+2,academy_potential_draw(grade)+pot_shift))
+        """Prospect issu d'une journée de détection (tirage aléatoire réaliste,
+        archétype appliqué, contrat de 8 ans à la signature)."""
+        row = conn.execute("SELECT division, reputation FROM club WHERE id=1").fetchone()
+        div = max(1, min(6, int((row["division"] if row else 3) or 3)))
+        rep = int((row["reputation"] if row else 20) or 20)
+        position = random.choice(("Défenseur", "Défenseur", "Ailier", "Ailier", "Pivot", "Universel", "Gardien"))
+        age = random.choices((15, 16, 17), weights=(0.35, 0.45, 0.20))[0]
+        core = academy_roll_prospect(grade, div, age=age, position=position,
+                                     foreign=foreign, foreign_level=foreign_level,
+                                     class_shift=0.0, reputation=rep, rng=random,
+                                     attr_cap=ACADEMY_YOUTH_ATTR_CAP + 2)
+        attributes = core["attributes"]
+        level = core["level"]; potential = core["potential"]
+        salary = compute_fair_salary(level, div, age, potential)
+        value = compute_market_value(level, age, potential, position, div, rep,
+                                     contract_years=ACADEMY_YOUTH_CONTRACT_YEARS)
         if foreign:
-            potential=min(20,potential+max(1,int(foreign_level//2)+1))
-        attributes={k:min(int(v),potential*5) for k,v in attributes.items()}
-        probe=dict(attributes); probe["position"]=position
-        level=int(round(player_level_from_row(probe)))
-        salary=compute_fair_salary(level,div,age,potential)
-        value=compute_market_value(level,age,potential,position,div,rep,contract_years=3)
-        if foreign:
-            pool=[n for n in ("Espagnole","Brésilienne","Portugaise","Argentine","Italienne",
-                              "Allemande","Anglaise","Belge","Marocaine","Sénégalaise") if n in NAME_BANK]
-            first,last,nat=random_player_name(random.choice(pool) if pool else None)
+            pool = [n for n in ("Espagnole", "Brésilienne", "Portugaise", "Argentine", "Italienne",
+                                "Allemande", "Anglaise", "Belge", "Marocaine", "Sénégalaise") if n in NAME_BANK]
+            first, last, nat = random_player_name(random.choice(pool) if pool else None)
         else:
-            first,last,nat=random_player_name()
-        return {"first_name":first,"last_name":last,"age":age,"position":position,
-                "nationality":nat,"salary":salary,"value":value,"level":level,"potential":potential,
-                "archetype":archetype,"maturity":maturity_label,"foreign":bool(foreign),
+            first, last, nat = random_player_name()
+        return {"first_name": first, "last_name": last, "age": age, "position": position,
+                "nationality": nat, "salary": salary, "value": value, "level": level,
+                "potential": potential, "archetype": core["archetype"],
+                "maturity": core["maturity"], "foreign": bool(foreign),
                 **attributes}
 
     def launch_academy_detection(self):
@@ -50537,15 +56126,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         try:
             shirt=int(conn.execute("SELECT COALESCE(MAX(shirt_number),0) v FROM player WHERE club_id=1").fetchone()["v"])+1
             conn.execute("""INSERT INTO player(club_id,first_name,last_name,age,position,technique,passing,finishing,defense,goalkeeper,stamina,condition,morale,nationality,salary,contract_years,market_value,is_free_agent,shirt_number,dribble,speed,positioning,potential_fixed)
-                           VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,3,?,0,?,?,?,?,?)""",
+                           VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?)""",
                          (p["first_name"],p["last_name"],int(p["age"]),p["position"],
                           p["technique"],p["passing"],p["finishing"],p["defense"],p["goalkeeper"],p["stamina"],
                           random.randint(85,100),random.randint(62,84),p["nationality"],int(p["salary"]),
-                          int(p["value"]),shirt,p["dribble"],p["speed"],p["positioning"],int(p["potential"])))
+                          ACADEMY_YOUTH_CONTRACT_YEARS,int(p["value"]),shirt,p["dribble"],p["speed"],p["positioning"],int(p["potential"])))
             pid=int(conn.execute("SELECT id FROM player ORDER BY id DESC LIMIT 1").fetchone()["id"])
             set_birth_date(conn,pid,int(p["age"]),career_year_of(conn))
             record_player_history(conn,pid,1,"formation",f"Formation — {p.get('archetype','Prospect')}, recruté au centre")
-            add_news(conn,"Centre de formation",f"{p['first_name']} {p['last_name']} ({p['age']} ans, {p['position']}) rejoint le centre de formation.")
+            add_news(conn,"Centre de formation",f"{p['first_name']} {p['last_name']} ({p['age']} ans, {p['position']}) rejoint le centre de formation (contrat {ACADEMY_YOUTH_CONTRACT_YEARS} ans).")
             conn.commit()
         except Exception as exc:
             try: conn.rollback()
@@ -50559,9 +56148,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def invest_academy(self):
 
-        """Centre de formation : gros investissement d'OUVERTURE (250 000 €) si
+        """Centre de formation : gros investissement d'OUVERTURE (dégressif : 80 000 € en Ligue 6 → 250 000 € en Ligue 1) si
 
-        le campus est fermé, sinon moyens renforcés annuels (50 000 €)."""
+        le campus est fermé, sinon moyens renforcés annuels (25 000 € → 50 000 €)."""
 
         conn=db()
 
@@ -50569,35 +56158,39 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             season=int(conn.execute("SELECT season FROM club WHERE id=1").fetchone()["season"] or 1)
 
+            unlock_cost=academy_unlock_cost(conn)
+
+            invest_cost=academy_annual_invest_cost(conn)
+
             if not academy_unlocked(conn):
 
                 if not self.show_game_message("Ouvrir le centre de formation",
 
                     "Le centre de formation est fermé : aucune promotion de jeunes ne sort du club. L'ouvrir est un investissement majeur — "
 
-                    f"{ACADEMY_UNLOCK_COST:,} € pour bâtir les installations, l'encadrement et accueillir la première promotion.".replace(","," "),
+                    f"{unlock_cost:,} € pour bâtir les installations, l'encadrement et accueillir la première promotion.".replace(","," "),
 
-                    "info",confirm=True,confirm_text=f"OUVRIR • {ACADEMY_UNLOCK_COST:,} €".replace(","," ")):
+                    "info",confirm=True,confirm_text=f"OUVRIR • {unlock_cost:,} €".replace(","," ")):
 
                     return
 
                 club=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()
 
-                if int(club["budget"] or 0)<ACADEMY_UNLOCK_COST:
+                if int(club["budget"] or 0)<unlock_cost:
 
-                    self.show_game_message("Budget insuffisant",f"L'ouverture du centre exige {ACADEMY_UNLOCK_COST:,} € de trésorerie.".replace(","," "),"error"); return
+                    self.show_game_message("Budget insuffisant",f"L'ouverture du centre exige {unlock_cost:,} € de trésorerie.".replace(","," "),"error"); return
 
-                conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(ACADEMY_UNLOCK_COST,))
+                conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(unlock_cost,))
 
                 conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('academy_unlocked','1')")
 
-                conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",("Ouverture du centre de formation",-ACADEMY_UNLOCK_COST,career_timestamp(conn),"Infrastructure"))
+                conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",("Ouverture du centre de formation",-unlock_cost,career_timestamp(conn),"Infrastructure"))
 
-                add_news(conn,"Centre de formation","Le club OUVRE son centre de formation (250 000 € investis) : la première promotion de jeunes arrive en fin de saison.")
+                add_news(conn,"Centre de formation",f"Le club OUVRE son centre de formation ({unlock_cost:,} € investis) : la première promotion de jeunes arrive en fin de saison.".replace(","," "))
 
                 conn.commit()
 
-                self.show_game_message("Centre ouvert","Le campus est opérationnel : la première promotion de jeunes arrivera en fin de saison. Investis chaque saison (+50 000 €) pour élever la note du centre.","success")
+                self.show_game_message("Centre ouvert",f"Le campus est opérationnel : la première promotion de jeunes arrivera en fin de saison. Investis chaque saison (+{invest_cost:,} €) pour élever la note du centre.".replace(","," "),"success")
 
                 # ANTI DOUBLE-CLIC (retour « le bouton creer le centre est encore
 
@@ -50637,15 +56230,17 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             club=conn.execute("SELECT budget FROM club WHERE id=1").fetchone()
 
-            if int(club["budget"] or 0)<50000:
+            if int(club["budget"] or 0)<invest_cost:
 
-                self.show_game_message("Centre de formation","Trésorerie insuffisante : il faut 50 000 € pour renforcer la génération.","error"); return
+                self.show_game_message("Centre de formation",f"Trésorerie insuffisante : il faut {invest_cost:,} € pour renforcer la génération.".replace(","," "),"error"); return
 
-            conn.execute("UPDATE club SET budget=budget-50000 WHERE id=1")
+            conn.execute("UPDATE club SET budget=budget-? WHERE id=1",(invest_cost,))
+
+            conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",("Moyens renforcés du centre de formation",-invest_cost,career_timestamp(conn),"Formation"))
 
             conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('academy_invest_season',?)",(str(season),))
 
-            add_news(conn,"Centre de formation","Investissement de 50 000 € engagé : la prochaine promotion du centre s'entraînera avec des moyens renforcés (+8 de note).")
+            add_news(conn,"Centre de formation",f"Investissement de {invest_cost:,} € engagé : la prochaine promotion du centre s'entraînera avec des moyens renforcés (+8 de note).".replace(","," "))
 
             conn.commit()
 
@@ -50703,7 +56298,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             unlocked=academy_unlocked(conn)
             try: youth=int(conn.execute("SELECT youth_level FROM facility WHERE id=1").fetchone()["youth_level"] or 1)
             except Exception: youth=1
-            bonus=int(round(10*max(0,youth-1))) if unlocked else 0
+            bonus=int(round(5.5*max(0,youth-1))) if unlocked else 0
             rows=conn.execute("""SELECT p.* FROM player p
                                  WHERE p.club_id=1 AND COALESCE(p.is_free_agent,0)=0 AND p.age<=18
                                    AND EXISTS(SELECT 1 FROM player_history ph
@@ -50719,6 +56314,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 for j,v in enumerate(vals):
                     it=QTableWidgetItem(str(v))
                     if j in (1,3,4,5,6): it.setTextAlignment(Qt.AlignCenter)
+                    if j==0: it.setData(Qt.UserRole,int(p["id"]))
                     if j==3:
                         it.setText(""); it.setIcon(QIcon(star_pixmap(star_value(lvl),10,"#8fc4a8" if lvl>=15 else "#ffd166","#35425c")))
                     elif j==4:
@@ -50730,6 +56326,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                     elif j==6:
                         it.setForeground(QColor("#8fe0a3" if bonus else "#ff9daa"))
                     self.academy_youth_table.setItem(i,j,it)
+            if hasattr(self,"academy_youth_path_btn"):
+                self.academy_youth_path_btn.setEnabled(bool(rows))
             self.academy_youth_hint.setText(
                 (f"{len(rows)} jeune(s)  •  bonus +{bonus} %") if unlocked else "Centre fermé")
             self.academy_youth_hint.setToolTip(
@@ -50780,6 +56378,10 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             unlocked=academy_unlocked(conn)
 
+            unlock_cost=academy_unlock_cost(conn)
+
+            invest_cost=academy_annual_invest_cost(conn)
+
             conn.close()
 
             self.academy_score_label.setText(f"NOTE {profile['total']} / 100  •  {n} JEUNE(S) FORMÉ(S) AU CLUB")
@@ -50814,7 +56416,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
                 self.academy_invest_btn.setEnabled(True)
 
-                self.academy_invest_btn.setText(f"OUVRIR • {ACADEMY_UNLOCK_COST:,} €".replace(","," "))
+                self.academy_invest_btn.setText(f"OUVRIR • {unlock_cost:,} €".replace(","," "))
 
                 self.academy_invest_hint.setText("Fermé au démarrage du club : l'ouverture est un gros investissement qui lance les promotions de jeunes.")
 
@@ -50828,9 +56430,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             else:
 
-                self.academy_invest_btn.setEnabled(budget is None or budget>=50000)
+                self.academy_invest_btn.setEnabled(budget is None or budget>=invest_cost)
 
-                self.academy_invest_btn.setText("INVESTIR 50 000 €")
+                self.academy_invest_btn.setText(f"INVESTIR {invest_cost:,} €".replace(","," "))
 
                 self.academy_invest_hint.setText("+8 points de note pour la prochaine promotion. Une fois par saison.")
 
@@ -51003,7 +56605,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             self.show_game_message("Centre de formation fermé",
 
-                f"Aucun chantier de centre tant qu'il n'est pas ouvert : clique OUVRIR • {ACADEMY_UNLOCK_COST:,} € sur la page Centre de formation.".replace(","," "),
+                f"Aucun chantier de centre tant qu'il n'est pas ouvert : clique OUVRIR • {academy_unlock_cost():,} € sur la page Centre de formation.".replace(","," "),
 
                 "warning"); self.refresh_all(); return False
 
@@ -51560,6 +57162,9 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         if not s or s.get("finished") or s.get("finalizing"): return False
 
         s["finalizing"]=True; s.pop("finalization_failed",None)
+
+        try: self._cancel_match_replay(clear_last=True)
+        except Exception: pass
 
         self.timer.stop(); self.auto_btn.setText("VALIDATION…"); self.auto_btn.setEnabled(False); self.next_btn.setEnabled(False); self.match_banner.stop_animation()
 
@@ -52139,6 +57744,8 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         s["finished"]=True; s["finalizing"]=False; s["half_time_break"]=False
 
+        self._stop_key_moment_watch()
+
         if self._goal_slow_timer is not None:
 
             self._goal_slow_timer.stop(); self._restore_speed_after_goal()
@@ -52170,7 +57777,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
             for b in self.match_speed_buttons.buttons(): b.setEnabled(False)
 
-        self.coach_instruction_combo.setEnabled(False); self.coach_instruction_btn.setEnabled(False); self.coach_sub_btn.setEnabled(False)
+        self.coach_instruction_combo.setEnabled(False); self.coach_instruction_btn.setEnabled(False); self.coach_sub_btn.setEnabled(False); self._refresh_shout_buttons()
 
         self.match_report_btn.setVisible(True); self.match_report_btn.setEnabled(True)
 

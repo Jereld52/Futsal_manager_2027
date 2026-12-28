@@ -47,6 +47,11 @@ w.show_page(7); QTest.qWait(120); q.processEvents()
 print("mercato:", w.market_table.rowCount(), "lignes |", w.mercato_attr.count(), "atouts |", w.mercato_stat.count(), "stats")
 assert w.market_table.rowCount() > 0
 assert w.mercato_attr.count() >= 8 and w.mercato_stat.count() >= 3
+# Potentiel masqué sur le marché (hors effectif) : ni chiffre, ni étoile.
+for _r in range(w.market_table.rowCount()):
+    _it = w.market_table.item(_r, 8)
+    assert _it is not None and _it.text() == "—" and _it.icon().isNull(), (_r, _it.text() if _it else None)
+    assert "masqué" in _it.toolTip().lower()
 
 # 4) Graphe plat : pas de bloc plein, rendu sans erreur.
 chart = app.FinanceChart("bar", "Flux")

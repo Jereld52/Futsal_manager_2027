@@ -103,8 +103,8 @@ assert aimg.pixelColor(0, 0).alpha() == 0, "coin d'avatar opaque"
 assert aimg.pixelColor(32, 40).alpha() > 0
 w.show_page(1); q.processEvents()
 w.roster_table.setCurrentCell(0, 2); w.update_player_panel(0); q.processEvents()
-assert w.player_avatar.pixmap() and w.player_avatar.pixmap().size() == QSize(64, 64)
-print("4) avatars : 64x64, coins transparents, fiche express alimentée")
+assert w.player_avatar.pixmap() and w.player_avatar.pixmap().size() == QSize(56, 56)
+print("4) avatars : 64x64, coins transparents, barre de sélection alimentée (avatar 56)")
 
 w.close(); q.processEvents()
 assert os.path.getsize(r"C:\FM2027V2\data\error.log") == 0

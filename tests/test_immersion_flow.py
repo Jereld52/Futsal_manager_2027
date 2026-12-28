@@ -22,6 +22,8 @@ app.DEFAULT_DB_PATH = DB
 app.DB_PATH = DB
 app.DATA_DIR = TMP
 app.BASE_DIR = TMP
+app.OPTIONS_FILE = os.path.join(TMP, "game_options.json")
+app.ROSTER_COLS_FILE = os.path.join(TMP, "roster_columns.json")
 app.active_save_path = lambda: DB
 app.set_active_save_path = lambda p: None
 app.init_db()

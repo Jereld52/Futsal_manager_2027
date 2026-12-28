@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS player_match_log(id INTEGER PRIMARY KEY AUTOINCREMENT
 CREATE INDEX IF NOT EXISTS idx_player_match_log ON player_match_log(player_id,season);
 CREATE TABLE IF NOT EXISTS player_attr_archive(id INTEGER PRIMARY KEY AUTOINCREMENT,player_id INTEGER NOT NULL,season INTEGER NOT NULL,level REAL,potential REAL,UNIQUE(player_id,season));
 CREATE TABLE IF NOT EXISTS shortlist(player_id INTEGER NOT NULL PRIMARY KEY,added_date TEXT,added_value INTEGER DEFAULT 0,added_knowledge INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS transfer_installment(id INTEGER PRIMARY KEY AUTOINCREMENT,player_id INTEGER NOT NULL,seller_club_id INTEGER NOT NULL,buyer_club_id INTEGER NOT NULL,amount INTEGER NOT NULL,due_date TEXT NOT NULL,label TEXT,created_at TEXT,paid INTEGER NOT NULL DEFAULT 0,paid_date TEXT);
 CREATE TABLE IF NOT EXISTS player_training_log(id INTEGER PRIMARY KEY AUTOINCREMENT,player_id INTEGER NOT NULL,attribute_key TEXT NOT NULL,delta INTEGER NOT NULL,activity_key TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT);
 CREATE TABLE IF NOT EXISTS staff_member(id INTEGER PRIMARY KEY AUTOINCREMENT,role TEXT NOT NULL,name TEXT NOT NULL,level INTEGER NOT NULL DEFAULT 1,active INTEGER NOT NULL DEFAULT 1);
@@ -48,6 +49,7 @@ def ensure_schema(conn):
          "UPDATE player SET positioning=MAX(20,MIN(98,(defense+passing+4)/2))"),
         ('scout_report','accuracy',"ALTER TABLE scout_report ADD COLUMN accuracy REAL NOT NULL DEFAULT 0.60",
          "UPDATE scout_report SET accuracy=0.75 WHERE knowledge>=100"),
+        ('player','loan_option_price',"ALTER TABLE player ADD COLUMN loan_option_price INTEGER NOT NULL DEFAULT 0",None),
     ]
     for table,col,sql,backfill in migrations:
         if not column_exists(conn,table,col):

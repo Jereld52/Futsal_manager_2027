@@ -61,8 +61,27 @@ def loan_out_block_reason(conn, player):
     return None
 
 
+def _partner_priority(conn):
+    try:
+        from partnerships import loan_priority_partner_ids
+        return loan_priority_partner_ids(conn)
+    except Exception:
+        return set()
+
+
+def _partner_row(conn, club_id):
+    try:
+        from partnerships import get_partnership
+        return get_partnership(conn, int(club_id))
+    except Exception:
+        return None
+
+
 def loan_candidates(conn, player_id):
-    """Trois clubs IA intéressés par le joueur (même division ou en dessous)."""
+    """Trois clubs IA intéressés par le joueur (même division ou en dessous).
+    Les clubs partenaires (partenariat sportif ou complet) sont prioritaires
+    et peuvent accueillir le joueur même avec un effectif un peu plus fourni."""
+    priority = _partner_priority(conn)
     player = conn.execute(
         "SELECT p.*, c.division club_division FROM player p JOIN club c ON c.id=p.club_id WHERE p.id=?",
         (int(player_id),)).fetchone()
@@ -78,38 +97,48 @@ def loan_candidates(conn, player_id):
     pool = []
     for row in rows:
         count = int(row["n"] or 0)
-        if count >= 16 or count < 8:
+        rid = int(row["id"])
+        is_partner = rid in priority
+        if is_partner:
+            if count >= 18 or count < 5:
+                continue
+        elif count >= 16 or count < 8:
             continue
-        levels = _levels(conn, int(row["id"]))
+        levels = _levels(conn, rid)
         avg = (sum(levels) / len(levels)) if levels else 0.0
         if level is None:
             from app import player_level_from_row
             level = player_level_from_row(player)
         gap = level - avg
-        if gap < -4.0:
+        if gap < (-6.0 if is_partner else -4.0):
             continue
         need = max(0, 13 - count)
         score = need * 3 + min(3.0, max(-3.0, gap)) + (1.0 if int(row["division"]) == my_div else 0.0)
-        pool.append({"id": int(row["id"]), "name": row["name"], "division": int(row["division"]),
+        if is_partner:
+            score += 8.0
+        pool.append({"id": rid, "name": row["name"], "division": int(row["division"]),
                      "count": count, "avg": round(avg, 1), "gap": round(gap, 1),
-                     "score": score, "need": need})
+                     "score": score, "need": need, "partner": bool(is_partner)})
     if not pool:
         # Vivier très maigre : on accepte les clubs à effectif réduit.
         for row in rows:
             count = int(row["n"] or 0)
-            if count >= 16 or count < 5:
+            rid = int(row["id"])
+            is_partner = rid in priority
+            if count >= (18 if is_partner else 16) or count < 5:
                 continue
-            levels = _levels(conn, int(row["id"]))
+            levels = _levels(conn, rid)
             avg = (sum(levels) / len(levels)) if levels else 0.0
             if level is None:
                 from app import player_level_from_row
                 level = player_level_from_row(player)
             gap = level - avg
-            if gap < -4.0:
+            if gap < (-6.0 if is_partner else -4.0):
                 continue
-            pool.append({"id": int(row["id"]), "name": row["name"], "division": int(row["division"]),
+            pool.append({"id": rid, "name": row["name"], "division": int(row["division"]),
                          "count": count, "avg": round(avg, 1), "gap": round(gap, 1),
-                         "score": max(0, 13 - count) * 3, "need": max(0, 13 - count)})
+                         "score": max(0, 13 - count) * 3 + (8.0 if is_partner else 0.0),
+                         "need": max(0, 13 - count), "partner": bool(is_partner)})
     pool.sort(key=lambda c: (-c["score"], -c["need"], c["name"]))
     top = pool[:6]
     random.shuffle(top)
@@ -117,11 +146,12 @@ def loan_candidates(conn, player_id):
     return top[:3]
 
 
-def request_loan_out(host, player_id, destination_id, promise):
+def request_loan_out(host, player_id, destination_id, promise, option_price=None):
     """Envoie la demande de prêt ; la réponse arrive sous 1 à 3 jours."""
     from app import (db, parse_iso, timedelta, queue_manager_message, add_news, fmt_date_fr)
     conn = db()
     try:
+        option_price = max(0, int(option_price or 0))
         window = host.transfer_window_state(conn)
         if not window["open"]:
             from app import fmt_date_fr as _fmt
@@ -156,11 +186,13 @@ def request_loan_out(host, player_id, destination_id, promise):
         current = host._current_date(conn)
         due = (parse_iso(current) + timedelta(days=random.randint(1, 3))).isoformat()
         data = {"player_id": int(player_id), "player_name": f"{player['first_name']} {player['last_name']}",
-                "to_club": int(dest["id"]), "club_name": dest["name"], "promise": promise}
+                "to_club": int(dest["id"]), "club_name": dest["name"], "promise": promise,
+                "option_price": option_price}
+        _opt_txt = (f" Option d'achat : {option_price:,} €.".replace(",", " ") if option_price > 0 else "")
         queue_manager_message(
             conn, "loan_out_request", "Demande de prêt sortant envoyée",
             f"{dest['name']} (Ligue {dest['division']}) étudie l'accueil de "
-            f"{player['first_name']} {player['last_name']} avec une promesse de {promise.lower()}. "
+            f"{player['first_name']} {player['last_name']} avec une promesse de {promise.lower()}.{_opt_txt} "
             f"Réponse attendue le {fmt_date_fr(due)}.",
             current, due, data, is_read=True)
         add_news(conn, "Prêt", f"Demande de prêt envoyée : {player['first_name']} {player['last_name']} "
@@ -192,6 +224,8 @@ def resolve_outgoing_loan(host, conn, data):
     dest = conn.execute("SELECT * FROM club WHERE id=?", (data.get("to_club"),)).fetchone()
     if not dest:
         return "unavailable", "Prêt annulé", "Le club destinataire n'existe plus."
+    partner = _partner_row(conn, int(dest["id"]))
+    facilitated = bool(partner and str(partner["kind"] or "") in ("sportif", "complet"))
     if int(player["age"] or 0) > MAX_AGE_LOAN:
         return "refused", "Prêt refusé", f"{name} dépasse la limite d'âge des prêts sortants."
     if int(player["injury_days"] or 0) > 0 or int(player["injury_matches"] or 0) > 0:
@@ -204,22 +238,25 @@ def resolve_outgoing_loan(host, conn, data):
     promise = str(data.get("promise") or "ROTATION").upper()
     if promise not in ("TITULAIRE", "ROTATION"):
         promise = "ROTATION"
+    option_price = max(0, int(data.get("option_price") or 0))
 
     squad = conn.execute(
         "SELECT COUNT(*) n FROM player WHERE club_id=? AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0",
         (int(dest["id"]),)).fetchone()
     count = int(squad["n"] or 0)
-    if count >= 16:
+    max_squad = 18 if facilitated else 16
+    if count >= max_squad:
         return "refused", "Prêt refusé", f"{dest['name']} a déjà {count} joueurs : pas de place pour un prêt."
     levels = _levels(conn, int(dest["id"]))
     avg = (sum(levels) / len(levels)) if levels else 0.0
     gap = player_level_from_row(player) - avg
-    if gap < -4.0:
-        return "refused", "Prêt refusé", f"{dest['name']} juge le niveau trop juste pour son groupe ({gap:+.1f})."
-    if promise == "TITULAIRE" and gap < -0.8:
-        return "refused", "Prêt refusé", f"{dest['name']} ne garantit pas une place de titulaire à {name}."
-    if random.random() < 0.12:
-        return "refused", "Prêt refusé", f"{dest['name']} a finalement choisi une autre piste pour ce poste."
+    if not facilitated:
+        if gap < -4.0:
+            return "refused", "Prêt refusé", f"{dest['name']} juge le niveau trop juste pour son groupe ({gap:+.1f})."
+        if promise == "TITULAIRE" and gap < -0.8:
+            return "refused", "Prêt refusé", f"{dest['name']} ne garantit pas une place de titulaire à {name}."
+        if random.random() < 0.12:
+            return "refused", "Prêt refusé", f"{dest['name']} a finalement choisi une autre piste pour ce poste."
 
     season = int(conn.execute("SELECT season FROM club WHERE id=1").fetchone()["season"] or 1)
     number = next_shirt_number(conn, int(dest["id"]))
@@ -227,13 +264,21 @@ def resolve_outgoing_loan(host, conn, data):
     conn.execute(
         """UPDATE player SET club_id=?,is_free_agent=0,transfer_listed=0,shirt_number=?,
                             loan_from_club=1,loan_until_season=?,loan_promise=?,
-                            loan_start_matches=?,loan_start_date=? WHERE id=?""",
+                            loan_start_matches=?,loan_start_date=?,loan_option_price=? WHERE id=?""",
         (int(dest["id"]), number, season, promise,
-         int(player["season_matches"] or 0), today, int(player["id"])))
+         int(player["season_matches"] or 0), today, option_price, int(player["id"])))
     record_player_history(conn, int(player["id"]), int(dest["id"]), "transfer",
                           f"Prêt sortant vers {dest['name']}")
+    if facilitated:
+        try:
+            from partnerships import record_loan_sent
+            record_loan_sent(conn, int(dest["id"]))
+        except Exception:
+            pass
     add_news(conn, "Prêt", f"{name} est prêté à {dest['name']} (Ligue {dest['division']}) "
-                           f"jusqu'à la fin de la saison — promesse : {promise.lower()}.")
+                           f"jusqu'à la fin de la saison — promesse : {promise.lower()}"
+                           + (f" — option d'achat {option_price:,} €".replace(",", " ") if option_price > 0 else "")
+                           + (" (partenariat prioritaire)." if facilitated else "."))
     try:
         host.cancel_player_offers(conn, int(player["id"]), "Prêt sortant.")
     except Exception:
@@ -249,8 +294,11 @@ def resolve_outgoing_loan(host, conn, data):
     except Exception:
         pass
     body = (f"{dest['name']} accueille {name} en prêt jusqu'à la fin de la saison. "
-            f"Rôle promis : {promise.lower()}. Il reste rappelable depuis l'onglet PRÊTS.")
-    if gap >= 0:
+            f"Rôle promis : {promise.lower()}. Il reste rappelable depuis l'onglet PRÊTS."
+            + (f" Option d'achat convenue : {option_price:,} €.".replace(",", " ") if option_price > 0 else ""))
+    if facilitated:
+        body += " Partenariat actif : accord prioritaire du club partenaire."
+    elif gap >= 0:
         body += " Son niveau s'intègre bien au groupe."
     else:
         body += " Il devra gagner sa place."
@@ -320,8 +368,13 @@ def process_outgoing_loans(host, conn, current_iso_date):
 
 
 def return_outgoing_loans(host, conn, current_season):
-    """Fin de saison : les prêtés reviennent au club avec leur bilan."""
-    from app import record_player_history, add_news, repair_shirt_numbers
+    """Fin de saison : les prêtés reviennent au club avec leur bilan.
+
+    Si un prêt comporte une option d'achat et que le club emprunteur en a les
+    moyens, il l'exerce automatiquement : le joueur reste chez lui et le club
+    encaisse le montant de l'option.
+    """
+    from app import record_player_history, add_news, repair_shirt_numbers, career_timestamp
     try:
         rows = conn.execute(
             """SELECT * FROM player WHERE COALESCE(loan_from_club,0)=1 AND club_id<>1
@@ -335,11 +388,30 @@ def return_outgoing_loans(host, conn, current_season):
             assists = int(p["season_assists"] or 0)
             rcount = int(p["season_rating_count"] or 0)
             avg = (float(p["season_rating_sum"] or 0) / rcount) if rcount else 0.0
+            option_price = int(p["loan_option_price"] or 0) if "loan_option_price" in p.keys() else 0
+            borrower = conn.execute("SELECT id,name,budget FROM club WHERE id=?",
+                                    (int(p["club_id"]),)).fetchone()
+            if option_price > 0 and borrower and int(borrower["budget"] or 0) >= option_price:
+                conn.execute("UPDATE club SET budget=budget-? WHERE id=?",
+                             (option_price, int(borrower["id"])))
+                conn.execute("UPDATE club SET budget=budget+? WHERE id=1", (option_price,))
+                conn.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) VALUES(1,?,?,?,?)",
+                             (f"Option d'achat {p['first_name']} {p['last_name']}", option_price,
+                              career_timestamp(conn), "Transfert"))
+                conn.execute(
+                    """UPDATE player SET loan_from_club=0,loan_until_season=0,loan_promise='',
+                                         loan_option_price=0,transfer_listed=0,shirt_number=0 WHERE id=?""", (pid,))
+                record_player_history(conn, pid, int(borrower["id"]), "transfer",
+                                      f"Option d'achat levée par {borrower['name']} ({option_price:,} €)".replace(",", " "))
+                add_news(conn, "Prêt",
+                         f"{borrower['name']} lève l'option d'achat de {p['first_name']} {p['last_name']} "
+                         f"pour {option_price:,} €.".replace(",", " "))
+                continue
             detail = f"Retour de prêt ({matches} match(s), {goals} but(s), {assists} passe(s) décisive(s)"
             detail += f", note {avg:.2f})" if rcount else ")"
             conn.execute(
                 """UPDATE player SET club_id=1,loan_from_club=0,loan_until_season=0,loan_promise='',
-                                     transfer_listed=0,shirt_number=0 WHERE id=?""", (pid,))
+                                     loan_option_price=0,transfer_listed=0,shirt_number=0 WHERE id=?""", (pid,))
             record_player_history(conn, pid, 1, "transfer", detail)
             returned.append(f"{p['first_name']} {p['last_name']} ({matches} matchs)")
         if returned:
@@ -376,7 +448,7 @@ def recall_loaned_player(host, player_id):
             return False
         conn.execute(
             """UPDATE player SET club_id=1,loan_from_club=0,loan_until_season=0,loan_promise='',
-                                 transfer_listed=0,shirt_number=0 WHERE id=?""", (int(player_id),))
+                                 loan_option_price=0,transfer_listed=0,shirt_number=0 WHERE id=?""", (int(player_id),))
         record_player_history(conn, int(player_id), 1, "transfer", f"Rappel de prêt ({where})")
         add_news(conn, "Prêt", f"{player['first_name']} {player['last_name']} est rappelé de son prêt à {where}.")
         try:

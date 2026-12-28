@@ -18,11 +18,17 @@ def division_base(division):
     return int(LEAGUE_DEFINITIONS[division - 1][3])
 
 
+# Plancher de revenus mensuels d'un club IA : relevé pour que les clubs des
+# divisions basses dégagent un léger excédent, accumulent et fassent tourner
+# l'économie (offres sur les pépites, marchés, salaires).
+AI_INCOME_FLOOR = 38_000.0
+
+
 def monthly_income(conn, club):
     """Revenus mensuels estimes : base division x reputation x profil."""
     p = profile_for(conn, club)
     division = max(1, min(6, int(club["division"] or 3)))
-    base = max(28_000.0, division_base(division) / 36.0)
+    base = max(AI_INCOME_FLOOR, division_base(division) / 30.0)
     reputation = max(0, min(100, int(club["reputation"] or 0)))
     rep_factor = 0.55 + 0.45 * (reputation / 100.0)
     return int(base * rep_factor * float(p.get("income", 1.0)))
@@ -171,7 +177,8 @@ def process_ai_transfer_market(host, conn, current_iso_date):
     Le club du manager n'est jamais acheteur ni vendeur ici : ses propres
     transferts passent par la messagerie et ses décisions.
     """
-    from app import parse_iso, next_shirt_number, record_player_history, add_news
+    from app import parse_iso, next_shirt_number, record_player_history, add_news, round_money
+    from sell_on import apply_sell_on as _sell_on
     from ai_scouting import scout_player
     from club_profiles import signing_score
     from ai_clubs import transfer_behavior
@@ -191,8 +198,8 @@ def process_ai_transfer_market(host, conn, current_iso_date):
                 except Exception: pass
         except Exception: pass
         listed=[p for p in listed if int(p["id"]) not in reserved]
-        if not listed:
-            return 0
+        # Pas de retour anticipé : même sans joueurs listés, le débauchage des
+        # pépites (plus bas) peut avoir lieu.
         # Chaque club candidat est filtré par son projet : un club animé se
         # penche sur le marché, un club prudent attend une vraie opportunité.
         candidates = conn.execute("SELECT * FROM club WHERE id<>1 AND budget>0 ORDER BY RANDOM()").fetchall()
@@ -260,6 +267,7 @@ def process_ai_transfer_market(host, conn, current_iso_date):
                 continue
             conn.execute("UPDATE club SET budget=budget+? WHERE id=?", (fee, seller_id))
             conn.execute("UPDATE club SET budget=budget-? WHERE id=?", (fee, int(buyer["id"])))
+            _sell_on(host, conn, int(player["id"]), fee, seller_id, int(buyer["id"]))
             number = next_shirt_number(conn, int(buyer["id"]))
             conn.execute("""UPDATE player SET club_id=?,transfer_listed=0,free_agent_since='',shirt_number=?,
                                                  contract_years=MAX(2,contract_years),
@@ -275,6 +283,76 @@ def process_ai_transfer_market(host, conn, current_iso_date):
                              f"{seller['name']} pour {fee:,} €.".replace(",", " "),
                              current_iso_date, limit=2)
             deals += 1
+        # --- Débauchage des pépites : les clubs moyens/gros viennent chiper les
+        # jeunes à fort potentiel des divisions inférieures, même hors liste, avec
+        # une belle offre (+60 à +130 % de la valeur). Même budget total ≤ 4.
+        try:
+            from app import wonderkid_profile
+            if deals < 4:
+                wks = conn.execute("""SELECT p.*, c.division AS seller_division, c.reputation AS seller_rep,
+                                             c.name AS seller_name
+                                      FROM player p JOIN club c ON c.id=p.club_id
+                                      WHERE p.club_id NOT IN (0,1) AND COALESCE(p.is_free_agent,0)=0
+                                        AND COALESCE(p.retired,0)=0 AND COALESCE(p.loan_from_club,0)=0
+                                        AND COALESCE(p.precontract_club,0)=0
+                                        AND COALESCE(p.transfer_listed,0)=0
+                                        AND p.age<=21 AND COALESCE(p.contract_years,0)>=2
+                                      ORDER BY RANDOM() LIMIT 60""").fetchall()
+                wks = [p for p in wks if int(p["id"]) not in reserved and wonderkid_profile(p)[0]]
+                for wk in wks:
+                    if deals >= 4:
+                        break
+                    seller_id = int(wk["club_id"])
+                    seller_div = int(wk["seller_division"] or 6)
+                    seller_rep = int(wk["seller_rep"] or 20)
+                    if seller_div <= 1:
+                        continue
+                    seller_count = int(conn.execute("""SELECT COUNT(*) n FROM player WHERE club_id=?
+                                                       AND COALESCE(is_free_agent,0)=0 AND COALESCE(retired,0)=0""",
+                                                    (seller_id,)).fetchone()["n"] or 0)
+                    if seller_count <= 11:
+                        continue
+                    mv = int(wk["market_value"] or 0)
+                    if mv <= 0:
+                        continue
+                    fee = round_money(max(int(mv * random.uniform(1.6, 2.3)), 30000))
+                    buyers_wk = conn.execute("""SELECT * FROM club WHERE id NOT IN (0,1,?)
+                                                AND division<? AND reputation>=? AND budget>=?
+                                                ORDER BY reputation DESC""",
+                                             (seller_id, seller_div, seller_rep + 3, fee)).fetchall()
+                    best_buyer = None
+                    for cand in buyers_wk:
+                        if int(cand["budget"] or 0) < fee + int(wk["salary"] or 0) * 3:
+                            continue
+                        if not can_afford(conn, cand, int(wk["salary"] or 0), fee):
+                            continue
+                        best_buyer = cand
+                        break
+                    if best_buyer is None:
+                        continue
+                    if random.random() > 0.55:
+                        continue
+                    buyer_id = int(best_buyer["id"])
+                    conn.execute("UPDATE club SET budget=budget+? WHERE id=?", (fee, seller_id))
+                    conn.execute("UPDATE club SET budget=budget-? WHERE id=?", (fee, buyer_id))
+                    _sell_on(host, conn, int(wk["id"]), fee, seller_id, buyer_id)
+                    number = next_shirt_number(conn, buyer_id)
+                    conn.execute("""UPDATE player SET club_id=?,transfer_listed=0,free_agent_since='',shirt_number=?,
+                                                     contract_years=MAX(3,contract_years),
+                                                     precontract_club=0,precontract_from=0,precontract_salary=0,precontract_years=0 WHERE id=?""",
+                                 (buyer_id, number, int(wk["id"])))
+                    try: conn.execute("DELETE FROM precontract_offer WHERE player_id=? AND status='waiting'", (int(wk["id"]),))
+                    except Exception: pass
+                    record_player_history(conn, int(wk["id"]), buyer_id, "transfer",
+                                          f"Débauchage de {wk['seller_name']} vers {best_buyer['name']} ({fee:,} €)".replace(",", " "))
+                    _market_news(conn,
+                                 f"{best_buyer['name']} débauche la pépite {wk['first_name']} {wk['last_name']} "
+                                 f"à {wk['seller_name']} pour {fee:,} €.".replace(",", " "),
+                                 current_iso_date, limit=2)
+                    deals += 1
+        except Exception as exc:
+            try: host.log_error("ai_wonderkid_poach", exc)
+            except Exception: pass
         return deals
     except Exception as exc:
         try:

@@ -23,6 +23,11 @@ w = app.MainWindow(); w.show()
 w.show_game_message = lambda *a, **k: True
 w.app_stack.setCurrentWidget(w.game_shell); q.processEvents()
 
+# Coût actuel de l'arène niveau 8 (division 3) : sert d'étalon pour retrouver
+# le niveau perdu depuis l'historique financier (rééquilibrage des structures).
+cost8, _dur8 = w.facility_upgrade_terms("arena_level", 7)
+cost8 = int(cost8)
+
 c = app.db()
 c.execute("UPDATE club SET budget=5000000 WHERE id=1")
 c.execute("UPDATE facility SET arena_level=2 WHERE id=1")
@@ -30,7 +35,7 @@ c.execute("DELETE FROM facility_project")
 c.execute("INSERT INTO facility_project(facility_key,label,target_level,cost,duration_days,start_date,due_date,status,completed_date) "
           "VALUES('arena_level','Tribunes niv. 2',2,1,1,'2032-09-03','2032-09-03','completed','2032-09-04')")
 c.execute("INSERT INTO finance_tx(club_id,label,amount,created_at,category) "
-          "VALUES(1,'Début chantier • Tribunes & capacité',-2442000,'2031-07-03T23:10','Infrastructure')")
+          "VALUES(1,'Début chantier • Tribunes & capacité',?,'2031-07-03T23:10','Infrastructure')", (-cost8,))
 c.commit()
 w._repair_facility_levels(c, "2032-11-25"); c.commit()
 level = int(c.execute("SELECT arena_level FROM facility WHERE id=1").fetchone()["arena_level"])
@@ -63,7 +68,7 @@ c.execute("DELETE FROM facility_project")
 c.execute("DELETE FROM finance_tx WHERE label LIKE '%Tribunes%'")
 c.execute("UPDATE facility SET arena_level=1 WHERE id=1")
 c.execute("INSERT INTO news(title,body,created_at) VALUES('Nouveau chantier',?, '2031-07-03T23:10')",
-          ("Tribunes & capacité démarre pour 2 442 000 € • durée prévue : 261 jours • livraison le 20/03/2032.",))
+          ("Tribunes & capacité démarre pour {:,} € • durée prévue : 261 jours • livraison le 20/03/2032.".format(cost8).replace(",", " "),))
 c.execute("INSERT INTO facility_project(facility_key,label,target_level,cost,duration_days,start_date,due_date,status) "
           "VALUES('arena_level','Tribunes niv. 2',2,1,1,'2032-11-25','2032-11-30','in_progress')")
 c.commit()
@@ -99,7 +104,7 @@ c.execute("DELETE FROM facility_project")
 c.execute("DELETE FROM meta WHERE key='facility_max_arena_level'")
 c.execute("UPDATE facility SET arena_level=5 WHERE id=1")
 c.execute("INSERT INTO facility_project(facility_key,label,target_level,cost,duration_days,start_date,due_date,status) "
-          "VALUES('arena_level','Tribunes & capacité niv. 8',8,2442000,1,'2032-11-25','2032-11-25','in_progress')")
+          "VALUES('arena_level','Tribunes & capacité niv. 8',8,?,1,'2032-11-25','2032-11-25','in_progress')", (cost8,))
 c.commit()
 w._repair_facility_levels(c, "2032-11-25"); c.commit()
 level = int(c.execute("SELECT arena_level FROM facility WHERE id=1").fetchone()["arena_level"])
