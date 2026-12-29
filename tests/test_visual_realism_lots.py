@@ -107,6 +107,7 @@ assert led_size == (2048, 128) and len(led_bytes) == 2048 * 128 * 4
 meshes = build_arena_meshes(frame.arena)
 assert float(meshes["crowd"][:, 9].min()) == 2.0 and float(meshes["crowd"][:, 9].max()) == 2.0, \
     "le public doit porter le marqueur d'animation shader (uv.x = 2)"
+assert meshes["counts"]["crowd"] > 14000, meshes["counts"]["crowd"]
 assert "eye" not in str(proc.mats[:1])
 print("2) anatomie & assets :", proc.vertex_count, "sommets,", proc.triangle_count, "triangles,",
       "atlas numéros, LED 2048×128, marqueur public")
@@ -302,6 +303,19 @@ if view.pitch3d.gl_ok:
             if c.green() > c.red() + 12:
                 green += 1
     assert len(pal) > 8 and green > 100
+    # profondeur de champ : active en plans rapprochés (ballon/célébration), coupée en tactique/performance
+    view.set_camera_mode("ballon")
+    QTest.qWait(120); q.processEvents()
+    rep_dof = pd.quality_report().get("post_fx", {})
+    assert rep_dof.get("dof", 0.0) > 0.2, rep_dof
+    view.set_camera_mode("tactique")
+    QTest.qWait(100); q.processEvents()
+    assert pd.quality_report().get("post_fx", {}).get("dof", 0.0) == 0.0
+    pd.set_quality_profile("performance")
+    view.set_camera_mode("ballon")
+    QTest.qWait(100); q.processEvents()
+    assert pd.quality_report().get("post_fx", {}).get("dof", 0.0) == 0.0
+    pd.set_quality_profile("auto")
     # personnel de touche réellement dessiné (draws supplémentaires)
     fr_live = build_match_frame(view.model, time.monotonic())
     assert len(HA.build_character_draws(fr_live, time.monotonic())) == 12

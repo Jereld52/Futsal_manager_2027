@@ -163,3 +163,8 @@ Le moteur legacy (`Pitch3DView` dans `match_pitch3d.py`) est conservé intact
   réalisation, plan rapproché périodique, cadrage célébration élargi, replay
   avec actions/célébrations/plongeon reconstitués. Performances : ~62–63 fps
   en palier 0 à 1280×720 avec HUD (~50,6 Mo GPU).
+- **Finition complémentaire** : profondeur de champ post-traitement (cible
+  profondeur en texture, bokeh 7 taps par plan : ballon 0,55, célébration
+  0,50, but 0,30, panoramique 0,28, coupée en tactique/TV et palier 2) ;
+  foule densifiée (~16 350 triangles, bras levés/écharpes) ; sondes caméra :
+  ~60,8–62,5 fps dans tous les plans en palier 0.

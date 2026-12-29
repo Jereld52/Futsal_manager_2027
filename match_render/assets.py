@@ -180,32 +180,33 @@ def _build_crowd(mesh, arena):
                       "section": section, "priority": rng.random(), "tier": tier,
                       "bias": bias})
     aisles_x = (-13.2, -4.4, 4.4, 13.2)
+    # tribunes plus denses (gradins du fond, côtés, tribune face caméra)
     for t in range(5):
         y0 = 13.0 + t * 1.55; z_top = 1.15 + t * 0.72
-        for i in range(21):
-            xx = -20.5 + i * 2.05 + rng.uniform(-0.14, 0.14)
-            if any(abs(xx - ax) < 0.62 for ax in aisles_x):
+        for i in range(30):
+            xx = -20.7 + i * 1.42 + rng.uniform(-0.16, 0.16)
+            if any(abs(xx - ax) < 0.55 for ax in aisles_x):
                 continue
-            if rng.random() < 0.08:
+            if rng.random() < 0.06:
                 continue
             add_spot(xx, y0 + 0.42, z_top, "back", "h" if t <= 2 else "a", False, t)
     for sign in (-1, 1):
         for t in range(4):
             x0 = sign * (23.2 + t * 1.55); z_top = 1.05 + t * 0.64
-            for i in range(12):
-                yy = -13.4 + i * 2.45 + rng.uniform(-0.18, 0.18)
-                if any(abs(yy - ay) < 0.65 for ay in (-8.2, 0.0, 8.2)):
+            for i in range(16):
+                yy = -14.2 + i * 1.84 + rng.uniform(-0.16, 0.16)
+                if any(abs(yy - ay) < 0.58 for ay in (-8.2, 0.0, 8.2)):
                     continue
-                if rng.random() < 0.12:
+                if rng.random() < 0.08:
                     continue
                 add_spot(x0 + sign * 0.45, yy, z_top, "side", "h" if sign < 0 else "a", False, t)
     for t in range(3):
         y0 = -14.8 - t * 1.45; z_top = 0.72 + t * 0.56
-        for i in range(16):
-            xx = -16.5 + i * 2.2 + rng.uniform(-0.16, 0.16)
-            if abs(xx) < 0.95:
+        for i in range(22):
+            xx = -17.6 + i * 1.66 + rng.uniform(-0.14, 0.14)
+            if abs(xx) < 0.90:
                 continue
-            if rng.random() < 0.10:
+            if rng.random() < 0.07:
                 continue
             add_spot(xx, y0 - 0.38, z_top, "front", "h" if i % 3 else "a", t == 0, t)
     total = len(spots)
@@ -228,7 +229,17 @@ def _build_crowd(mesh, arena):
                      top_color=_mix(shirt, (1, 1, 1), 0.16), side_color=_mix(shirt, (0, 0, 0), 0.18))
         mesh.add_low_sphere(x, y, head_z, 0.105 * s, skin, seg=6, rings=3, scale=(1.0, 1.0, 1.08))
         mesh.add_low_sphere(x, y + 0.015 * s, head_z + 0.05 * s, 0.10 * s, hair, seg=6, rings=2, scale=(1.0, 1.0, 0.75))
-        # scarf / bras simplifiés
+        # bras : levés pour les ultras/spectateurs debout, sinon le long du corps
+        raised = sp["standing"] and (sp["section"] == "front" or sp["priority"] > 0.76)
+        for sign in (-1, 1):
+            if raised:
+                mesh.add_box(x + sign * 0.19 * s, y - 0.02 * s, torso_z + 0.44 * s,
+                             0.075 * s, 0.09 * s, 0.52 * s,
+                             skin if sp["priority"] > 0.88 else shirt)
+            else:
+                mesh.add_box(x + sign * 0.205 * s, y + 0.01 * s, torso_z - 0.03 * s,
+                             0.075 * s, 0.11 * s, 0.38 * s, shirt)
+        # écharpe / maillot de supporter dans la tribune face caméra
         if sp["section"] == "front" and s > 0.95:
             mesh.add_box(x, y, torso_z + 0.05 * s, 0.42 * s, 0.20 * s, 0.10 * s, _mix(home, (1, 1, 1), 0.35))
 

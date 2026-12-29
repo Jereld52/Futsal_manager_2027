@@ -278,7 +278,8 @@ class ModernRenderer:
         self._scene_builds = 0
         self._last_vp = np.eye(4, dtype="f4")
         self._last_light_vp = self.camera.shadow_light_matrix()
-        self._last_post = {"bloom": False, "bloom_strength": 0.0, "fxaa": False, "grain": 0.0, "quality": 0}
+        self._last_post = {"bloom": False, "bloom_strength": 0.0, "fxaa": False, "grain": 0.0,
+                           "dof": 0.0, "focus": 0.0, "quality": 0}
 
     # ------------------------------------------------------------------ scène
     def _release_scene(self):
@@ -377,7 +378,10 @@ class ModernRenderer:
         color = ctx.texture((rw, rh), 4, dtype="f2")
         color.filter = (moderngl.LINEAR, moderngl.LINEAR)
         color.repeat_x = False; color.repeat_y = False
-        depth = ctx.depth_renderbuffer((rw, rh))
+        # profondeur en texture : nécessaire à la profondeur de champ (post)
+        depth = ctx.depth_texture((rw, rh))
+        depth.filter = (moderngl.NEAREST, moderngl.NEAREST)
+        depth.repeat_x = False; depth.repeat_y = False
         fbo = ctx.framebuffer(color_attachments=[color], depth_attachment=depth)
         shadow_depth = ctx.depth_texture((shadow_res, shadow_res))
         shadow_depth.filter = (moderngl.NEAREST, moderngl.NEAREST)
@@ -939,7 +943,30 @@ class ModernRenderer:
             _u_tex(pp, "uBloom", t["color"], 1)
         _u(pp, "uUseBloom", use_bloom)
         _u(pp, "uBloomStrength", float(bloom_strength))
-        _u(pp, "uUseFxaa", 1 if q < 2 else 0)
+        # profondeur de champ cinématique selon le plan actif (désactivée en palier 2)
+        dof_strength = 0.0
+        try:
+            shot_now = self.camera.active_shot()
+            if q < 2:
+                dof_strength = {"ballon": 0.55, "celebration": 0.50, "panoramique": 0.28,
+                                "but": 0.30}.get(shot_now, 0.0)
+                if q == 1:
+                    dof_strength *= 0.75
+        except Exception:
+            dof_strength = 0.0
+        focus_dist = 12.0
+        try:
+            focus_dist = float(np.linalg.norm(
+                np.asarray(self.camera._eye, dtype="f4") - np.asarray(self.camera._cam_center, dtype="f4")))
+        except Exception:
+            pass
+        _u_tex(pp, "uDepth", t["depth"], 2)
+        _u(pp, "uNear", 0.4)
+        _u(pp, "uFar", 160.0)
+        _u(pp, "uFocus", float(max(2.0, focus_dist)))
+        _u(pp, "uDofStrength", float(dof_strength))
+        use_fxaa = bool(q < 2 and dof_strength < 0.05)
+        _u(pp, "uUseFxaa", 1 if use_fxaa else 0)
         _u(pp, "uGrain", 0.012 if q == 0 else (0.010 if q == 1 else 0.006))
         _u(pp, "uTime", float(now % 100.0))
         _u(pp, "uSaturation", 1.07)
@@ -947,7 +974,8 @@ class ModernRenderer:
         self.vao_post.render(moderngl.TRIANGLE_STRIP)
         ctx.depth_mask = True
         self._last_post = {"bloom": bool(use_bloom), "bloom_strength": float(bloom_strength),
-                           "fxaa": bool(q < 2), "grain": 0.012 if q == 0 else (0.010 if q == 1 else 0.006),
+                           "fxaa": bool(use_fxaa), "grain": 0.012 if q == 0 else (0.010 if q == 1 else 0.006),
+                           "dof": round(dof_strength, 3), "focus": round(focus_dist, 2),
                            "quality": int(q)}
 
     # ------------------------------------------------------------------ infos / libération

@@ -14167,5 +14167,15 @@ moins chères)
 - Documentation : `README.md` (section « Perfectionnement visuel — Lots 1 à
   3 », 158 suites), `ARCHITECTURE_3D.md` (section 7, tests 158 suites),
   `AUDIT_VISUEL_3D.md`, `ETAT.md` (présente annexe).
+- **Complément de finition (même journée)** : profondeur de champ en
+  post-traitement (cible de profondeur passée en texture, bokeh 7 taps activé
+  sur `BALLON` 0,55, `CÉLÉBRATION` 0,50, `DERRIÈRE LE BUT` 0,30,
+  `PANORAMIQUE` 0,28 ; coupée en tactique/TV et palier performance ; FXAA
+  désactivé quand le DOF est actif) ; foule densifiée (~16 350 triangles :
+  ~30 places par rangée au fond, 16 sur les côtés, 22 devant, bras levés pour
+  les ultras, écharpes) ; test `test_visual_realism_lots.py` enrichi
+  (crowd > 14 000 triangles, DOF actif/inactif selon plan et profil) ; sondes
+  palier 0 cinéma + HUD : tactique/TV ~62,5 fps, ballon/célébration (DOF)
+  ~62,5 fps, panoramique ~60,8 fps.
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
   `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

@@ -1836,9 +1836,20 @@ désolidarisée de `match_state` et architecture modulaire) :
   regards/morphologies/célébrations/frustration, crossfade, recalage au sol,
   verrouillage ballon, staff de touche, replay enrichi, coupe franche, cache
   d'extras, vue native) — **158 suites** au total.
-- Approfondissements possibles ultérieurs : profondeur de champ, flou de
-  mouvement, foule encore plus dense/variée, modèles externes sous licence
-  compatible.
+- **Profondeur de champ** : la cible HDR expose désormais sa profondeur en
+  texture (`uDepth`, `uFocus`, `uNear/uFar`) ; le post-traitement applique un
+  bokeh 7 taps sur les plans rapprochés (`BALLON` 0,55, `CÉLÉBRATION` 0,50,
+  `DERRIÈRE LE BUT` 0,30, `PANORAMIQUE` 0,28) avec netteté conservée sur le
+  sujet et flou progressif de l'arrière-plan ; coupée en tactique/TV et en
+  profil performance (FXAA laissé actif quand pas de DOF).
+- **Foule densifiée et variée** : ~16 350 triangles de public contre ~8 800
+  (gradins du fond, côtés et tribune face caméra plus remplis, spectateurs
+  debout avec bras levés pour les ultras, écharpes, couleurs/tailles/peaux
+  variées), toujours animée par shader et réactive au but.
+- Mesures complémentaires (palier 0 cinéma + HUD, 1280×720) : tactique/TV
+  ~62,5 fps, ballon/célébration (DOF actif) ~62,5 fps, panoramique ~60,8 fps.
+- Approfondissements possibles ultérieurs : flou de mouvement, assets 3D
+  externes sous licence compatible.
 
 ## Tests
 

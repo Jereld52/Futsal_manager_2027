@@ -586,12 +586,17 @@ POST_FRAG = r"""
 in vec2 vUv;
 uniform sampler2D uScene;
 uniform sampler2D uBloom;
+uniform sampler2D uDepth;
 uniform float uExposure;
 uniform float uBloomStrength;
 uniform float uGrain;
 uniform float uTime;
 uniform float uSaturation;
 uniform float uContrast;
+uniform float uNear;
+uniform float uFar;
+uniform float uFocus;
+uniform float uDofStrength;
 uniform int uUseBloom;
 uniform int uUseFxaa;
 out vec4 FragColor;
@@ -604,9 +609,13 @@ float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
-vec3 tonemap(vec2 uv) {
+vec3 scene_hdr(vec2 uv) {
     vec3 c = texture(uScene, uv).rgb;
     if (uUseBloom == 1) c += texture(uBloom, uv).rgb * uBloomStrength;
+    return c;
+}
+
+vec3 grade(vec3 c, vec2 uv) {
     c *= uExposure;
     c = aces(c);
     // contraste/légère chaleur
@@ -619,6 +628,15 @@ vec3 tonemap(vec2 uv) {
     return c;
 }
 
+vec3 tonemap(vec2 uv) {
+    return grade(scene_hdr(uv), uv);
+}
+
+float linear_depth(vec2 uv) {
+    float d = texture(uDepth, uv).r * 2.0 - 1.0;
+    return (2.0 * uNear * uFar) / max(1e-4, (uFar + uNear - d * (uFar - uNear)));
+}
+
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -627,8 +645,30 @@ float hash12(vec2 p) {
 
 void main() {
     vec2 uv = vUv;
-    vec3 c = tonemap(uv);
-    if (uUseFxaa == 1) {
+    bool dof_on = uDofStrength > 0.001;
+    vec3 hdr;
+    if (dof_on) {
+        float lin = linear_depth(uv);
+        float rel = (lin - uFocus) / max(4.0, uFocus);
+        float coc = clamp((rel > 0.0 ? rel * 0.85 : rel * 0.55) * uDofStrength, -0.75, 1.0);
+        float rr = abs(coc) * 0.0075;
+        if (rr > 0.00022) {
+            vec3 acc = scene_hdr(uv) * 0.28;
+            acc += scene_hdr(uv + vec2(rr, 0.0)) * 0.14;
+            acc += scene_hdr(uv + vec2(-rr, 0.0)) * 0.14;
+            acc += scene_hdr(uv + vec2(0.0, rr * 0.75)) * 0.14;
+            acc += scene_hdr(uv + vec2(0.0, -rr * 0.75)) * 0.14;
+            acc += scene_hdr(uv + vec2(rr * 0.7, rr * 0.7)) * 0.08;
+            acc += scene_hdr(uv + vec2(-rr * 0.7, -rr * 0.7)) * 0.08;
+            hdr = acc;
+        } else {
+            hdr = scene_hdr(uv);
+        }
+    } else {
+        hdr = scene_hdr(uv);
+    }
+    vec3 c = grade(hdr, uv);
+    if (uUseFxaa == 1 && !dof_on) {
         vec2 t = 1.0 / vec2(textureSize(uScene, 0));
         vec3 n = tonemap(uv + vec2(0.0, t.y));
         vec3 s = tonemap(uv - vec2(0.0, t.y));
