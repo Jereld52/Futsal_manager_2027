@@ -92,7 +92,7 @@ GOAL_SAFE_MAX = 0.5 + GOAL_MOUTH_HALF_Y - GOAL_BALL_MARGIN_Y   # 0.563
 # et ralenti de lecture. Le replay ne touche jamais au match_state.
 REPLAY_MAX_SECONDS = 2.8
 REPLAY_MAX_FRAMES = 180
-REPLAY_SPEED = 0.55
+REPLAY_SPEED = 0.5  # ralenti x0,5 (buts et temps forts)
 REPLAY_LABELS = {
     "goal": "BUT",
     "shot": "OCCASION",
@@ -173,6 +173,7 @@ class Pitch2DWidget(QWidget):
         self._sent_off_slot = {"h": None, "a": None}
         self._clock = "00:00"
         self._score = (0, 0)
+        self._is_home = True
         # consignes tactiques du match (photo app : pressing/mentalite/preset)
         self._tactics = {"h": {}, "a": {}}
         # TRANSITION BURST (retour « fluide et conforme aux tactiques ») :
@@ -448,6 +449,7 @@ class Pitch2DWidget(QWidget):
             # les buts/celebrations/porteurs adverses apparaissent sur les
             # pions du club du joueur.
             is_home = bool(state.get("is_home", True))
+            self._is_home = is_home
             def _co(st):
                 if st not in ("h", "a"): return None
                 return st if is_home else ("a" if st == "h" else "h")
@@ -1890,6 +1892,19 @@ class Pitch2DWidget(QWidget):
                 hist.popleft()
         except Exception:
             pass
+
+    def coach_score(self):
+        """Score orienté coach : (buts du club du joueur, buts de l'adversaire).
+
+        `_score` reste le score moteur brut (h = domicile réel) ; à l'extérieur
+        les buts sont donc inversés pour être affichés avec les noms/couleurs
+        des slots coach (h = club du joueur)."""
+        try:
+            raw = getattr(self, "_score", (0, 0)) or (0, 0)
+            hg, ag = int(raw[0]), int(raw[1])
+        except Exception:
+            hg, ag = 0, 0
+        return (hg, ag) if bool(getattr(self, "_is_home", True)) else (ag, hg)
 
     def replay_history_size(self):
         return len(getattr(self, "_replay_history", ()) or ())
@@ -3351,10 +3366,21 @@ class MatchReplayInset(QWidget):
             clip = self._clip
             if clip is None or w < 40 or h < 30:
                 return
-            # apparition douce de l'incrustation (pas de popup brut au but)
+            # apparition et disparition douces de l'incrustation (pas de popup brut au but)
             try:
-                _fade_in = max(0.0, min(1.0, (time.monotonic() - float(self._shown_at or 0.0)) / 0.22))
-                p.setOpacity(_fade_in)
+                _now = time.monotonic()
+                _fade_in = max(0.0, min(1.0, (_now - float(self._shown_at or 0.0)) / 0.22))
+                _fade_out = 1.0
+                if self._playing:
+                    try:
+                        _speed = max(0.05, float(clip.get("speed", REPLAY_SPEED) or REPLAY_SPEED))
+                        _span = max(0.05, float(clip.get("span", 1.0) or 1.0))
+                        _elapsed = max(0.0, _now - float(self._started))
+                        _remain = max(0.0, (_span - _elapsed * _speed) / _speed)
+                        _fade_out = max(0.0, min(1.0, _remain / 0.28))
+                    except Exception:
+                        _fade_out = 1.0
+                p.setOpacity(min(_fade_in, _fade_out))
             except Exception:
                 pass
             # panneau

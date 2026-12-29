@@ -12,6 +12,8 @@ import math
 
 from .frame import BallFrame
 
+DEFAULT_REPLAY_SPEED = 0.5  # ralenti x0,5
+
 
 def _sample(clip, rel):
     frames = clip.get("frames") or []
@@ -34,7 +36,7 @@ def replay_duration(clip):
     """Durée réelle du replay (secondes) selon l'échelle de ralenti du clip."""
     try:
         span = max(0.25, float(clip.get("span") or 1.0))
-        speed = max(0.1, float(clip.get("speed") or 0.55))
+        speed = max(0.1, float(clip.get("speed") or DEFAULT_REPLAY_SPEED))
         return span / speed
     except Exception:
         return 1.0

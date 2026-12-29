@@ -1745,10 +1745,35 @@ bouton de sauvegarde crée un point de reprise compacté.
   prototype PBR/caméras, personnages squelettés glTF/physique ballon,
   réalisation TV/post-traitement/replay 3D, finition et performance.
 
+## Correctifs centre de match — score 3D à l'extérieur et ralentis (29/12/2026)
+
+- **Score 3D orienté coach** : le mini-tableau d'affichage en haut de la vue 3D
+  utilise désormais `_scoreboard_data(model)` / `Pitch2DWidget.coach_score()` :
+  les slots du terrain étant orientés club du joueur (`h` = nous, `a` =
+  adversaire) et `_score` restant le score moteur brut (`h` = domicile réel),
+  les buts sont inversés quand le club du joueur joue à l'extérieur. Fini le
+  « AF 1 — 7 AP » affiché à l'envers : on lit bien « AF 7 — 1 AP » (même
+  convention que le bandeau de l'application). Le score brut du modèle reste
+  inchangé.
+- **Ralentis à ×0,5** : `REPLAY_SPEED = 0.5` (clips 2D `capture_replay`, buts
+  et temps forts) et `DEFAULT_REPLAY_SPEED = 0.5` pour le replay 3D ; les
+  anciens clips sans vitesse retombent aussi sur ×0,5. L'incrustation 3D
+  affiche « RALENTI ×0,5 ».
+- **Transitions douces live ↔ replay** : voile de fondu au noir court (0,32 s)
+  autour du replay 3D (`replay_veil_alpha` : entrée depuis le noir, effacement
+  progressif avant la fin, retour au direct en fondu), ce qui supprime la
+  coupure brutale « tout → rien » au moment du but et au retour au jeu ; ajout
+  d'un fondu de sortie de 0,28 s sur l'incrustation de replay 2D (en plus du
+  fondu d'entrée existant).
+- **Test dédié** : `tests/test_match_score_replay_fix.py` — score domicile /
+  extérieur (données + vérification au pixel du mini-score 3D), vitesse ×0,5
+  des clips et durées, courbe du voile de fondu, replay natif avec fondus —
+  **157 suites** au total.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (156 suites)
+python tests\run_tests.py            # suite complète (157 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde

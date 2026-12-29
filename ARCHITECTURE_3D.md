@@ -130,8 +130,11 @@ Le moteur legacy (`Pitch3DView` dans `match_pitch3d.py`) est conservé intact
   allocation, cache de couleurs de kit (10 → 0 → 2 écritures), budgets CPU
   (frame/animation/rendu direct), stabilité scène/VRAM, audit des 7 vues et
   4 profils graphiques.
+- `tests/test_match_score_replay_fix.py` : score 3D orienté coach (domicile /
+  extérieur, cohérence au pixel du mini-score), ralenti ×0,5, voile de fondu
+  du replay 3D (entrée/sortie/retour direct).
 - `tests/test_pitch3d.py`, `tests/test_match_3d_gate.py`,
   `tests/test_match_center_live.py` : non-régression de la façade
   `MatchPitchView`, du portail 3D, du replay 2D et du moteur legacy.
-- Suite complète : `python tests\run_tests.py` (156 suites), `RESULT : ALL OK`,
+- Suite complète : `python tests\run_tests.py` (157 suites), `RESULT : ALL OK`,
   `data/error.log` 0 octet.

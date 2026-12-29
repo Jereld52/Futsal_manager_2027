@@ -10,9 +10,10 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from .camera import MatchCamera
 from .frame import build_match_frame
-from .replay3d import build_replay_frame, replay_duration
+from .replay3d import DEFAULT_REPLAY_SPEED, build_replay_frame, replay_duration
 
 MAX_PIXELS = 4_000_000
+REPLAY_FADE_S = 0.32  # fondu au noir court à l'entrée/sortie du replay 3D
 
 
 class ModernPitch3DView(QOpenGLWidget):
@@ -89,6 +90,9 @@ class ModernPitch3DView(QOpenGLWidget):
         self._replay_duration = 0.0
         self._replay_prev_mode = None
         self._replay_active = False
+        self._replay_fade_s = REPLAY_FADE_S
+        self._live_fade_start = 0.0
+        self._live_fade_until = 0.0
         # état de compatibilité avec l'overlay / les tests
         self._eye = self.camera._eye
         self._cam_eye = None
@@ -377,6 +381,8 @@ class ModernPitch3DView(QOpenGLWidget):
         return self.camera.camera_label()
 
     def _cancel_replay_keep_camera(self):
+        self._live_fade_start = 0.0
+        self._live_fade_until = 0.0
         if self._replay_active:
             self._replay_active = False
             self._replay_clip = None
@@ -465,6 +471,8 @@ class ModernPitch3DView(QOpenGLWidget):
         self._replay_prev_mode = self.camera._camera_mode
         mode = "celebration" if str(clip.get("kind") or "") == "goal" else "ballon"
         self._replay_active = True
+        self._live_fade_start = 0.0
+        self._live_fade_until = 0.0
         try:
             self.camera.set_camera_mode(mode, now)
         except Exception:
@@ -480,16 +488,20 @@ class ModernPitch3DView(QOpenGLWidget):
             pass
         return True
 
-    def stop_replay(self):
+    def stop_replay(self, now=None):
         if not self._replay_active:
             return
+        now = time.monotonic() if now is None else float(now)
         self._replay_active = False
         self._replay_clip = None
         self._replay_base = None
         prev = self._replay_prev_mode or "tactique"
         self._replay_prev_mode = None
+        # fondu de retour vers le direct (voile noir qui s'efface)
+        self._live_fade_start = now
+        self._live_fade_until = now + max(0.05, float(self._replay_fade_s))
         try:
-            self.camera.set_camera_mode(prev, time.monotonic())
+            self.camera.set_camera_mode(prev, now)
         except Exception:
             pass
         self._camera_mode = self.camera._camera_mode
@@ -509,10 +521,33 @@ class ModernPitch3DView(QOpenGLWidget):
         clip = self._replay_clip or {}
         return str(clip.get("label") or "TEMPS FORT")
 
+    def replay_speed(self):
+        clip = self._replay_clip or {}
+        try:
+            return max(0.1, float(clip.get("speed") or DEFAULT_REPLAY_SPEED))
+        except Exception:
+            return DEFAULT_REPLAY_SPEED
+
     def replay_progress(self):
         if not self._replay_active or self._replay_duration <= 0.0:
             return None
         return max(0.0, min(1.0, (time.monotonic() - self._replay_started) / self._replay_duration))
+
+    def replay_veil_alpha(self, now=None):
+        """Opacité du voile de transition (1 = noir) : fondu d'entrée, de sortie
+        et de retour au direct. Adoucit les coupes live ↔ ralenti."""
+        now = time.monotonic() if now is None else float(now)
+        fade = max(0.05, float(self._replay_fade_s))
+        if self._replay_active and self._replay_clip is not None:
+            elapsed = max(0.0, now - float(self._replay_started))
+            a_in = 1.0 - max(0.0, min(1.0, elapsed / fade))
+            remain = max(0.0, float(self._replay_duration) - elapsed)
+            a_out = 1.0 - max(0.0, min(1.0, remain / fade))
+            return max(0.0, min(1.0, max(a_in, a_out)))
+        if self._live_fade_until > self._live_fade_start:
+            span = self._live_fade_until - self._live_fade_start
+            return max(0.0, min(1.0, 1.0 - (now - self._live_fade_start) / max(1e-3, span)))
+        return 0.0
 
     def entity_world_pos(self, ent):
         now = float(getattr(self, "_render_now", 0.0) or time.monotonic())
@@ -544,11 +579,11 @@ class ModernPitch3DView(QOpenGLWidget):
             self._render_now = now
             frame = None
             if self._replay_active and self._replay_clip is not None and self._replay_base is not None:
-                speed = max(0.1, float(self._replay_clip.get("speed") or 0.55))
+                speed = self.replay_speed()
                 rel = (now - self._replay_started) * speed
                 span = float(self._replay_clip.get("span") or 1.0)
                 if rel >= span:
-                    self.stop_replay()
+                    self.stop_replay(now)
                 else:
                     frame = build_replay_frame(self._replay_base, self._replay_clip, rel, now)
             if frame is None:

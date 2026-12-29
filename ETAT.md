@@ -14047,3 +14047,48 @@ moins chères)
 - Mission 3D réaliste façon retransmission TV (Phases 1 à 6) complète.
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
   `data/game_options.json` inchangé ; aucun `.exe` reconstruit.
+
+## Annexe KF - Correctifs centre de match : score 3D à l'extérieur et ralentis (29/12/2026)
+
+### 1) SCORE 3D ORIENTÉ COACH
+- Cause : le mini-tableau d'affichage 3D associait les noms/couleurs des slots
+  coach (`_names[0]`/couleur `h` = club du joueur, `_names[1]`/couleur `a` =
+  adversaire) au score moteur brut `_score = (hg, ag)` (h = domicile réel).
+  À l'extérieur, les buts étaient donc affichés à l'envers (AF 1 — 7 AP au
+  lieu de AF 7 — 1 AP).
+- Correctif : `Pitch2DWidget._is_home` mémorisé dans `note_state` (vrai par
+  défaut), nouvelle méthode `coach_score()` (inverse les buts si extérieur) et
+  helper `_scoreboard_data(model)` dans `match_pitch3d.py` utilisé par
+  `_paint_mini_scoreboard` ; `_score` reste le score moteur brut (test
+  `test_match_engine_coherence` inchangé). Domicile et extérieur affichent
+  désormais la même chose pour un même résultat orienté coach (AF 7 — 1 AP),
+  cohérent avec le bandeau de l'application.
+
+### 2) RALENTIS ×0,5 ET TRANSITIONS DOUCES
+- `match_pitch2d.REPLAY_SPEED = 0.5` (clips `capture_replay` buts et temps
+  forts) ; `match_render.replay3d.DEFAULT_REPLAY_SPEED = 0.5` et repli ×0,5
+  pour les anciens clips sans clé `speed` ; badge 3D « RALENTI ×0,5 ».
+- Replay 3D : voile de fondu au noir court (`REPLAY_FADE_S = 0.32`) géré par
+  `ModernPitch3DView.replay_veil_alpha(now)` — fondu d'entrée depuis le noir
+  (masque la coupe live → ralenti), effacement progressif dans les 0,32 s
+  avant la fin, puis fondu de retour au direct après `stop_replay(now)` ;
+  dessiné par `Pitch3DOverlay` par-dessus le HUD. `replay_speed()` exposé pour
+  le badge.
+- Replay 2D : `MatchReplayInset` ajoute un fondu de sortie de 0,28 s en plus
+  du fondu d'entrée de 0,22 s.
+
+### 3) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_match_score_replay_fix.py` (157 suites au
+  total) : score domicile/extérieur (données `_scoreboard_data`, `coach_score`,
+  score brut conservé), vérification au pixel du mini-score 3D (extérieur
+  inversé, AF 7 — 1 AP identique domicile/extérieur), vitesse ×0,5 des clips
+  et durées, courbe du voile de fondu (entrée, milieu, sortie, retour direct),
+  vue native avec replay ×0,5 et fondus, `match_state` intact, `data/error.log`
+  0 octet.
+- Suites voisines PASS : `test_match_center_live.py`, `test_pitch3d.py`,
+  `test_match_3d_gate.py`, `test_modern_render_phase3.py` à
+  `phase6.py`, `test_ui_responsive_polish.py`.
+- Documentation : `README.md` (section correctifs, 157 suites),
+  `ARCHITECTURE_3D.md` (tests 157 suites), `ETAT.md` (présente annexe).
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
+  `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

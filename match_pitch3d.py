@@ -2587,6 +2587,38 @@ class Pitch3DView(QOpenGLWidget):
         self._aspect = max(0.2, float(w) / max(1, h))
 
 
+def _scoreboard_data(model):
+    """Données du mini-tableau d'affichage 3D, orientées coach.
+
+    Le modèle aligne ses slots sur le club du joueur (h = nous, a = adversaire)
+    tandis que `_score` reste le score moteur brut (h = domicile réel). À
+    l'extérieur, on inverse donc les buts pour que le score affiché corresponde
+    aux noms/couleurs affichés (et au bandeau de l'application)."""
+    names = list(getattr(model, "_names", ("DOMICILE", "EXTÉRIEUR")) or ("DOMICILE", "EXTÉRIEUR"))
+    while len(names) < 2:
+        names.append("—")
+    colors = getattr(model, "_colors", {}) or {}
+    raw = getattr(model, "_score", (0, 0)) or (0, 0)
+    try:
+        hg, ag = int(raw[0]), int(raw[1])
+    except Exception:
+        hg, ag = 0, 0
+    is_home = bool(getattr(model, "_is_home", True))
+    goals = (hg, ag) if is_home else (ag, hg)
+    try:
+        if hasattr(model, "coach_score"):
+            goals = tuple(int(x) for x in model.coach_score())
+    except Exception:
+        pass
+    return {
+        "names": (str(names[0] or "DOMICILE"), str(names[1] or "EXTÉRIEUR")),
+        "colors": (colors.get("h", "#2f6fed"), colors.get("a", "#e0b13c")),
+        "goals": (int(goals[0]), int(goals[1])),
+        "clock": str(getattr(model, "_clock", "00:00") or "00:00"),
+        "is_home": is_home,
+    }
+
+
 class Pitch3DOverlay(QWidget):
     """HUD transparent par-dessus la vue 3D : numéros, phases, but et ambiance."""
 
@@ -2677,6 +2709,16 @@ class Pitch3DOverlay(QWidget):
             else:
                 self._paint_goal_overlay(p, w, h, now)
                 self._paint_match_phase(p, w, h)
+            # voile de transition du replay 3D : bref fondu au noir (style TV)
+            try:
+                fn_veil = getattr(self.view, "replay_veil_alpha", None)
+                veil = float(fn_veil(now)) if callable(fn_veil) else 0.0
+                if veil > 0.004:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(2, 5, 10, int(255 * max(0.0, min(1.0, veil)))))
+                    p.drawRect(QRectF(0, 0, w, h))
+            except Exception:
+                pass
             p.end()
         except Exception:
             pass
@@ -2692,7 +2734,15 @@ class Pitch3DOverlay(QWidget):
             fn_prog = getattr(self.view, "replay_progress", None)
             if callable(fn_prog):
                 prog = fn_prog()
-            box_w = min(430.0, max(260.0, w * 0.32))
+            slow_txt = "RALENTI"
+            try:
+                fn_speed = getattr(self.view, "replay_speed", None)
+                if callable(fn_speed):
+                    sp = float(fn_speed())
+                    slow_txt = "RALENTI ×" + f"{sp:.1f}".replace(".", ",")
+            except Exception:
+                pass
+            box_w = min(470.0, max(300.0, w * 0.36))
             box_h = 56.0
             x0 = (w - box_w) * 0.5
             y0 = h - 96.0
@@ -2704,11 +2754,11 @@ class Pitch3DOverlay(QWidget):
             p.drawEllipse(QPointF(x0 + 24.0, y0 + 23.0), 6.0, 6.0)
             f = QFont(self.font()); f.setPixelSize(13); f.setBold(True); p.setFont(f)
             p.setPen(QColor(255, 232, 232))
-            p.drawText(QRectF(x0 + 38.0, y0 + 10.0, 86.0, 24.0),
-                       Qt.AlignVCenter | Qt.AlignLeft, "RALENTI")
+            p.drawText(QRectF(x0 + 36.0, y0 + 10.0, 128.0, 24.0),
+                       Qt.AlignVCenter | Qt.AlignLeft, slow_txt)
             f2 = QFont(self.font()); f2.setPixelSize(15); f2.setBold(True); p.setFont(f2)
             p.setPen(QColor(248, 251, 255))
-            p.drawText(QRectF(x0 + 132.0, y0 + 9.0, box_w - 146.0, 26.0),
+            p.drawText(QRectF(x0 + 168.0, y0 + 9.0, box_w - 182.0, 26.0),
                        Qt.AlignVCenter | Qt.AlignLeft, label[:36])
             if prog is not None:
                 bar_w = box_w - 32.0
@@ -2970,12 +3020,11 @@ class Pitch3DOverlay(QWidget):
             if w < 760:
                 return
             model = self.model
-            names = list(getattr(model, "_names", ("DOMICILE", "EXTÉRIEUR")) or ("DOMICILE", "EXTÉRIEUR"))
-            while len(names) < 2:
-                names.append("—")
-            colors = getattr(model, "_colors", {}) or {}
-            score = getattr(model, "_score", (0, 0)) or (0, 0)
-            clock = str(getattr(model, "_clock", "00:00") or "00:00")
+            data = _scoreboard_data(model)
+            names = list(data["names"])
+            colors = {"h": data["colors"][0], "a": data["colors"][1]}
+            score = data["goals"]
+            clock = data["clock"]
 
             def initials(n):
                 parts = [x for x in str(n or "").split() if x]
@@ -2998,7 +3047,7 @@ class Pitch3DOverlay(QWidget):
             p.drawLine(QPointF(box.left() + 16, box.top() + 1.2), QPointF(box.right() - 16, box.top() + 1.2))
             cy = box.center().y()
             for idx, (side, xl) in enumerate((("h", box.left() + pad), ("a", box.right() - pad - badge))):
-                col = QColor(colors.get(side, "#2f6fed"))
+                col = QColor(colors.get(side, "#2f6fed")) if colors.get(side) is not None else QColor("#2f6fed")
                 if not col.isValid():
                     col = QColor("#2f6fed")
                 br = QRectF(xl, cy - badge / 2.0, badge, badge)
