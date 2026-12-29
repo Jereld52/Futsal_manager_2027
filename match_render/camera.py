@@ -50,6 +50,8 @@ class MatchCamera:
         self.vp = np.eye(4, dtype="f4")
         self.view = np.eye(4, dtype="f4")
         self.proj = np.eye(4, dtype="f4")
+        # la lumière principale est fixe : matrice d'ombre calculée une seule fois
+        self._shadow_vp_cache = self._compute_shadow_light_matrix()
 
     def normalize_mode(self, mode):
         m = str(mode or "tactique").strip().lower()
@@ -245,14 +247,16 @@ class MatchCamera:
         except Exception:
             return None
 
-    def shadow_light_matrix(self):
-        """Matrice vue/projection orthographique de la lumière principale."""
+    def _compute_shadow_light_matrix(self):
         light_dir = normalize(np.array([0.32, -0.42, 0.85], dtype="f4"))
         eye = light_dir * 38.0
         view = look_at(eye, np.array([0.0, 0.0, 1.0], dtype="f4"), (0.0, 0.0, 1.0))
-        # up = (0,0,1) parallèle à la direction ? non, light_dir a y !=0, ok
         proj = _ortho(-27.0, 27.0, -20.0, 20.0, 1.0, 90.0)
-        return proj @ view
+        return (proj @ view).astype("f4")
+
+    def shadow_light_matrix(self):
+        """Matrice vue/projection orthographique de la lumière principale (en cache)."""
+        return self._shadow_vp_cache
 
 
 def _ortho(left, right, bottom, top, near, far):

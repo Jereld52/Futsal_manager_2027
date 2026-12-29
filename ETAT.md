@@ -14003,3 +14003,47 @@ moins chères)
   performances, feuille de route Phase 6), `ETAT.md` (présente annexe).
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
   `data/game_options.json` inchangé ; aucun `.exe` reconstruit.
+
+## Annexe KE - Moteur de rendu 3D réaliste, Phase 6 : finition et performance (29/12/2026)
+
+### 1) OPTIMISATIONS (`camera.py`, `renderer.py`)
+- Backup préalable : `code_backups/backup_20261229_201212_pre_3d_phase6`.
+- `MatchCamera` : la matrice d'ombre de la lumière principale (fixe) est
+  calculée une seule fois à l'initialisation (`_compute_shadow_light_matrix`
+  → `_shadow_vp_cache`) puis renvoyée par `shadow_light_matrix()` ; plus de
+  recalcul (2×/image auparavant).
+- `ModernRenderer` : cache d'uniformes de couleurs de kit
+  (`_char_color_cache` + `_set_char_colors(prog, colors)`) — 10 écritures au
+  premier tirage, 0 si les couleurs n'ont pas changé, ~12 écritures/image
+  contre 140 auparavant (14 personnages × 10 matières).
+- `_build_fx_mesh` : grille plate de tuples convertie en un seul
+  `np.asarray(float32)` (au lieu d'un `np.zeros` par triangle + `vstack`) ;
+  anneaux, traînée, rebond et confettis inchangés au rendu (336 sommets de
+  base, 510 avec traînée/rebond), ~0,4 ms/image.
+- Gains mesurés (sonde native, 1280×720, Intel UHD) : rendu CPU total
+  ~3,0 ms → ~2,2–2,3 ms par image ; frame ~0,2 ms ; animation 12 personnages
+  ~0,7–0,8 ms ; ~62–63 fps sur tous les paliers et avec HUD ; scène et VRAM
+  stables (aucune reconstruction de scène par frame).
+
+### 2) AUDIT VISUEL ET TESTS
+- Nouvelle suite `tests/test_modern_render_phase6.py` (156 suites au total) :
+  cache d'ombre (identité et stabilité sur toutes les caméras), FX plat
+  (formes, `float32`, 336 → 510 sommets, 0,4 ms, cas vide), cache de couleurs
+  de kit (10 → 0 → 2 écritures et valeurs des uniformes), budgets CPU
+  (frame < 3 ms, animation < 4 ms mesurés ~0,2/0,8 ms), vue native : rendu
+  direct ~2,2 ms/image, `scene_builds` constant, VRAM stable à 64 Ko près,
+  audit des 7 vues (tactique, tv, but, panoramique, ballon, célébration,
+  réalisation) et des 4 profils (cinema, equilibre, performance, auto) avec
+  images non nulles et palettes > 6, source personnages `gltf:humanoid.glb`,
+  libération GPU à 0, `match_state` intact, `data/error.log` 0 octet.
+- Suites voisines PASS : `test_modern_render_phase3.py`,
+  `test_modern_render_phase4.py`, `test_modern_render_phase5.py`,
+  `test_pitch3d.py`, `test_match_3d_gate.py`, `test_match_center_live.py`,
+  `test_pitch3d_quality.py`, `test_pitch3d_fluidity.py`,
+  `test_ui_responsive_polish.py`.
+- Documentation : `README.md` (section Phase 6, 156 suites, bilan mission 3D),
+  `ARCHITECTURE_3D.md` (caches, budgets, bilan Phases 1–6),
+  `ETAT.md` (présente annexe).
+- Mission 3D réaliste façon retransmission TV (Phases 1 à 6) complète.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
+  `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

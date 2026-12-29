@@ -192,6 +192,7 @@ class ModernRenderer:
         except Exception:
             self.use_skinned = False
             self._char_source = "instances"
+        self._char_color_cache = {}
         self._ball_phys = BallPhysics()
         # ballon
         self._ball_mesh = _unit_sphere_ball_mesh(28, 18)
@@ -398,13 +399,33 @@ class ModernRenderer:
         sz = r * (1.0 - 0.20 * squash)
         return m @ rot @ scaling(sx, sx, sz)
 
+    _CHAR_COLOR_KEYS = (
+        ("primary", "uColPrimary"), ("shorts", "uColShorts"), ("trim", "uColTrim"),
+        ("socks", "uColSocks"), ("skin", "uColSkin"), ("hair", "uColHair"),
+        ("shoe", "uColShoe"), ("glove", "uColGlove"), ("sole", "uColSole"),
+        ("band", "uColBand"),
+    )
+
+    def _set_char_colors(self, prog, colors):
+        """Téléverse seulement les couleurs de kit qui changent (cache par uniforme)."""
+        cache = self._char_color_cache
+        writes = 0
+        for key, uname in self._CHAR_COLOR_KEYS:
+            cval = colors.get(key, (0.5, 0.5, 0.5))
+            t = (float(cval[0]), float(cval[1]), float(cval[2]))
+            if cache.get(uname) != t:
+                _u(prog, uname, t)
+                cache[uname] = t
+                writes += 1
+        return writes
+
     def _build_fx_mesh(self, frame, now, cap, sph, ball_state=None):
-        parts = []
+        rows = []
         def tri(p0, p1, p2, rgba):
-            arr = np.zeros((3, 10), dtype="f4")
-            for i, p in enumerate((p0, p1, p2)):
-                arr[i, 0:3] = p; arr[i, 3:6] = (0, 0, 1); arr[i, 6:10] = rgba
-            parts.append(arr)
+            r, g, b, a = rgba
+            rows.append((p0[0], p0[1], p0[2], 0.0, 0.0, 1.0, r, g, b, a))
+            rows.append((p1[0], p1[1], p1[2], 0.0, 0.0, 1.0, r, g, b, a))
+            rows.append((p2[0], p2[1], p2[2], 0.0, 0.0, 1.0, r, g, b, a))
         def quad(p0, p1, p2, p3, rgba):
             tri(p0, p1, p2, rgba); tri(p0, p2, p3, rgba)
         def ring(cx, cy, r0, r1, z, rgb, alpha, seg=36):
@@ -513,9 +534,9 @@ class ModernRenderer:
                          min(0.34, bounce * 0.9), 20)
         except Exception:
             pass
-        if not parts:
+        if not rows:
             return np.zeros((0, 10), dtype="f4")
-        return np.vstack(parts).astype("f4")
+        return np.asarray(rows, dtype="f4")
 
     # ------------------------------------------------------------------ rendu
     def render(self, frame, width, height, dpr, quality_level=0, render_scale=1.0,
@@ -645,20 +666,13 @@ class ModernRenderer:
             _u(psk, "uShadowOn", 1 if shadow_on else 0)
             _u_tex(psk, "uShadowMap", t["shadow_depth"], 4)
             _u(psk, "uShadowTexel", (1.0 / float(shadow_res), 1.0 / float(shadow_res)))
-            col_keys = (("primary", "uColPrimary"), ("shorts", "uColShorts"), ("trim", "uColTrim"),
-                        ("socks", "uColSocks"), ("skin", "uColSkin"), ("hair", "uColHair"),
-                        ("shoe", "uColShoe"), ("glove", "uColGlove"), ("sole", "uColSole"),
-                        ("band", "uColBand"))
             for ch in char_draws:
                 try:
                     psk["uBones"].write(ch.get("bone_bytes") or np.ascontiguousarray(
                         ch["bones"].transpose(0, 2, 1), dtype="f4").tobytes())
                 except Exception:
                     pass
-                cols = ch["colors"]
-                for key, uname in col_keys:
-                    cval = cols.get(key, (0.5, 0.5, 0.5))
-                    _u(psk, uname, (float(cval[0]), float(cval[1]), float(cval[2])))
+                self._set_char_colors(psk, ch["colors"])
                 self.vao_char.render(moderngl.TRIANGLES)
         elif self.cap.count or self.sph.count:
             pi = self.prog_inst

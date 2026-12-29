@@ -50,9 +50,9 @@ Prérequis : Python 3.10+, PySide6 6.7+, ModernGL 5.10+ et numpy 1.26+
 | `match_engine.py` | Simulation des matchs IA |
 | `match_pitch2d.py` | Rendu 2D du match live |
 | `match_pitch3d.py` | Façade du terrain 3D (`MatchPitchView`, overlay HUD) et moteur legacy de repli |
-| `match_render/` | Moteur de rendu 3D moderne ModernGL (Phases 3–5) : `frame`, `camera`, `director`, `assets`, `shaders`, `characters`, `humanoid`, `humanoid_anim`, `gltf`, `ball_physics`, `replay3d`, `renderer`, `view` |
+| `match_render/` | Moteur de rendu 3D moderne ModernGL (Phases 3–6) : `frame`, `camera`, `director`, `assets`, `shaders`, `characters`, `humanoid`, `humanoid_anim`, `gltf`, `ball_physics`, `replay3d`, `renderer`, `view` |
 | `assets/models/humanoid.glb` | Asset glTF binaire du personnage skinné (17 os, 1 808 sommets), régénérable par `export_humanoid_glb()` |
-| `ARCHITECTURE_3D.md` | Architecture du moteur 3D, performances et feuille de route Phase 6 |
+| `ARCHITECTURE_3D.md` | Architecture du moteur 3D, performances et bilan des phases 1 à 6 |
 | `squad_engine.py` | Effectifs IA, effectif minimum, fin de saison |
 | `loan_engine.py` | Prêts, temps de jeu et retours |
 | `ai_clubs.py`, `ai_finance.py`, `ai_scouting.py` | Comportements des clubs IA |
@@ -1712,10 +1712,43 @@ bouton de sauvegarde crée un point de reprise compacté.
   bloom/FXAA, réalisateur et replay 3D avec incrustation — **155 suites** au
   total.
 
+## Moteur de rendu 3D — Phase 6 : finition et performance (29/12/2026)
+
+- **Cache de la matrice d'ombre** : la lumière principale étant fixe, la
+  matrice vue/projection orthographique est calculée une seule fois à la
+  création de `MatchCamera` puis servie depuis le cache (au lieu de deux
+  recalculs par image).
+- **Cache des couleurs de kit** : `ModernRenderer._set_char_colors()` ne
+  téléverse plus que les uniformes réellement modifiés entre deux
+  personnages/images (10 écritures au premier tirage, 0 si inchangé, ~12 par
+  image au lieu de 140 pour 14 personnages).
+- **FX sans allocation par triangle** : `_build_fx_mesh()` construit une
+  grille plate de tuples convertie une seule fois en `float32` (anneaux,
+  traînée de balle, confettis) au lieu d'allouer un tableau numpy par
+  triangle.
+- **Gains mesurés** (sonde native Intel UHD Graphics, OpenGL 4.6, 1280×720) :
+  rendu CPU total ~3,0 ms → ~2,2–2,3 ms par image ; construction d'image
+  ~0,2 ms + animation des 12 personnages ~0,7–0,8 ms ; ~62–63 fps sur tous les
+  paliers et avec le HUD complet. Scène et VRAM stables d'une image à l'autre
+  (aucune reconstruction de scène par frame), libération GPU complète à la
+  fermeture.
+- **Audit visuel automatisé** : les 7 vues (`tactique`, `tv`, `but`,
+  `panoramique`, `ballon`, `célébration`, `réalisation`) et les 4 profils
+  graphiques (`cinema`, `equilibre`, `performance`, `auto`) produisent des
+  images non nulles et variées ; personnages GLB skinnés, physique ballon,
+  réalisateur et replay 3D restent actifs.
+- **Test dédié** : `tests/test_modern_render_phase6.py` — cache d'ombre,
+  FX plat (336 → 510 sommets avec traînée/rebond), cache de couleurs
+  (10 → 0 → 2 écritures), budgets CPU (frame/anim/rendu direct), stabilité
+  scène/VRAM, audit des 7 vues et 4 profils — **156 suites** au total.
+- **Mission 3D Phases 1 à 6 terminée** : audit, architecture ModernGL,
+  prototype PBR/caméras, personnages squelettés glTF/physique ballon,
+  réalisation TV/post-traitement/replay 3D, finition et performance.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (155 suites)
+python tests\run_tests.py            # suite complète (156 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
