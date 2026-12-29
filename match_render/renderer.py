@@ -14,6 +14,8 @@ from .camera import MatchCamera
 from .assets import (MESH_FMT, FX_FMT, build_arena_meshes, make_floor_textures,
                      make_led_texture, make_ball_texture)
 from .characters import InstanceWriter, build_frame_instances
+from .humanoid import build_character_draws, get_character_mesh
+from .ball_physics import BallPhysics
 from . import shaders as SH
 
 MAX_PIXELS = 4_000_000
@@ -160,6 +162,37 @@ class ModernRenderer:
                                                                        (self._cap_buf, self._inst_fmt, *inst_attrs)])
         self.vao_sph_shadow = ctx.vertex_array(self.prog_shadow_inst, [(self._sph_vbo, "3f 3f", "in_pos", "in_normal"),
                                                                         (self._sph_buf, self._inst_fmt, *inst_attrs)])
+        # personnages squelettés (Phase 4) : peau GPU 17 os + maillage GLB/procédural
+        self.use_skinned = False
+        self._char_source = "instances"
+        self._char_mesh = None
+        self._char_vbo = None
+        self._char_ibo = None
+        self.vao_char = None
+        self.vao_char_shadow = None
+        self.prog_skin = None
+        self.prog_skin_shadow = None
+        try:
+            self.prog_skin = ctx.program(vertex_shader=SH.SKIN_VERT, fragment_shader=SH.SKIN_FRAG)
+            self.prog_skin_shadow = ctx.program(vertex_shader=SH.SKIN_SHADOW_VERT,
+                                                fragment_shader=SH.SKIN_SHADOW_FRAG)
+            self._char_mesh = get_character_mesh(prefer_gltf=True)
+            self._char_vbo = ctx.buffer(self._char_mesh.interleaved())
+            idx = np.ascontiguousarray(self._char_mesh.indices, dtype="u4")
+            self._char_ibo = ctx.buffer(idx.tobytes())
+            c_fmt = "3f 3f 1f 4f 4f"
+            c_attrs = ("in_pos", "in_normal", "in_mat", "in_joints", "in_weights")
+            self.vao_char = ctx.vertex_array(self.prog_skin, [(self._char_vbo, c_fmt, *c_attrs)],
+                                             index_buffer=self._char_ibo, index_element_size=4)
+            self.vao_char_shadow = ctx.vertex_array(self.prog_skin_shadow,
+                                                    [(self._char_vbo, c_fmt, *c_attrs)],
+                                                    index_buffer=self._char_ibo, index_element_size=4)
+            self.use_skinned = True
+            self._char_source = self._char_mesh.source
+        except Exception:
+            self.use_skinned = False
+            self._char_source = "instances"
+        self._ball_phys = BallPhysics()
         # ballon
         self._ball_mesh = _unit_sphere_ball_mesh(28, 18)
         self._ball_vbo = ctx.buffer(self._ball_mesh.tobytes())
@@ -307,10 +340,16 @@ class ModernRenderer:
         return rw, rh
 
     # ------------------------------------------------------------------ ballon / FX
-    def _ball_model(self, frame):
-        b = frame.ball
+    def _ball_model(self, frame, state=None):
+        if state is not None:
+            px, py, pz = state.x, state.y, state.z
+            squash = float(state.squash or 0.0)
+        else:
+            b = frame.ball
+            px, py, pz = b.x, b.y, b.z
+            squash = 0.0
         now = frame.now
-        target = np.array([b.x, b.y, b.z], dtype="f4")
+        target = np.array([px, py, pz], dtype="f4")
         if self._ball_last is not None:
             delta = target - self._ball_last["pos"]
             dist = float(np.linalg.norm(delta))
@@ -320,11 +359,14 @@ class ModernRenderer:
                 if ln > 1e-5:
                     self._ball_rot = rotation_axis(axis / ln, dist / 0.11)[:3, :3] @ self._ball_rot
         self._ball_last = {"pos": target.copy(), "time": now}
-        m = translation(b.x, b.y, b.z)
+        m = translation(px, py, pz)
         rot = np.eye(4, dtype="f4"); rot[:3, :3] = self._ball_rot
-        return m @ rot @ scaling(0.112, 0.112, 0.112)
+        r = 0.112
+        sx = r * (1.0 + 0.10 * squash)
+        sz = r * (1.0 - 0.20 * squash)
+        return m @ rot @ scaling(sx, sx, sz)
 
-    def _build_fx_mesh(self, frame, now, cap, sph):
+    def _build_fx_mesh(self, frame, now, cap, sph, ball_state=None):
         parts = []
         def tri(p0, p1, p2, rgba):
             arr = np.zeros((3, 10), dtype="f4")
@@ -414,6 +456,29 @@ class ModernRenderer:
                     dx = math.cos(ang) * 0.10; dy = math.sin(ang) * 0.06
                     tri((bx - dx, by - dy, z), (bx + dx, by + dy, z + 0.03), (bx - dy, by + dx, z - 0.06),
                         (c[0], c[1], c[2], 0.92))
+            # traînée de vitesse du ballon (physique visuelle)
+            if ball_state is not None:
+                trail = getattr(ball_state, "trail", None) or []
+                spd = float(getattr(ball_state, "speed", 0.0) or 0.0)
+                if spd > 8.0 and len(trail) >= 3:
+                    strength = max(0.0, min(1.0, (spd - 8.0) / 10.0))
+                    for k in range(len(trail) - 1, 0, -1):
+                        x0, y0, z0 = trail[k - 1]
+                        x1, y1, z1 = trail[k]
+                        dxx, dyy = x1 - x0, y1 - y0
+                        seg = math.hypot(dxx, dyy)
+                        if seg < 1e-4:
+                            continue
+                        px, py = -dyy / seg * 0.032, dxx / seg * 0.032
+                        tfrac = 1.0 - (len(trail) - k) / float(len(trail))
+                        a = 0.20 * strength * tfrac
+                        quad((x0 - px, y0 - py, z0 + 0.04), (x0 + px, y0 + py, z0 + 0.04),
+                             (x1 + px, y1 + py, z1 + 0.04), (x1 - px, y1 - py, z1 + 0.04),
+                             (0.86, 0.94, 1.0, a))
+                bounce = float(getattr(ball_state, "bounce_h", 0.0) or 0.0)
+                if bounce > 0.01:
+                    ring(ball_state.x, ball_state.y, 0.14, 0.22, 0.026, (0.88, 0.95, 1.0),
+                         min(0.34, bounce * 0.9), 20)
         except Exception:
             pass
         if not parts:
@@ -437,14 +502,22 @@ class ModernRenderer:
         light_vp = self.camera.shadow_light_matrix()
         light_bytes = mat4_to_bytes(light_vp)
         self._last_vp = self.camera.vp
-        # instances personnages
-        self.cap.reset(); self.sph.reset()
-        build_frame_instances(frame, now, self.cap, self.sph)
-        if self.cap.count:
-            self._cap_buf.write(self.cap.bytes())
-        if self.sph.count:
-            self._sph_buf.write(self.sph.bytes())
-        ball_model = self._ball_model(frame)
+        # personnages : squelettes skinnés (Phase 4) ou instances (repli)
+        char_draws = []
+        if self.use_skinned:
+            try:
+                char_draws = build_character_draws(frame, now)
+            except Exception:
+                char_draws = []
+        if not self.use_skinned or not char_draws:
+            self.cap.reset(); self.sph.reset()
+            build_frame_instances(frame, now, self.cap, self.sph)
+            if self.cap.count:
+                self._cap_buf.write(self.cap.bytes())
+            if self.sph.count:
+                self._sph_buf.write(self.sph.bytes())
+        ball_state = self._ball_phys.update(frame)
+        ball_model = self._ball_model(frame, ball_state)
         sc = self._scene
         light_boost = 0.72 + 0.036 * max(1, min(8, frame.arena.lighting))
         # ---------------- passe ombres
@@ -465,13 +538,25 @@ class ModernRenderer:
                 sc["vao_static_shadow"].render(moderngl.TRIANGLES)
             _u_mat(ps, "uModel", ball_model)
             self.vao_ball_shadow.render(moderngl.TRIANGLES)
-            psh = self.prog_shadow_inst
-            _u_mat(psh, "uLightVP", light_vp)
-            _u(psh, "uKeep", 0.0)
-            if self.cap.count:
-                self.vao_cap_shadow.render(moderngl.TRIANGLES, instances=self.cap.count)
-            if self.sph.count:
-                self.vao_sph_shadow.render(moderngl.TRIANGLES, instances=self.sph.count)
+            if self.use_skinned and char_draws:
+                pss = self.prog_skin_shadow
+                _u_mat(pss, "uLightVP", light_vp)
+                _u(pss, "uKeep", 0.0)
+                for ch in char_draws:
+                    try:
+                        pss["uBones"].write(ch.get("bone_bytes") or np.ascontiguousarray(
+                            ch["bones"].transpose(0, 2, 1), dtype="f4").tobytes())
+                    except Exception:
+                        pass
+                    self.vao_char_shadow.render(moderngl.TRIANGLES)
+            else:
+                psh = self.prog_shadow_inst
+                _u_mat(psh, "uLightVP", light_vp)
+                _u(psh, "uKeep", 0.0)
+                if self.cap.count:
+                    self.vao_cap_shadow.render(moderngl.TRIANGLES, instances=self.cap.count)
+                if self.sph.count:
+                    self.vao_sph_shadow.render(moderngl.TRIANGLES, instances=self.sph.count)
         # ---------------- passe scène
         t["fbo"].use()
         ctx.viewport = (0, 0, rw, rh)
@@ -513,8 +598,32 @@ class ModernRenderer:
         _u_tex(pm, "uAlbedoMap", sc["tex_led"], 0)
         if sc.get("counts", {}).get("led", 0) > 0:
             sc["vao_led"].render(moderngl.TRIANGLES)
-        # joueurs instanciés
-        if self.cap.count or self.sph.count:
+        # joueurs : personnages squelettés skinnés (Phase 4)
+        if self.use_skinned and char_draws:
+            psk = self.prog_skin
+            _u_mat(psk, "uVP", self.camera.vp)
+            _u_mat(psk, "uShadowVP", light_vp)
+            _u(psk, "uCameraPos", tuple(float(x) for x in self.camera._eye))
+            _u(psk, "uLightBoost", float(light_boost))
+            _u(psk, "uShadowOn", 1 if shadow_on else 0)
+            _u_tex(psk, "uShadowMap", t["shadow_depth"], 4)
+            _u(psk, "uShadowTexel", (1.0 / float(shadow_res), 1.0 / float(shadow_res)))
+            col_keys = (("primary", "uColPrimary"), ("shorts", "uColShorts"), ("trim", "uColTrim"),
+                        ("socks", "uColSocks"), ("skin", "uColSkin"), ("hair", "uColHair"),
+                        ("shoe", "uColShoe"), ("glove", "uColGlove"), ("sole", "uColSole"),
+                        ("band", "uColBand"))
+            for ch in char_draws:
+                try:
+                    psk["uBones"].write(ch.get("bone_bytes") or np.ascontiguousarray(
+                        ch["bones"].transpose(0, 2, 1), dtype="f4").tobytes())
+                except Exception:
+                    pass
+                cols = ch["colors"]
+                for key, uname in col_keys:
+                    cval = cols.get(key, (0.5, 0.5, 0.5))
+                    _u(psk, uname, (float(cval[0]), float(cval[1]), float(cval[2])))
+                self.vao_char.render(moderngl.TRIANGLES)
+        elif self.cap.count or self.sph.count:
             pi = self.prog_inst
             _u_mat(pi, "uVP", self.camera.vp)
             _u_mat(pi, "uShadowVP", light_vp)
@@ -557,7 +666,7 @@ class ModernRenderer:
             ctx.depth_mask = True
             ctx.disable(moderngl.BLEND)
         # effets dynamiques
-        fx = self._build_fx_mesh(frame, now, self.cap, self.sph)
+        fx = self._build_fx_mesh(frame, now, self.cap, self.sph, ball_state)
         if len(fx):
             nbytes = len(fx) * 10 * 4
             if nbytes <= self._fx_buf.size:
@@ -600,7 +709,7 @@ class ModernRenderer:
         self._release_targets()
         self._release_scene()
         for attr in ("_cyl_vbo", "_sph_vbo", "_cap_buf", "_sph_buf", "_ball_vbo", "_post_vbo", "_fx_buf",
-                     "_white", "_ball_tex", "_fx_vao"):
+                     "_white", "_ball_tex", "_fx_vao", "_char_vbo", "_char_ibo"):
             try:
                 obj = getattr(self, attr, None)
                 if obj is not None:
@@ -608,7 +717,7 @@ class ModernRenderer:
             except Exception:
                 pass
         for attr in ("vao_cap", "vao_sph", "vao_cap_shadow", "vao_sph_shadow",
-                     "vao_ball", "vao_ball_shadow", "vao_post"):
+                     "vao_ball", "vao_ball_shadow", "vao_post", "vao_char", "vao_char_shadow"):
             try:
                 obj = getattr(self, attr, None)
                 if obj is not None:
@@ -616,7 +725,7 @@ class ModernRenderer:
             except Exception:
                 pass
         for attr in ("prog_main", "prog_shadow_static", "prog_inst", "prog_shadow_inst",
-                     "prog_fx", "prog_post"):
+                     "prog_fx", "prog_post", "prog_skin", "prog_skin_shadow"):
             try:
                 obj = getattr(self, attr, None)
                 if obj is not None:
@@ -628,7 +737,8 @@ class ModernRenderer:
         total = 0
         for obj in (getattr(self, "_cyl_vbo", None), getattr(self, "_sph_vbo", None),
                     getattr(self, "_cap_buf", None), getattr(self, "_sph_buf", None),
-                    getattr(self, "_ball_vbo", None), getattr(self, "_fx_buf", None)):
+                    getattr(self, "_ball_vbo", None), getattr(self, "_fx_buf", None),
+                    getattr(self, "_char_vbo", None), getattr(self, "_char_ibo", None)):
             try:
                 if obj is not None:
                     total += int(obj.size or 0)

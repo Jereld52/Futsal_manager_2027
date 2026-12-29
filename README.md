@@ -50,8 +50,9 @@ Prérequis : Python 3.10+, PySide6 6.7+, ModernGL 5.10+ et numpy 1.26+
 | `match_engine.py` | Simulation des matchs IA |
 | `match_pitch2d.py` | Rendu 2D du match live |
 | `match_pitch3d.py` | Façade du terrain 3D (`MatchPitchView`, overlay HUD) et moteur legacy de repli |
-| `match_render/` | Moteur de rendu 3D moderne ModernGL (Phase 3) : `frame`, `camera`, `assets`, `shaders`, `characters`, `renderer`, `view` |
-| `ARCHITECTURE_3D.md` | Architecture du moteur 3D, performances et feuille de route Phases 4–6 |
+| `match_render/` | Moteur de rendu 3D moderne ModernGL (Phases 3–4) : `frame`, `camera`, `assets`, `shaders`, `characters`, `humanoid`, `humanoid_anim`, `gltf`, `ball_physics`, `renderer`, `view` |
+| `assets/models/humanoid.glb` | Asset glTF binaire du personnage skinné (17 os, 1 808 sommets), régénérable par `export_humanoid_glb()` |
+| `ARCHITECTURE_3D.md` | Architecture du moteur 3D, performances et feuille de route Phases 5–6 |
 | `squad_engine.py` | Effectifs IA, effectif minimum, fin de saison |
 | `loan_engine.py` | Prêts, temps de jeu et retours |
 | `ai_clubs.py`, `ai_finance.py`, `ai_scouting.py` | Comportements des clubs IA |
@@ -1629,10 +1630,50 @@ bouton de sauvegarde crée un point de reprise compacté.
   rendu natif ModernGL (ou repli 2D vérifié) — **153 suites** au total.
 - `requirements.txt` : ajout de `moderngl>=5.10` et `numpy>=1.26`.
 
+## Moteur de rendu 3D — Phase 4 : personnages squelettés, glTF et physique ballon (29/12/2026)
+
+- **Personnages humanoïdes lisses skinnés** (`match_render/humanoid.py`,
+  `humanoid_anim.py`) : un maillage unique par personnage (1 808 sommets,
+  2 878 triangles) profilé par sections anatomiques (torse, taille, cou,
+  tête avec nez/oreilles/yeux/chevelure, bras, mains avec pouce, jambes,
+  chaussettes, chaussures et semelles), normales lissées, 17 os et 4
+  influences par sommet, matières par sommet (peau, cheveux, maillot, short,
+  chaussettes, chaussures, finitions, gants, semelle, brassard de capitaine).
+  Remplace les capsules/sphères instanciées de la Phase 3 (conservées en repli
+  si le pipeline skinné échoue).
+- **Rig et animations procédurales vectorisées** : squelette 17 os (hanches,
+  colonne, poitrine, cou, tête, bras/avant-bras/mains, cuisses/tibias/pieds) ;
+  calcul batch de toutes les matrices d'os en ~0,8 ms par image pour 12
+  personnages ; animations : repos avec respiration, course/sprint avec
+  foulée, bras opposés, inclinaison et rebond, passe, frappe, duel, contrôle,
+  gardien en garde et plongeon latéral, célébration bras levés, arbitre en
+  noir/jaune. Skinning 100 % GPU (programmes dédiés + passe d'ombre).
+- **Pipeline glTF 2.0 / GLB** (`match_render/gltf.py`) : export/import du
+  personnage skinné (POSITION, NORMAL, TEXCOORD_0 = matière, JOINTS_0,
+  WEIGHTS_0, indices, skin 17 os avec `inverseBindMatrices`) ; l'asset
+  `assets/models/humanoid.glb` (115 Ko) est chargé par le renderer et le
+  maillage procédural sert de repli automatique. Aller-retour exact vérifié
+  par les tests ; tout GLB invalide ou squelette incomplet est rejeté.
+- **Physique visuelle du ballon** (`match_render/ball_physics.py`) :
+  gravité 9,81 m/s², rebond amorti (restitution 0,52) déclenché sur les
+  impacts, avance prédictive bornée (≤ 0,26 m) sur les ballons rapides, léger
+  effet de courbe type Magnus, traînée de vitesse additive, écrasement au
+  rebond, anneau de rebond et resynchronisation propre sur téléportation.
+  Couche purement visuelle : `match_state` n'est jamais modifié, l'écart au
+  ballon simulé reste borné.
+- **Performance** : ~62 fps à 1280×720 avec ou sans HUD complet sur Intel UHD
+  Graphics (contre ~40 fps avec HUD en Phase 3), ~41,9 Mo GPU.
+- **Test dédié** : `tests/test_modern_render_phase4.py` — GLB/glTF (en-tête,
+  skin 17 os, attributs, aller-retour), qualité du maillage, animations
+  distinctes et budget CPU, physique du ballon, rendu natif skinné (ou repli
+  2D vérifié) — **154 suites** au total.
+- **Régénérer l'asset** : `python -c "from match_render.humanoid import
+  export_humanoid_glb; export_humanoid_glb()"`.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (153 suites)
+python tests\run_tests.py            # suite complète (154 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde

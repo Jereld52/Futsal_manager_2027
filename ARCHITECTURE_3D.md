@@ -2,9 +2,10 @@
 
 Document de référence des phases 1 à 6 du chantier « rendu 3D réaliste façon
 retransmission TV ». La **Phase 1** (audit du moteur legacy et choix
-techniques) et la **Phase 2** (socle ModernGL / Qt) sont livrées ; la
-**Phase 3** (prototype graphique PBR, personnages instanciés, caméras TV,
-intégration à `MatchPitchView` et repli 2D) est intégrée et testée.
+techniques), la **Phase 2** (socle ModernGL / Qt), la **Phase 3** (prototype
+graphique PBR, caméras TV, intégration à `MatchPitchView` et repli 2D) et la
+**Phase 4** (personnages humanoïdes squelettés, pipeline glTF/GLB, animations
+procédurales, physique visuelle du ballon) sont livrées et testées.
 
 ## 1. Principes
 
@@ -19,7 +20,9 @@ intégration à `MatchPitchView` et repli 2D) est intégrée et testée.
 - **Repli automatique** : toute erreur ModernGL/OpenGL (initialisation, rendu,
   contexte détruit, hors écran) émet `fallback_requested` et bascule la façade
   sur le terrain 2D, sans boucle de retry. Le moteur legacy reste disponible
-  via la variable d'environnement `FM2027_LEGACY_3D=1`.
+  via la variable d'environnement `FM2027_LEGACY_3D=1`. Si le pipeline de
+  personnages skinnés échoue, le renderer retombe sur les instances de la
+  Phase 3.
 - **Zéro reconstruction d'exécutable** sans demande explicite ; aucune
   sauvegarde utilisateur ni option (`game_options.json`) n'est modifiée par
   le rendu.
@@ -31,11 +34,15 @@ intégration à `MatchPitchView` et repli 2D) est intégrée et testée.
 | `math3d.py` | Matrices numpy (translation, rotation, `rotation_axis`, `look_at`, `perspective`, `ortho`, `orient_z_to`, sérialisation colonne-majeur). |
 | `frame.py` | Adaptateur lecture seule : `build_match_frame(model, now)` → `MatchFrame` (`PlayerFrame`, `RefereeFrame`, `BallFrame`, `ArenaFrame`, effets). |
 | `camera.py` | `MatchCamera` : 3 caméras cœur (`tactique`, `tv`, `but`) + 3 caméras cinéma (`panoramique`, `ballon`, `celebration`), alias, transitions amorties, réalisateur (focus ballon/action/tension/but), `project`, matrice d'ombre. |
-| `assets.py` | Assets procéduraux PBR générés une fois par thème de salle : sol 2048×1024 (albedo/normal/roughness), panneaux LED 1024×64, ballon 512×256, meshes salle/tribunes/public/filets/buts/bancs/faisceaux. Pipeline prêt pour des assets glTF/PBR en Phase 4. |
-| `shaders.py` | GLSL 330 : vertex/fragment PBR, shader d'ombre (statique, instancié, balle, filets), FX additifs (cercles d'action, passes, confettis), post-traitement ACES + gamma + vignette, instancing. |
-| `characters.py` | `InstanceWriter` (23 floats/instance) + `build_frame_instances` : figures athlétiques lisses par capsules/sphères instanciées (têtes, cheveux, maillots, manches, chaussettes, crampons, gants gardien), animations procédurales (course, frappe, passe, duel, réception, plongeon, célébration). Couche isolée à remplacer par des modèles glTF squelettés en Phase 4. |
-| `renderer.py` | `ModernRenderer` : programmes, VAO/VBO, shadow map, cible HDR RGBA16F, post-traitement vers le FBO du `QOpenGLWidget`, FX, comptabilité VRAM, libération complète. |
-| `view.py` | `ModernPitch3DView(QOpenGLWidget)` : contexte ModernGL, timer 60 Hz, `MatchCamera`, qualité adaptative 3 paliers, rapport de performance, signaux `fallback_requested` / `frame_tick` / `camera_changed` / `quality_changed`, API compatible overlay et tests. |
+| `assets.py` | Assets procéduraux PBR générés une fois par thème de salle : sol 2048×1024 (albedo/normal/roughness), panneaux LED 1024×64, ballon 512×256, meshes salle/tribunes/public/filets/buts/bancs/faisceaux. |
+| `shaders.py` | GLSL 330 : vertex/fragment PBR, shader d'ombre (statique, instancié, balle, filets), FX additifs (cercles d'action, passes, confettis, traînée de ballon), post-traitement ACES + gamma + vignette, instancing, **skinning GPU** (`SKIN_VERT`/`SKIN_FRAG` et ombre `SKIN_SHADOW_VERT`, 17 os en tableau d'uniformes, 4 influences/sommet, 10 matières de kit). |
+| `characters.py` | Repli Phase 3 : `InstanceWriter` et `build_frame_instances` (capsules/sphères instanciées) conservés si le pipeline skinné est indisponible et pour les tests. |
+| `humanoid.py` | Maillage humanoïde skinné procédural (1 808 sommets, 2 878 triangles, 17 os, 4 influences, matières par sommet : peau, cheveux, maillot, short, chaussettes, chaussures, finitions, gants, semelle, brassard), export GLB, chargement avec cache et repli procédural. |
+| `humanoid_anim.py` | Animation squelettique vectorisée : 17 triplets d'angles par personnage + paramètres de racine (translation, inclinaison, échelle), résolution batch numpy des matrices d'os (~0,8 ms pour 12 personnages) et conversion colonne-majeur pour le GPU. Pose repos/course/sprint/passe/frappe/duel/contrôle/gardien/plongeon/célébration/arbitre. |
+| `gltf.py` | Pipeline glTF 2.0 minimal (GLB) : `write_character_glb` (POSITION, NORMAL, TEXCOORD_0=matière, JOINTS_0, WEIGHTS_0, indices, skin 17 os + `inverseBindMatrices`) et `load_character_glb` (parsing JSON/binaire, validation du squelette, normalisation des poids). |
+| `ball_physics.py` | Physique visuelle du ballon : gravité, rebond amorti (restitution 0,52), avance prédictive bornée (0,26 m), courbe de Magnus, écrasement, traînée, téléportation propre ; `BallVisual` / `BallPhysics`. |
+| `renderer.py` | `ModernRenderer` : programmes, VAO/VBO, shadow map, cible HDR RGBA16F, post-traitement vers le FBO du `QOpenGLWidget`, FX, physique ballon, personnages skinnés (14 tirages max, IBO compris), comptabilité VRAM, libération complète. |
+| `view.py` | `ModernPitch3DView(QOpenGLWidget)` : contexte ModernGL, timer 60 Hz, `MatchCamera`, qualité adaptative 3 paliers, rapport de performance (dont `skinned`, `character_source`, `character_vertices`, `character_triangles`), signaux `fallback_requested` / `frame_tick` / `camera_changed` / `quality_changed`, API compatible overlay et tests. |
 
 Le moteur legacy (`Pitch3DView` dans `match_pitch3d.py`) est conservé intact
 (shaders 330, maillage procédural 40 octets/sommet, 3 caméras) pour le repli
@@ -46,51 +53,54 @@ Le moteur legacy (`Pitch3DView` dans `match_pitch3d.py`) est conservé intact
 1. Le timer 60 Hz de `ModernPitch3DView` appelle `update()` puis émet
    `frame_tick` (overlay HUD).
 2. `paintGL()` construit `MatchFrame` via `build_match_frame(model, now)`.
-3. `ModernRenderer.render()` met à jour la caméra, dessine la shadow map
+3. `ModernRenderer.render()` met à jour la caméra, résout les poses des
+   personnages visibles (`build_character_draws` : 10 joueurs + 2 arbitres),
+   avance la physique visuelle du ballon, dessine la shadow map
    (1024/768/512 selon qualité), la scène PBR dans la cible HDR (échelle de
-   rendu plafonnée à 4 Mpx), les FX additifs, puis le post-traitement ACES vers
-   le FBO Qt.
+   rendu plafonnée à 4 Mpx), les FX additifs (dont traînée et rebond du
+   ballon), puis le post-traitement ACES vers le FBO Qt.
 4. La vue met à jour `vp`/`_mvp` (projection HUD), mesure le temps CPU et
    l'intervalle entre images, et ajuste le niveau de qualité (0 : pleine,
    1 : 0,82, 2 : 0,62 avec ombre réduite).
 
-## 4. Qualité et performances (Phase 3, Intel UHD Graphics, OpenGL 4.6)
+## 4. Qualité et performances (Phases 3–4, Intel UHD Graphics, OpenGL 4.6)
 
-- 1280×720 : scène rendue à ~3,6 ms CPU/image ; ~60 fps hors overlay, ~40 fps
-  avec l'overlay Qt complet (HUD, badges projetés, score). L'overlay allégé en
-  mode moderne (l'éclairage, la vignette, les LED et les sponsors sont gérés
-  par le shader/la 3D).
-- Empreinte GPU mesurée : ~38–42 Mo (textures PBR, meshes, cibles HDR,
-  shadow map).
+- 1280×720 : ~62 fps hors overlay comme avec le HUD complet, ~3,8–6,5 ms CPU
+  par image, animation des 12 personnages ~0,8 ms.
+- Empreinte GPU mesurée : ~41,9 Mo (textures PBR, meshes, personnage GLB
+  skinné ~115 Ko + IBO, cibles HDR, shadow map).
 - Qualité adaptative : 30 images lentes (> 20 ms d'intervalle) montent d'un
   palier (max 2) ; 240 images rapides (< 12 ms) redescendent d'un palier.
 - VRAM libérée quand la vue est masquée/fermée (`release_gpu_resources`,
   `aboutToBeDestroyed`).
 
-## 5. Feuille de route Phases 4 à 6
+## 5. Feuille de route Phases 5 à 6
 
-- **Phase 4 — Assets et animation** : modèles glTF squelettés (joueurs,
-  arbitres), clips d'animation (idle, course, sprint, frappe, passe, duel,
-  plongeon, célébration), physique ballon (gravité, rebonds, effet), variantes
-  de salles et public, textures PBR photographiques/peintes, remplacement de
-  `characters.py` sans toucher au reste du pipeline.
 - **Phase 5 — Réalisation TV** : réalisateur multi-caméras automatique
   (coupes TV/but/panoramique/ballon selon l'action, ralentis, incrustations
   broadcast), post-traitement avancé (bloom, AO, tone mapping filmique,
-  motion blur optionnel), réglages joueur (qualité, caméra, effets).
+  motion blur optionnel), réglages joueur (qualité, caméra, effets),
+  enrichissement des assets (variantes de tenues, visages, textures PBR
+  externes via glTF).
 - **Phase 6 — Finition et performance** : optimisation multi-thread du frame
-  building, cache d'animations, réglage fin 60 fps sur GPU intégrés, tests de
-  non-régression complets, documentation utilisateur.
+  building, cache d'animations, réglage fin 60 fps sur GPU intégrés, audit
+  visuel complet, documentation utilisateur.
 
 ## 6. Tests
 
 - `tests/test_modern_render_phase3.py` : `MatchFrame` immuable/lecture seule,
-  caméras et transitions, assets PBR, personnages instanciés, API de la vue
-  moderne (qualité adaptative, plafond de pixels, rapport), rendu natif
-  ModernGL (projection, palettes, vert du terrain, VRAM, libération) ou repli
-  2D vérifié si OpenGL est indisponible.
+  caméras et transitions, assets PBR, personnages instanciés (repli),
+  API de la vue moderne (qualité adaptative, plafond de pixels, rapport),
+  rendu natif ModernGL (projection, palettes, vert du terrain, VRAM,
+  libération) ou repli 2D vérifié si OpenGL est indisponible.
+- `tests/test_modern_render_phase4.py` : en-tête GLB, skin 17 os, attributs
+  skinnés, aller-retour export/import exact, validations d'erreurs, qualité du
+  maillage (matières, normales, poids), animations distinctes (repos, course,
+  frappe, plongeon, célébration) et invariance des pivots, budget CPU,
+  physique du ballon (gravité, rebond, avance bornée, traînée, téléportation),
+  rendu natif avec personnages GLB skinnés ou repli 2D vérifié.
 - `tests/test_pitch3d.py`, `tests/test_match_3d_gate.py`,
   `tests/test_match_center_live.py` : non-régression de la façade
   `MatchPitchView`, du portail 3D et du moteur legacy.
-- Suite complète : `python tests\run_tests.py` (153 suites), `RESULT : ALL OK`,
+- Suite complète : `python tests\run_tests.py` (154 suites), `RESULT : ALL OK`,
   `data/error.log` 0 octet.

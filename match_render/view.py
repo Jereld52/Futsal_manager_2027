@@ -227,6 +227,12 @@ class ModernPitch3DView(QOpenGLWidget):
             if self._renderer is not None:
                 report["scene_builds"] = int(getattr(self._renderer, "_scene_builds", 0))
                 report["scene_build_ms"] = round(float(getattr(self._renderer, "_build_ms", 0.0)), 2)
+                report["skinned"] = bool(getattr(self._renderer, "use_skinned", False))
+                report["character_source"] = str(getattr(self._renderer, "_char_source", ""))
+                chars = getattr(self._renderer, "_char_mesh", None)
+                if chars is not None:
+                    report["character_vertices"] = int(chars.vertex_count)
+                    report["character_triangles"] = int(chars.triangle_count)
             return report
         except Exception:
             return {"level": 0, "detail": 1.0, "perf_scale": 1.0, "perf_ms": 0.0,

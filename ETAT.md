@@ -13854,3 +13854,66 @@ moins chères)
   (prérequis, architecture, section Phase 3, 153 suites).
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
   `data/game_options.json` inchangé ; aucun `.exe` reconstruit.
+
+## Annexe KC - Moteur de rendu 3D réaliste, Phase 4 (29/12/2026)
+
+### 1) PERSONNAGES SKINNÉS ET PIPELINE GLTF (`match_render/`)
+- Backup préalable : `code_backups/backup_20261229_190913_pre_3d_phase4`.
+- `humanoid.py` : maillage humanoïde unique procédural (1 808 sommets,
+  2 878 triangles, 17 os, 4 influences/sommet, poids normalisés) par sections
+  anatomiques profilées (torse/ceinture/col/cou, tête avec nez, oreilles, yeux
+  et chevelure, bras/manches/avant-bras/mains avec pouce, jambes avec short
+  et bande, chaussettes, chaussures et semelles, brassard de capitaine) ;
+  10 matières par sommet (peau, cheveux, maillot, short, chaussettes,
+  chaussures, finitions, gants, semelle, brassard) résolues par uniformes de
+  kit. Remplace les capsules/sphères instanciées (conservées en repli).
+- `gltf.py` : pipeline glTF 2.0 / GLB minimal sans dépendance : export/import
+  du personnage skinné (POSITION, NORMAL, TEXCOORD_0 = id de matière,
+  JOINTS_0, WEIGHTS_0, indices, skin 17 os avec `inverseBindMatrices`,
+  nœuds hiérarchiques) ; validation stricte (en-tête, accesseurs, squelette
+  canonique, poids) ; `assets/models/humanoid.glb` (115 544 octets) généré
+  par `export_humanoid_glb()` et chargé en priorité par le renderer, repli
+  procédural si absent/corrompu. Aller-retour exact vérifié par les tests.
+- `humanoid_anim.py` : animation squelettique vectorisée en batch numpy
+  (17 triplets d'angles + racine par personnage → matrices d'os colonne-
+  majeur), ~0,8 ms par image pour 12 personnages. Poses : repos avec
+  respiration, course/sprint (foulée, genoux, bras opposés, inclinaison,
+  rebond, torsion), passe, frappe, duel, contrôle, gardien en garde et
+  plongeon latéral (corps incliné/abaissé), célébration bras levés, arbitre
+  en noir/jaune.
+- `shaders.py` / `renderer.py` : skinning 100 % GPU (`SKIN_VERT`/`SKIN_FRAG`
+  et `SKIN_SHADOW_VERT`, tableau `uBones[17]`, 10 uniformes de couleurs de
+  kit, rim light et occlusion douce) ; un tirage par personnage (joueurs +
+  arbitres, IBO indexé), passe d'ombre skinnée ; repli automatique sur les
+  instances Phase 3 si le pipeline skinné échoue. `quality_report()` expose
+  `skinned`, `character_source`, `character_vertices`, `character_triangles`.
+
+### 2) PHYSIQUE VISUELLE DU BALLON (`ball_physics.py`)
+- Gravité 9,81 m/s², rebond amorti (restitution 0,52) déclenché sur les
+  impacts détectés, avance prédictive bornée (≤ 0,26 m) sur les ballons
+  rapides, effet de courbe type Magnus borné (≤ 0,10 m), traînée de vitesse
+  additive (14 points max), écrasement au rebond, anneau de rebond, rotation
+  de roulement ; resynchronisation propre sur téléportation (> 4 m ou dt
+  > 0,2 s). Écart au ballon simulé borné, `match_state` jamais modifié.
+- Branché dans `renderer.py` (`_ball_model`, FX traînée/rebond) ; tests dédiés
+  sur fonctions pures et scénarios.
+
+### 3) PERFORMANCE ET TESTS
+- Sonde native (Intel UHD Graphics, OpenGL 4.6, 1280×720) : ~62 fps avec ou
+  sans HUD complet (contre ~40 fps avec HUD en Phase 3), ~3,8–6,5 ms CPU par
+  image, ~41,9 Mo GPU ; 12 personnages animés en ~0,8 ms.
+- Nouvelle suite `tests/test_modern_render_phase4.py` (154 suites au total) :
+  en-tête GLB, skin 17 os, attributs skinnés, aller-retour exact, rejets des
+  GLB invalides/squelettes incomplets, qualité du maillage (matières,
+  normales, poids, bornes), invariance des pivots, animations distinctes
+  (repos/course/frappe/plongeon/célébration), budget CPU, physique ballon
+  (gravité, rebond, avance bornée, traînée, téléportation), rendu natif avec
+  personnages GLB skinnés ou repli 2D vérifié, `data/error.log` 0 octet.
+- Suites voisines PASS : `test_modern_render_phase3.py`, `test_pitch3d.py`,
+  `test_match_3d_gate.py`, `test_match_center_live.py`,
+  `test_pitch3d_quality.py`, `test_pitch3d_fluidity.py`.
+- Documentation : `README.md` (section Phase 4, 154 suites, asset GLB),
+  `ARCHITECTURE_3D.md` (modules, flux, performances, feuille de route
+  Phases 5–6), `ETAT.md` (présente annexe).
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
+  `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

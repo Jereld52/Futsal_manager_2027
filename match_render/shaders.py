@@ -273,6 +273,123 @@ SHADOW_INSTANCED_FRAG = r"""
 void main() {}
 """
 
+# --- Personnages skinnés (Phase 4) : 17 os, 4 influences par sommet --------
+SKIN_VERT = r"""
+#version 330 core
+in vec3 in_pos;
+in vec3 in_normal;
+in float in_mat;
+in vec4 in_joints;
+in vec4 in_weights;
+uniform mat4 uVP;
+uniform mat4 uShadowVP;
+uniform mat4 uBones[17];
+out vec3 vWorld;
+out vec3 vNormal;
+out float vMat;
+out vec4 vShadowPos;
+void main() {
+    int j0 = int(in_joints.x + 0.5);
+    int j1 = int(in_joints.y + 0.5);
+    int j2 = int(in_joints.z + 0.5);
+    int j3 = int(in_joints.w + 0.5);
+    mat4 skin = in_weights.x * uBones[j0] + in_weights.y * uBones[j1]
+              + in_weights.z * uBones[j2] + in_weights.w * uBones[j3];
+    vec4 world = skin * vec4(in_pos, 1.0);
+    vWorld = world.xyz;
+    vNormal = normalize(mat3(skin) * in_normal);
+    vMat = in_mat;
+    vShadowPos = uShadowVP * world;
+    gl_Position = uVP * world;
+}
+"""
+
+SKIN_FRAG = r"""
+#version 330 core
+in vec3 vWorld;
+in vec3 vNormal;
+in float vMat;
+in vec4 vShadowPos;
+uniform vec3 uCameraPos;
+uniform float uLightBoost;
+uniform int uShadowOn;
+uniform sampler2D uShadowMap;
+uniform vec2 uShadowTexel;
+uniform vec3 uColPrimary;
+uniform vec3 uColShorts;
+uniform vec3 uColTrim;
+uniform vec3 uColSocks;
+uniform vec3 uColSkin;
+uniform vec3 uColHair;
+uniform vec3 uColShoe;
+uniform vec3 uColGlove;
+uniform vec3 uColSole;
+uniform vec3 uColBand;
+out vec4 FragColor;
+""" + LIGHTING_COMMON + r"""
+void main() {
+    int id = int(vMat + 0.5);
+    vec3 albedo = uColPrimary;
+    float rough = 0.62;
+    if (id == 0) { albedo = uColSkin; rough = 0.56; }
+    else if (id == 1) { albedo = uColHair; rough = 0.72; }
+    else if (id == 2) { albedo = uColPrimary; rough = 0.60; }
+    else if (id == 3) { albedo = uColShorts; rough = 0.68; }
+    else if (id == 4) { albedo = uColSocks; rough = 0.70; }
+    else if (id == 5) { albedo = uColShoe; rough = 0.42; }
+    else if (id == 6) { albedo = uColTrim; rough = 0.54; }
+    else if (id == 7) { albedo = uColGlove; rough = 0.55; }
+    else if (id == 8) { albedo = uColBand; rough = 0.42; }
+    else if (id == 9) { albedo = uColSole; rough = 0.76; }
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCameraPos - vWorld);
+    float metallic = 0.02;
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    vec3 L = normalize(vec3(0.32, -0.42, 0.85));
+    float shadow = shadow_pcf(uShadowMap, vShadowPos, N, L, uShadowTexel, uShadowOn);
+    vec3 color = vec3(0.0);
+    color += pbr_direct(N, V, L, vec3(1.0, 0.93, 0.82) * (1.72 * shadow * uLightBoost), albedo, rough, metallic, F0);
+    color += point_light(N, V, vWorld, vec3(-12.0, -2.0, 9.2), vec3(0.84, 0.91, 1.0) * 0.95 * uLightBoost, albedo, rough, metallic, F0);
+    color += point_light(N, V, vWorld, vec3(12.0, 5.0, 9.0), vec3(1.0, 0.90, 0.74) * 0.90 * uLightBoost, albedo, rough, metallic, F0);
+    float hemi = N.z * 0.5 + 0.5;
+    vec3 ambient = mix(vec3(0.042, 0.058, 0.088), vec3(0.15, 0.19, 0.26), hemi) * 0.78;
+    color += albedo * ambient * (1.0 - metallic * 0.55);
+    // léger liseré de rim light (détache les silhouettes sur le fond sombre)
+    color += vec3(0.55, 0.68, 0.82) * pow(1.0 - max(dot(N, V), 0.0), 3.2) * 0.10;
+    // occlusion douce des plis / membres
+    color *= mix(0.84, 1.0, clamp(N.z * 0.5 + 0.72, 0.0, 1.0));
+    FragColor = vec4(color, 1.0);
+}
+"""
+
+SKIN_SHADOW_VERT = r"""
+#version 330 core
+in vec3 in_pos;
+in vec3 in_normal;
+in float in_mat;
+in vec4 in_joints;
+in vec4 in_weights;
+uniform mat4 uLightVP;
+uniform mat4 uBones[17];
+uniform float uKeep;
+void main() {
+    int j0 = int(in_joints.x + 0.5);
+    int j1 = int(in_joints.y + 0.5);
+    int j2 = int(in_joints.z + 0.5);
+    int j3 = int(in_joints.w + 0.5);
+    mat4 skin = in_weights.x * uBones[j0] + in_weights.y * uBones[j1]
+              + in_weights.z * uBones[j2] + in_weights.w * uBones[j3];
+    vec4 world = skin * vec4(in_pos, 1.0);
+    float keep = (in_normal.x + in_mat + in_weights.x) * uKeep;
+    gl_Position = uLightVP * vec4(world.xyz + vec3(keep, 0.0, 0.0), 1.0);
+}
+"""
+
+SKIN_SHADOW_FRAG = r"""
+#version 330 core
+void main() {}
+"""
+
 FX_VERT = r"""
 #version 330 core
 in vec3 in_pos;
