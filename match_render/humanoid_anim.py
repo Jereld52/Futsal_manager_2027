@@ -239,6 +239,7 @@ def _player_pose(p, now, frame=None):
     look_pitch = 0.0
     reacting = False
     frustrated = False
+    is_carrier = False
     if frame is not None:
         try:
             ball = frame.ball
@@ -258,6 +259,12 @@ def _player_pose(p, now, frame=None):
             if bspd > 8.5 and not gk and not diving and not kicking and not celebrating:
                 if math.hypot(dxw, dyw) < 7.0:
                     reacting = True
+            try:
+                poss_ = getattr(frame, "possession", None)
+                if poss_ == p.side and not gk and math.hypot(dxw, dyw) < 1.35:
+                    is_carrier = True
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -526,6 +533,11 @@ def _player_pose(p, now, frame=None):
         if frustrated:
             ang[3, 1] += 0.22
             ang[4, 1] += 0.18
+        if is_carrier and not kicking and not diving and not celebrating and not dueling:
+            # protection du ballon : buste légèrement tourné vers le ballon
+            ang[1, 2] += look_yaw * 0.12
+            ang[2, 2] += look_yaw * 0.18
+            ang[2, 1] += 0.04
 
     role = str(p.role or "")
     height = 1.0
@@ -559,16 +571,17 @@ def _morph_for(p):
                 + len(str(getattr(p, "name", "") or "")) * 3) % 7
     except Exception:
         seed = 0
-    shoulder = 0.94 + 0.022 * seed
-    chest = 0.95 + 0.016 * ((seed * 3 + 1) % 5)
-    limb = 0.93 + 0.024 * ((seed * 5 + 2) % 6)
+    # variations discrètes : athlètes fins à solides, jamais « gonflés »
+    shoulder = 0.965 + 0.015 * seed
+    chest = 0.965 + 0.011 * ((seed * 3 + 1) % 5)
+    limb = 0.955 + 0.015 * ((seed * 5 + 2) % 6)
     role = str(getattr(p, "role", "") or "")
     if role == "Pivot":
-        shoulder *= 1.05; chest *= 1.04; limb *= 1.04
+        shoulder *= 1.022; chest *= 1.010; limb *= 1.018
     elif role == "Ailier":
-        shoulder *= 0.96; limb *= 0.97
+        shoulder *= 0.975; limb *= 0.980
     elif role in ("Gardien", "Goalkeeper"):
-        shoulder *= 1.02; chest *= 1.02; limb *= 1.03
+        shoulder *= 1.010; chest *= 1.010; limb *= 1.012
     return (round(shoulder, 3), round(chest, 3), round(limb, 3))
 
 

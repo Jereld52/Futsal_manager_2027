@@ -14,12 +14,13 @@ class MatchCamera:
     CAMERAS = ("tactique", "tv", "but")
     EXTRA_CAMERAS = ("panoramique", "ballon", "celebration")
     DIRECTOR_MODE = "realisation"
+    REPLAY_MODE = "replay"
     ALL_CAMERAS = CAMERAS + EXTRA_CAMERAS
     TV_CAMERAS = ("tactique", "tv", "but", DIRECTOR_MODE)
     CAMERA_LABELS = {
         "tactique": "TACTIQUE", "tv": "TV", "but": "DERRIÈRE LE BUT",
         "panoramique": "PANORAMIQUE", "ballon": "BALLON", "celebration": "CÉLÉBRATION",
-        "realisation": "RÉALISATION TV",
+        "realisation": "RÉALISATION TV", "replay": "REPLAY",
     }
     CAMERA_ALIASES = {
         "bord": "tv", "bord de salle": "tv", "bord_de_salle": "tv",
@@ -32,6 +33,7 @@ class MatchCamera:
         "auto": "realisation", "director": "realisation", "directeur": "realisation",
         "realisateur": "realisation", "réalisateur": "realisation",
         "realisateur tv": "realisation", "réalisateur tv": "realisation",
+        "ralenti": "replay", "replay": "replay",
     }
     CAMERA_TRANSITION_S = 0.85
 
@@ -56,7 +58,7 @@ class MatchCamera:
     def normalize_mode(self, mode):
         m = str(mode or "tactique").strip().lower()
         m = self.CAMERA_ALIASES.get(m, m)
-        if m == self.DIRECTOR_MODE or m in self.ALL_CAMERAS:
+        if m in (self.DIRECTOR_MODE, self.REPLAY_MODE) or m in self.ALL_CAMERAS:
             return m
         return "tactique"
 
@@ -183,6 +185,12 @@ class MatchCamera:
             center = (fx * 0.90 + shake_x, fy * 0.72 + 0.2 + shake_y, 1.05)
             fov = 37.5 - 4.0 * tension
             rates = (7.8, 9.0, 5.5)
+        elif mode == "replay":
+            # caméra de ralenti : suit le ballon avec anticipation et cadre large
+            eye = (fx * 0.56 + sway * 0.25, fy * 0.32 - 10.6, 6.2 + sway2 * 0.25)
+            center = (fx * 0.84, fy * 0.58 + 0.10, 1.08)
+            fov = 40.0
+            rates = (2.6, 3.4, 2.8)
         elif mode == "celebration":
             cel = frame.celebrate or {}
             cx, cy = fx, fy

@@ -195,6 +195,7 @@ class Pitch2DWidget(QWidget):
         except Exception:
             pass
         self._timer.timeout.connect(self._step)
+        self._frozen = False
         # Interpolation temporelle pour le rendu 3D : instantané des positions
         # avant/après chaque pas de simulation (lecture seule côté rendu).
         self._rx_prev_pos = {}
@@ -365,8 +366,24 @@ class Pitch2DWidget(QWidget):
             self._kit_scaled[key]=hit
         return hit
 
+    def freeze_animation(self):
+        """Fige le terrain (fin de match, rapport) : plus aucune animation en fond."""
+        try:
+            self._frozen = True
+            self._force_animate = False
+            self._paused = False
+            self._timer.stop()
+            self.update()
+        except Exception:
+            pass
+
+    def pause_for_match_end(self):
+        """Alias façade : fige le terrain après le coup de sifflet final."""
+        self.freeze_animation()
+
     def reset_teams(self, home_name, away_name, home_color, away_color):
         # nouvelle rencontre : on repart des consignes neutres en attente de la photo
+        self._frozen = False
         self._timer.stop()
         self._tactics = {"h": {}, "a": {}}
         try:
@@ -429,6 +446,11 @@ class Pitch2DWidget(QWidget):
         try:
             if not state:
                 return
+            if state.get("finished"):
+                self._frozen = True
+                self._force_animate = False
+                try: self._timer.stop()
+                except Exception: pass
             self.reset_interpolation()
             elapsed = int(state.get("elapsed_seconds", 0) or 0)
             self._clock = f"{elapsed // 60:02d}:{elapsed % 60:02d}"
@@ -1854,17 +1876,25 @@ class Pitch2DWidget(QWidget):
 
     def set_force_animate(self, enabled):
         """Laisse la simulation tourner même si la vue 2D est masquée (vue 3D)."""
-        self._force_animate = bool(enabled)
+        self._force_animate = bool(enabled) and not getattr(self, "_frozen", False)
         if self._force_animate:
             self._has_been_visible = True
             if not self._timer.isActive():
                 self._timer.start()
-        elif not self.isVisible() and getattr(self, "_has_been_visible", False):
+        elif (not self.isVisible() or getattr(self, "_frozen", False)) and getattr(self, "_has_been_visible", False):
             self._timer.stop()
 
     def showEvent(self, event):
         self._has_been_visible = True
         super().showEvent(event)
+
+    def hideEvent(self, event):
+        try:
+            if not getattr(self, "_force_animate", False) or getattr(self, "_frozen", False):
+                self._timer.stop()
+        except Exception:
+            pass
+        super().hideEvent(event)
 
     # ------------------------------------------- interpolation (rendu 3D fluide)
     def reset_interpolation(self):
@@ -2054,6 +2084,9 @@ class Pitch2DWidget(QWidget):
                 max(0.012, min(0.988, uy + vy * ext)), z, vx, vy)
 
     def _wake(self):
+        if getattr(self, "_frozen", False):
+            self.update()
+            return
         if not self.isVisible() and not getattr(self, "_force_animate", False):
             self.update()
             return
@@ -2075,7 +2108,8 @@ class Pitch2DWidget(QWidget):
         lisses pour des courses naturelles. Le gardien plonge sur les tirs, le
         recuperateur sprinte sur le ballon, et apres un but toute l'equipe
         adverse revient au rond central pour la remise en jeu."""
-        if (not self.isVisible() and getattr(self, "_has_been_visible", False)
+        if getattr(self, "_frozen", False) or (
+                not self.isVisible() and getattr(self, "_has_been_visible", False)
                 and not getattr(self, "_force_animate", False)):
             self._timer.stop()
             return

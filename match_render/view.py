@@ -469,7 +469,7 @@ class ModernPitch3DView(QOpenGLWidget):
         self._replay_started = now
         self._replay_duration = replay_duration(clip)
         self._replay_prev_mode = self.camera._camera_mode
-        mode = "celebration" if str(clip.get("kind") or "") == "goal" else "ballon"
+        mode = "replay"
         self._replay_active = True
         self._live_fade_start = 0.0
         self._live_fade_until = 0.0

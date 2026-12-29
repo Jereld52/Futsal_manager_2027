@@ -57794,6 +57794,14 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
         s["finished"]=True; s["finalizing"]=False; s["half_time_break"]=False
 
+        # Fin de match : on fige immédiatement le terrain (2D et 3D) pour qu'il
+        # ne continue pas à tourner en fond derrière les écrans de fin de match.
+        try:
+            if getattr(self, "match_pitch", None) is not None:
+                self.match_pitch.pause_for_match_end()
+        except Exception:
+            pass
+
         self._stop_key_moment_watch()
 
         if self._goal_slow_timer is not None:

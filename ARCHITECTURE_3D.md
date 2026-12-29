@@ -140,7 +140,11 @@ Le moteur legacy (`Pitch3DView` dans `match_pitch3d.py`) est conservé intact
   (yeux/bouches/doigts/lacets), morphologies, regards/réactions/célébrations/
   frustration, crossfade et recalage au sol, verrouillage pied-ballon, staff de
   touche animé, replay enrichi, coupe franche du réalisateur, cache d'extras.
-- Suite complète : `python tests\run_tests.py` (158 suites), `RESULT : ALL OK`,
+- `tests/test_match_fixes_end_players_ball_replay.py` : gel du terrain en fin
+  de match (timer 2D/3D arrêté, gel persistant, dégel sur nouveau match),
+  proportions du maillage et morphologies, attraction bornée ballon/pied
+  (porteur et armement), caméra `replay` qui suit le ballon, vue native.
+- Suite complète : `python tests\run_tests.py` (159 suites), `RESULT : ALL OK`,
   `data/error.log` 0 octet.
 
 ## 7. Perfectionnement visuel — Lots 1 à 3 (livrés)
@@ -168,3 +172,28 @@ Le moteur legacy (`Pitch3DView` dans `match_pitch3d.py`) est conservé intact
   0,50, but 0,30, panoramique 0,28, coupée en tactique/TV et palier 2) ;
   foule densifiée (~16 350 triangles, bras levés/écharpes) ; sondes caméra :
   ~60,8–62,5 fps dans tous les plans en palier 0.
+
+## 8. Correctifs de test (30/12/2026)
+
+- **Gel fin de match** : `Pitch2DWidget._frozen` (`freeze_animation()` /
+  `pause_for_match_end()`) coupe le timer d'animation et bloque `_wake`,
+  `set_force_animate`, `_step` et `showEvent` ; `note_state({"finished": True})`
+  et `finish_match()` (`self.match_pitch.pause_for_match_end()`) l'activent.
+  `MatchPitchView` ajoute `_match_frozen` et relaie
+  `pause_for_match_end()` (arrêt `pitch3d.stop()`, `stop_replay_3d()` et gel
+  du modèle 2D) ; `reset_teams()` dégèle pour le match suivant. Le rendu ne
+  touche toujours pas `match_state`.
+- **Silhouettes** : `humanoid.py` affiné (pivots bras `BONE_PIVOTS` resserrés,
+  torse/épaules/bras/jambes plus fins), GLB régénéré (`humanoid.glb`,
+  2 077 sommets / 3 316 triangles / 17 os) ; `humanoid_anim._morph_for` borné
+  (facteurs 0,95–1,05).
+- **Ballon** : `ball_physics.BallPhysics` ajoute `_pull_x/_pull_y`
+  (`BallVisual.pull_x/pull_y`) — attraction visuelle bornée (≤ 0,65 m) vers le
+  pied de l'acteur (armement/contrôle) et du porteur (hors gardien), lissage
+  exponentiel, remise à zéro à la téléportation ; `kick_pulse` déclenché à la
+  libération du verrou.
+- **Caméra replay** : `MatchCamera.REPLAY_MODE = "replay"` (hors
+  `EXTRA_CAMERAS` et `TV_CAMERAS`), alias `ralenti`, cible ballon anticipée,
+  plan cinéma `eye (fx*0.56, fy*0.32-10.6, 6.2)`, `center (fx*0.84, fy*0.58+0.1, 1.08)`,
+  FOV 40 ; `ModernPitch3DView.play_replay` l'utilise pour tous les clips
+  (buts compris) ; DOF `replay` 0,42 dans le renderer.

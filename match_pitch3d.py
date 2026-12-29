@@ -3320,6 +3320,7 @@ class MatchPitchView(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self._fallback_locked = False
         self._fallback_reason = ""
+        self._match_frozen = False
         self._requested_mode = "2d"
         self.effective_mode = "2d"
         self.model = Pitch2DWidget()
@@ -3411,6 +3412,8 @@ class MatchPitchView(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if getattr(self, "_match_frozen", False):
+            return
         if getattr(self, "effective_mode", "2d") == "3d":
             try:
                 self.model.set_force_animate(True)
@@ -3423,11 +3426,26 @@ class MatchPitchView(QWidget):
             self._end_view_fade()
             self.pitch3d.stop()
             self.pitch3d._release_ss_fbo()
-            if getattr(self, "effective_mode", "2d") == "3d":
-                self.model.set_force_animate(False)
+            self.model.set_force_animate(False)
+            if getattr(self, "effective_mode", "2d") != "3d":
+                try: self.model._timer.stop()
+                except Exception: pass
         except Exception:
             pass
         super().hideEvent(event)
+
+    def pause_for_match_end(self):
+        """Fige terrain 2D + vue 3D après le coup de sifflet final : plus rien
+        ne doit tourner en fond derrière les écrans de fin de match."""
+        self._match_frozen = True
+        try: self.stop_replay_3d()
+        except Exception: pass
+        try: self.pitch3d.stop()
+        except Exception: pass
+        try: self.model.freeze_animation()
+        except Exception: pass
+        try: self.overlay3d.update()
+        except Exception: pass
 
     def __getattr__(self, name):
         model = self.__dict__.get("model")
@@ -3437,6 +3455,7 @@ class MatchPitchView(QWidget):
 
     # --- API simulation (délégation + invalidation du décor 3D) ---
     def reset_teams(self, home_name, away_name, home_color, away_color):
+        self._match_frozen = False
         self.model.reset_teams(home_name, away_name, home_color, away_color)
         self.pitch3d.invalidate_scene()
         if self.effective_mode == "3d":
@@ -3477,8 +3496,18 @@ class MatchPitchView(QWidget):
             pass
 
     def note_state(self, state, animate=True):
+        if isinstance(state, dict) and state.get("finished"):
+            try:
+                self.model.note_state(state, animate=False)
+            except Exception:
+                pass
+            self.pause_for_match_end()
+            return
+        if isinstance(state, dict) and not state.get("finished"):
+            self._match_frozen = False
         self.model.note_state(state, animate=animate)
-        if self.effective_mode == "3d" and not self.model._timer.isActive():
+        if (self.effective_mode == "3d" and not getattr(self, "_match_frozen", False)
+                and not self.model._timer.isActive()):
             self.model.set_force_animate(True)
 
     def note_event(self, side, kind, detail=""):
@@ -3610,8 +3639,9 @@ class MatchPitchView(QWidget):
             self._layout.setCurrentIndex(1)
             self.view3d_container.setVisible(True)
             self.overlay3d.raise_()
-            self.model.set_force_animate(True)
-            self.pitch3d.start()
+            if not getattr(self, "_match_frozen", False):
+                self.model.set_force_animate(True)
+                self.pitch3d.start()
             self.pitch3d.update()
             self.effective_mode = "3d"
             return self.effective_mode

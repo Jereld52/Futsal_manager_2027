@@ -949,7 +949,7 @@ class ModernRenderer:
             shot_now = self.camera.active_shot()
             if q < 2:
                 dof_strength = {"ballon": 0.55, "celebration": 0.50, "panoramique": 0.28,
-                                "but": 0.30}.get(shot_now, 0.0)
+                                "but": 0.30, "replay": 0.42}.get(shot_now, 0.0)
                 if q == 1:
                     dof_strength *= 0.75
         except Exception:

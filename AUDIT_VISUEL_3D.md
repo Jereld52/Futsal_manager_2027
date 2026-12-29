@@ -304,5 +304,9 @@ animé + flashs + LED défilante, staff de touche animé, réalisateur avec coup
 franche/anticipation et replay enrichi (actions/célébrations reconstituées).
 Performances mesurées : ~62–63 fps à 1280×720 en palier 0 avec HUD
 (~50,6 Mo GPU). Détails : `README.md` (section dédiée) et `ETAT.md`
-(Annexe KG). Restent optionnels pour plus tard : profondeur de champ, flou de
-mouvement, foule plus dense et assets externes sous licence compatible.
+(Annexe KG). Restent optionnels pour plus tard : flou de mouvement et assets
+externes sous licence compatible. Livrés ensuite : profondeur de champ, foule
+densifiée (~16 350 triangles), puis correctifs de test du 30/12/2026 (gel du
+terrain en fin de match, silhouettes affinées, attraction ballon/pied bornée,
+caméra `replay` qui suit le ballon ; `tests/test_match_fixes_end_players_ball_replay.py`,
+159 suites — Annexe KH).

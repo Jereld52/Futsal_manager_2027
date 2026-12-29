@@ -14179,3 +14179,84 @@ moins chères)
   ~62,5 fps, panoramique ~60,8 fps.
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
   `data/game_options.json` inchangé ; aucun `.exe` reconstruit.
+
+## Annexe KH - Correctifs de test : fin de match, joueurs, ballon, replay (30/12/2026)
+
+Retours utilisateur après test : le terrain 2D continuait d'animer en fond
+après la fin du match, certains joueurs paraissaient « gonflés », le ballon
+semblait loin des joueurs dans les actions et le replay de but manquait d'une
+caméra suivant le ballon.
+
+### 1) Gel du terrain en fin de match
+- `match_pitch2d.py` : nouvel état `_frozen` ; `freeze_animation()` et alias
+  `pause_for_match_end()` arrêtent le timer, coupent `_force_animate` et
+  remettent `_paused` à faux ; `note_state` détecte `state["finished"]` et
+  déclenche le gel (timer arrêté, `_force_animate = False`) ; `_step`, `_wake`,
+  `set_force_animate` et `showEvent` refusent tout réveil tant que le terrain
+  est gelé ; `hideEvent` coupe le timer si la vue est masquée sans
+  `_force_animate` ; `reset_teams` dégèle pour la rencontre suivante.
+- `match_pitch3d.py` : `MatchPitchView._match_frozen`,
+  `pause_for_match_end()` (arrêt replay 3D + `pitch3d.stop()` + gel du modèle
+  2D), `note_state` gèle sur `finished` et dégèle sinon ; `showEvent` et la
+  bascule 3D respectent le gel ; `hideEvent` arrête toujours le modèle 2D en
+  mode 2D.
+- `app.py` : dans `finish_match()`, juste après `s["finished"] = True`,
+  appel de `self.match_pitch.pause_for_match_end()` (encapsulé) avant les
+  écrans de fin de match : plus rien ne tourne en fond.
+
+### 2) Silhouettes / proportions des joueurs
+- `match_render/humanoid.py` : `BONE_PIVOTS` des bras resserrés (±0,205 /
+  0,296 / 0,334 m), épaules à ±0,175 m, torse/ceinture affinés (largeurs
+  ~0,104–0,131 au lieu de 0,114–0,143 ; profondeurs ~0,149–0,208), tête et
+  cou légèrement réduits en largeur, bras/avant-bras/mains affinés, cuisses
+  et tibias −8 à −10 %, pieds plus fins ; GLB régénéré
+  (`assets/models/humanoid.glb`, 2 077 sommets, 3 316 triangles, 17 os).
+- `match_render/humanoid_anim.py` : `_morph_for` borné (épaules 0,965–0,98,
+  torse 0,965–1,009, membres 0,955–1,03 ; Pivot ×1,022/1,010/1,018,
+  Ailier ×0,975/0,980, Gardien ×1,010/1,010/1,012) — plus de joueurs
+  « gonflés » ; les porteurs non en action tournent légèrement le buste vers
+  le ballon (protection).
+
+### 3) Ballon collé au pied et fluidité
+- `match_render/ball_physics.py` : `BallVisual` expose `pull_x/pull_y` ;
+  `BallPhysics` calcule une attraction visuelle bornée (≤ 0,65 m) vers le
+  pied de l'acteur (passe/frappe en armement et accompagnement, réception,
+  duel) et vers le pied du porteur (avance prédictive réduite à 22–50 % près
+  du porteur, gardien le plus proche exclu de l'attraction), stockée dans
+  `_pull_x/_pull_y` avec lissage exponentiel (18 Hz en action, 26 Hz en
+  relâchement) et remise à zéro à la téléportation ; impulsion d'écrasement
+  (`kick_pulse`) déclenchée à la libération du verrou de frappe.
+- `match_render/humanoid_anim.py` : détection du porteur (équipe en
+  possession, < 1,35 m) et micro-rotation du buste vers le ballon.
+
+### 4) Replay de but : caméra qui suit le ballon
+- `match_render/camera.py` : `REPLAY_MODE = "replay"` (hors `EXTRA_CAMERAS`
+  et `TV_CAMERAS` pour ne pas casser les cycles/tests existants), alias
+  `ralenti`, libellé `REPLAY` ; nouvelle branche `_targets` : œil
+  `(fx*0.56, fy*0.32 − 10.6, 6.2)`, cible `(fx*0.84, fy*0.58 + 0.10, 1.08)`,
+  FOV 40, lissages (2,6 / 3,4 / 2,8) ; `_focus_point` suit le ballon avec
+  anticipation bornée.
+- `match_render/view.py` : `play_replay` bascule en mode `replay` pour tous
+  les clips (les buts ne passent plus en `celebration`).
+- `match_render/renderer.py` : DOF `replay` 0,42.
+- Captures de contrôle : gros plans joueur (silhouette athlétique, épaules
+  normales) et image de replay (`07_replay.png`) avec ballon et joueurs bien
+  cadrés ; sonde palier 0 cinéma + HUD 1280×720 : ~60 fps, ~5,2 ms CPU,
+  ~51,6 Mo GPU, `data/error.log` 0 o.
+
+### 5) Tests et livraison
+- Nouvelle suite `tests/test_match_fixes_end_players_ball_replay.py` ajoutée à
+  `tests/run_tests.py` (159 suites) : gel fin de match 2D/3D (timer arrêté,
+  gel persistant, bascule de vue, dégel sur nouveau match), proportions du
+  maillage + GLB + bornes de morphologies, attraction ballon porteur/armement
+  + impulsion, caméra replay qui suit et anticipe le ballon, vue native
+  (rendu, replay caméra `replay`, gel fin de match 3D + 2D, libération GPU).
+- Suites 3D voisines PASS : `test_modern_render_phase3.py` à `phase5.py`,
+  `test_visual_realism_lots.py`, `test_match_score_replay_fix.py` (mise à jour
+  de l'attendu replay but : `camera._camera_mode == "replay"`).
+- Documentation : `README.md` (section « Correctifs de test »),
+  `ARCHITECTURE_3D.md` (section 8), `AUDIT_VISUEL_3D.md`, présente annexe.
+- Sauvegarde préalable :
+  `code_backups/backup_20261230_002602_pre_fix_end_players_ball_replay`.
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
+  `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

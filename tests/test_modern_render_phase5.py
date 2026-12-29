@@ -291,7 +291,7 @@ if view.pitch3d.gl_ok:
     prev_cam = pd.camera._camera_mode
     assert view.play_replay_3d(clip_native) is True
     assert view.replay_active() is True and pd.replay_label() == "BUT !"
-    assert pd.camera._camera_mode == "celebration"
+    assert pd.camera._camera_mode == "replay"
     QTest.qWait(140); q.processEvents()
     assert view.replay_active() is True
     prog = pd.replay_progress()

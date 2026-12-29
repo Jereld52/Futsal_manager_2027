@@ -47,7 +47,8 @@ def integrate_bounce(height, vz, dt, g=GRAVITY):
 
 class BallVisual:
     __slots__ = ("x", "y", "z", "vx", "vy", "speed", "spin_axis", "spin_angle",
-                 "squash", "bounces", "trail", "offset_x", "offset_y", "bounce_h")
+                 "squash", "bounces", "trail", "offset_x", "offset_y", "bounce_h",
+                 "pull_x", "pull_y")
 
     def __init__(self):
         self.x = self.y = self.z = 0.0
@@ -59,6 +60,7 @@ class BallVisual:
         self.trail = []
         self.offset_x = self.offset_y = 0.0
         self.bounce_h = 0.0
+        self.pull_x = self.pull_y = 0.0
 
 
 class BallPhysics:
@@ -88,6 +90,8 @@ class BallPhysics:
         self._spin_axis = (0.0, 1.0, 0.0)
         self._bounces = 0
         self._last_kick_lock = False
+        self._pull_x = 0.0
+        self._pull_y = 0.0
 
     def update(self, frame):
         b = frame.ball
@@ -99,31 +103,74 @@ class BallPhysics:
         vx_src, vy_src = float(b.vx), float(b.vy)
         speed_src = math.hypot(vx_src, vy_src)
         # synchronisation contact pied-ballon : pendant l'armement d'une passe/
-        # frappe ou un contrôle, le ballon reste collé au pied (pas d'avance
-        # prédictive) ; au moment de la frappe, petit écrasement + poussière.
+        # frappe ou un contrôle, le ballon est ramené visuellement au pied
+        # (dans une limite bornée) ; au moment de la frappe, écrasement + poussière.
         kick_lock = False
         kick_pulse = False
+        anchor_dx = 0.0
+        anchor_dy = 0.0
+        anchor_strength = 0.0
+        carrier_tight = 0.0
         try:
+            poss = getattr(frame, "possession", None)
+            best_carrier = None
+            best_cd = 1e9
             for pl in (getattr(frame, "players", ()) or ()):
                 if not getattr(pl, "shown", True):
                     continue
                 act = str(getattr(pl, "action", "") or "")
+                px_ = float(getattr(pl, "x", 0.0) or 0.0)
+                py_ = float(getattr(pl, "y", 0.0) or 0.0)
+                distp = math.hypot(px_ - src_x, py_ - src_y)
+                fac_ = float(getattr(pl, "facing", 0.0) or 0.0)
                 if act in ("pass", "shot", "receive", "duel", "duel_opp"):
                     ph = float(getattr(pl, "action_phase", 0.0) or 0.0)
-                    distp = math.hypot(float(pl.x) - src_x, float(pl.y) - src_y)
-                    if distp < 2.2:
+                    if distp < 2.4:
                         if act in ("pass", "shot"):
                             if ph < 0.42:
                                 kick_lock = True
-                            elif self._last_kick_lock:
-                                kick_pulse = True
+                                if ph < 0.40:
+                                    anchor_dx = px_ + math.cos(fac_) * 0.30 - src_x
+                                    anchor_dy = py_ + math.sin(fac_) * 0.30 - src_y
+                                    anchor_strength = 1.0 if distp < 1.6 else 0.55
+                            else:
+                                if self._last_kick_lock:
+                                    kick_pulse = True
+                                if ph < 0.62 and distp < 1.6:
+                                    anchor_dx = px_ + math.cos(fac_) * 0.34 - src_x
+                                    anchor_dy = py_ + math.sin(fac_) * 0.34 - src_y
+                                    anchor_strength = max(anchor_strength, 0.30)
                         elif ph < 0.72:
                             kick_lock = True
+                            if ph < 0.65 and anchor_strength < 0.85:
+                                anchor_dx = px_ + math.cos(fac_) * 0.26 - src_x
+                                anchor_dy = py_ + math.sin(fac_) * 0.26 - src_y
+                                anchor_strength = 0.78
+                if poss in ("h", "a") and getattr(pl, "side", None) == poss:
+                    if distp < best_cd:
+                        best_cd = distp
+                        best_carrier = pl
+            if (poss in ("h", "a") and best_carrier is not None and best_cd < 1.45
+                    and not getattr(best_carrier, "gk", False)):
+                carrier_tight = 0.22 if best_cd < 0.85 else 0.50
+                if anchor_strength <= 0.0:
+                    fac_ = float(getattr(best_carrier, "facing", 0.0) or 0.0)
+                    anchor_dx = float(best_carrier.x) + math.cos(fac_) * 0.27 - src_x
+                    anchor_dy = float(best_carrier.y) + math.sin(fac_) * 0.27 - src_y
+                    anchor_strength = 0.40
         except Exception:
             pass
         if kick_pulse:
             self._squash_t = 0.18
         self._last_kick_lock = kick_lock
+        if anchor_strength > 0.0:
+            plen = math.hypot(anchor_dx, anchor_dy)
+            if plen > 0.65:
+                sc_ = 0.65 / plen
+                anchor_dx *= sc_
+                anchor_dy *= sc_
+        else:
+            anchor_dx = anchor_dy = 0.0
         teleport = False
         if self._last_src is not None:
             jump = math.hypot(src_x - self._last_src[0], src_y - self._last_src[1])
@@ -135,6 +182,7 @@ class BallPhysics:
         if teleport:
             self._svx, self._svy = vx_src, vy_src
             self._offset_x = self._offset_y = 0.0
+            self._pull_x = self._pull_y = 0.0
             self._bounce_h = 0.0
             self._bounce_vz = 0.0
             self._bounce_time = 0.0
@@ -182,6 +230,9 @@ class BallPhysics:
             if kick_lock:
                 target_ox *= 0.10
                 target_oy *= 0.10
+            elif carrier_tight > 0.0:
+                target_ox *= carrier_tight
+                target_oy *= carrier_tight
             # léger effet de courbe (force de Magnus) lié au changement de direction
             if dt > 1e-4 and s_speed > 3.0:
                 ax = (vx_src - self._last_vx) / dt
@@ -198,6 +249,10 @@ class BallPhysics:
             self._last_src_z = src_z
             if self._bounce_cooldown > 0.0:
                 self._bounce_cooldown = max(0.0, self._bounce_cooldown - dt)
+        if not teleport:
+            kpull = 1.0 - math.exp(-(18.0 if anchor_strength > 0.0 else 26.0) * dt) if dt > 0.0 else 0.0
+            self._pull_x += (anchor_dx * anchor_strength - self._pull_x) * kpull
+            self._pull_y += (anchor_dy * anchor_strength - self._pull_y) * kpull
 
         if self._squash_t < 1.0:
             self._squash_t = min(1.0, self._squash_t + dt / 0.14)
@@ -211,9 +266,9 @@ class BallPhysics:
             lx, ly, _lz = self.state.trail[-1]
             dx_total = src_x - lx
             dy_total = src_y - ly
-        # position visuelle = source + avance bornée + rebond visuel vertical
-        px = src_x + self._offset_x
-        py = src_y + self._offset_y
+        # position visuelle = source + avance bornée + attraction pied/porteur + rebond
+        px = src_x + self._offset_x + self._pull_x
+        py = src_y + self._offset_y + self._pull_y
         pz = src_z + self._bounce_h
         dist_xy = math.hypot(dx_total, dy_total)
         if 0.002 < dist_xy < 3.0 and dt > 1e-4:
@@ -239,6 +294,8 @@ class BallPhysics:
         st.offset_x = self._offset_x
         st.offset_y = self._offset_y
         st.bounce_h = self._bounce_h
+        st.pull_x = self._pull_x
+        st.pull_y = self._pull_y
         return st
 
     def deviation_from_source(self, frame):

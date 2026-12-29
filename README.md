@@ -1835,7 +1835,7 @@ désolidarisée de `match_state` et architecture modulaire) :
 - **Test dédié** : `tests/test_visual_realism_lots.py` (motifs, anatomie,
   regards/morphologies/célébrations/frustration, crossfade, recalage au sol,
   verrouillage ballon, staff de touche, replay enrichi, coupe franche, cache
-  d'extras, vue native) — **158 suites** au total.
+  d'extras, vue native) — **158 suites** au total à l'issue du lot.
 - **Profondeur de champ** : la cible HDR expose désormais sa profondeur en
   texture (`uDepth`, `uFocus`, `uNear/uFar`) ; le post-traitement applique un
   bokeh 7 taps sur les plans rapprochés (`BALLON` 0,55, `CÉLÉBRATION` 0,50,
@@ -1851,10 +1851,44 @@ désolidarisée de `match_state` et architecture modulaire) :
 - Approfondissements possibles ultérieurs : flou de mouvement, assets 3D
   externes sous licence compatible.
 
+## Correctifs de test — fin de match, joueurs, ballon et replay (30/12/2026)
+
+- **Fin de match figée** : `Pitch2DWidget` possède un état gelé
+  (`freeze_animation()` / `pause_for_match_end()`, `_frozen`) déclenché dès
+  que `note_state` reçoit `finished` et par `finish_match()`
+  (`self.match_pitch.pause_for_match_end()`) ; le timer d'animation 2D et le
+  timer 3D sont arrêtés, aucun réveil (`_wake`, `set_force_animate`,
+  `showEvent`, bascule 2D/3D) n'est possible tant qu'un nouveau match n'a pas
+  appelé `reset_teams()`. `MatchPitchView` expose la même façade
+  (`pause_for_match_end`, `_match_frozen`), et `hideEvent` 2D coupe aussi le
+  timer quand la vue est masquée : plus de match 2D qui tourne en fond
+  derrière les écrans de fin de match.
+- **Silhouettes retravaillées** : torse/épaules/bras/jambes affinés dans
+  `humanoid.py` (pivots des bras resserrés à ±0,205 m, épaules à 0,175 m,
+  ceinture/torse plus fins, membres −8 à −12 %), GLB régénéré (2 077 sommets,
+  3 316 triangles, 17 os) ; variations `_morph_for` contenues (0,95–1,05) et
+  rôles Pivot/Ailier/Gardien adoucis — fini l'effet « joueurs gonflés ».
+- **Ballon collé à l'action** : `BallPhysics` ajoute une attraction visuelle
+  bornée (≤ 0,65 m) vers le pied de l'acteur en armement/contrôle (passe,
+  frappe, réception, duel, `kick_pulse`) et vers le pied du porteur (avance
+  prédictive réduite près du porteur, gardiens exclus), lissée
+  exponentiellement et remise à zéro à la téléportation ; pose du porteur
+  légèrement tournée vers le ballon pour la protection.
+- **Replay de but suivi par caméra dédiée** : nouveau mode caméra `replay`
+  (`MatchCamera.REPLAY_MODE`, alias `ralenti`) qui suit le ballon avec
+  anticipation, cadrage cinéma large, DOF 0,42, utilisé par `play_replay`
+  (tous les ralentis 3D) ; l'incrustation garde « ● RALENTI ×0,5 ». Vérifié
+  par captures (ballon cadré et suivi de bout en bout).
+- **Test dédié** : `tests/test_match_fixes_end_players_ball_replay.py` — gel
+  fin de match (2D, 3D, bascule de vue, dégel nouveau match),
+  proportions/morphologies, attraction ballon porteur/armement, caméra replay
+  qui suit le ballon, vue native (rendu, replay, gel 3D/2D) — **159 suites**
+  au total.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (158 suites)
+python tests\run_tests.py            # suite complète (159 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
