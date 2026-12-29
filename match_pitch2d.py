@@ -183,6 +183,7 @@ class Pitch2DWidget(QWidget):
         self._names = ("DOMICILE", "EXTÉRIEUR")
         self._colors = {"h": QColor("#72dfbd"), "a": QColor("#ffbd73")}
         self._kits = {"h": None, "a": None}   # maillots dessinés sur les pions
+        self._kit_patterns = {"h": "", "a": ""}
         self._kit_scaled = {}
         self._seen = dict(hg=0, ag=0, passes_h=0, passes_a=0, shots_h=0,
                           shots_a=0, target_h=0, target_a=0, corners_h=0,
@@ -274,11 +275,13 @@ class Pitch2DWidget(QWidget):
                      "gk": False, "shown": True, "alpha": 1.0} for _ in range(5)]
         return {"h": mk(), "a": mk()}
 
-    def set_team_kits(self, home_pix=None, away_pix=None):
+    def set_team_kits(self, home_pix=None, away_pix=None, home_pattern=None, away_pattern=None):
         """Maillots (QPixmap) dessinés à la place des pions : couleurs ET motif
-        du club, comme sur les vignettes."""
+        du club, comme sur les vignettes. Les motifs (vertical/horizontal/
+        diagonal/checker/gradient) sont aussi transmis à la 3D."""
         self._kits = {"h": home_pix, "a": away_pix}
         self._kit_scaled = {}
+        self._kit_patterns = {"h": str(home_pattern or ""), "a": str(away_pattern or "")}
 
     def set_atmosphere(self, attendance=None, capacity=None, sponsors=None,
                        arena_name="", arena_colors=None, arena_level=None,

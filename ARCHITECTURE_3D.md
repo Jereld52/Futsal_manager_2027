@@ -136,5 +136,30 @@ Le moteur legacy (`Pitch3DView` dans `match_pitch3d.py`) est conservé intact
 - `tests/test_pitch3d.py`, `tests/test_match_3d_gate.py`,
   `tests/test_match_center_live.py` : non-régression de la façade
   `MatchPitchView`, du portail 3D, du replay 2D et du moteur legacy.
-- Suite complète : `python tests\run_tests.py` (157 suites), `RESULT : ALL OK`,
+- `tests/test_visual_realism_lots.py` : motifs de kit et motifs 3D, anatomie
+  (yeux/bouches/doigts/lacets), morphologies, regards/réactions/célébrations/
+  frustration, crossfade et recalage au sol, verrouillage pied-ballon, staff de
+  touche animé, replay enrichi, coupe franche du réalisateur, cache d'extras.
+- Suite complète : `python tests\run_tests.py` (158 suites), `RESULT : ALL OK`,
   `data/error.log` 0 octet.
+
+## 7. Perfectionnement visuel — Lots 1 à 3 (livrés)
+
+- **Shader PBR** : IBL analytique (plafond/tribunes/sol/bandes lumineuses) et
+  reflets Fresnel dans `env_light`, rugosités par matière, plis de tissu
+  procéduraux, motifs de kit (5 styles + écusson + bande short), numéros de
+  maillot par atlas de chiffres, morphologie `uMorph` (épaules/torse/membres),
+  public animé (marqueur `uv.x = 2`, `uTime`/`uCrowdExcite`), LED défilante.
+- **Scène** : occlusion de contact douce sous les personnages/ballon, flashs
+  de tribunes, ondulation de filet au but, LED 2048×128, ballon 1024×512,
+  ombre 1536/1024/512 avec frustum resserré (±24/±15 m).
+- **Anatomie/GLB** : 2 077 sommets / 3 316 triangles, visage (yeux, sourcils,
+  bouche, mâchoire), doigts, épaules adoucies, lacets.
+- **Animation** : crossfade d'actions + lissage d'orientation + inertie,
+  recalage automatique des pieds au sol (IK analytique), pas latéraux, course
+  arrière, frappe gauche/droite, variations par joueur, regards contextuels,
+  3 célébrations, frustration, staff de touche animé (8 personnages).
+- **Réalisateur/replay** : anticipation accrue, coupe franche en mode
+  réalisation, plan rapproché périodique, cadrage célébration élargi, replay
+  avec actions/célébrations/plongeon reconstitués. Performances : ~62–63 fps
+  en palier 0 à 1280×720 avec HUD (~50,6 Mo GPU).

@@ -3442,8 +3442,11 @@ class MatchPitchView(QWidget):
         if self.effective_mode == "3d":
             self.model.set_force_animate(True)
 
-    def set_team_kits(self, home_pix=None, away_pix=None):
-        self.model.set_team_kits(home_pix, away_pix)
+    def set_team_kits(self, home_pix=None, away_pix=None, home_pattern=None, away_pattern=None):
+        try:
+            self.model.set_team_kits(home_pix, away_pix, home_pattern, away_pattern)
+        except TypeError:
+            self.model.set_team_kits(home_pix, away_pix)
         self.pitch3d.invalidate_scene()
 
     def set_pace(self, interval_ms):

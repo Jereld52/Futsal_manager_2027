@@ -290,3 +290,19 @@ Moyenne, Élevée. **Gain visuel** : Moyen, Fort, Très fort.
 
 Aucune modification du moteur n'a été lancée : attendre la validation des
 lots et de leur ordre avant de commencer.
+
+---
+
+## Suivi de mise en œuvre (29/12/2026)
+
+Les lots 1 à 3 ont été validés (« lance tout ») puis livrés sans refonte :
+éclairage PBR/IBL, ombres resserrées, occlusion de contact, motifs de kit,
+numéros de maillot, plis, morphologies, visage/doigts/chaussures, regards et
+réactions, crossfades + recalage des pieds au sol, pas latéraux/recul,
+frappe gauche/droite, verrouillage ballon au pied, ondulation du filet, public
+animé + flashs + LED défilante, staff de touche animé, réalisateur avec coupe
+franche/anticipation et replay enrichi (actions/célébrations reconstituées).
+Performances mesurées : ~62–63 fps à 1280×720 en palier 0 avec HUD
+(~50,6 Mo GPU). Détails : `README.md` (section dédiée) et `ETAT.md`
+(Annexe KG). Restent optionnels pour plus tard : profondeur de champ, flou de
+mouvement, foule plus dense et assets externes sous licence compatible.

@@ -73,6 +73,10 @@ def build_replay_frame(base_frame, clip, rel, now=None):
     poses_b = b[4] if len(b) > 4 else poses_a
     players = []
     n_avail = min(len(poses_a), len(poses_b))
+    span_rel = max(0.25, float(clip.get("span") or 1.0))
+    prog = max(0.0, min(1.0, float(rel) / span_rel))
+    kind = str(clip.get("kind") or "")
+    is_goal = kind == "goal"
     for i, p in enumerate(base_frame.players):
         if i >= n_avail:
             players.append(dataclasses.replace(p, shown=False))
@@ -84,16 +88,45 @@ def build_replay_frame(base_frame, clip, rel, now=None):
         vx = ((bx2 - ax) / dt) * 40.0 if a is not b else 0.0
         vy = ((by2 - ay) / dt) * 20.0 if a is not b else 0.0
         speed = math.hypot(vx, vy)
+        wx_p = (ux - 0.5) * 40.0
+        wy_p = (uy - 0.5) * 20.0
         facing = math.atan2(vy, vx) if speed > 0.25 else float(p.facing)
         run_int = max(0.0, min(1.0, speed / 6.5))
         phase_cycle = float(rel) * (5.2 + min(4.2, speed * 1.15)) + i * 0.7
         stance = "run" if speed > 1.6 else ("walk" if speed > 0.35 else "idle")
+        # reconstitution des actions clés du ralenti à partir du mouvement :
+        # frappe/passe au moment où le ballon accélère près d'un joueur,
+        # plongeon du gardien, célébration en fin de but.
+        action = "idle"
+        action_phase = 0.0
+        dive_dir = 0.0
+        celebrating = False
+        dist_ball = math.hypot(wx - wx_p, wy - wy_p)
+        if kind == "goal" and prog > 0.78 and not p.gk and dist_ball < 9.0:
+            celebrating = True
+            action = "celebrate"
+            action_phase = min(1.0, (prog - 0.78) / 0.22)
+        elif p.gk and is_goal and 0.58 <= prog <= 0.80 and dist_ball < 5.5:
+            action = "dive"
+            action_phase = max(0.0, min(1.0, (prog - 0.58) / 0.22))
+            dive_dir = 1.0 if wy < p.y else -1.0
+        elif speed > 2.2 and dist_ball < 1.5:
+            if is_goal and 0.55 <= prog <= 0.78:
+                action = "shot"
+                action_phase = max(0.1, min(0.95, (prog - 0.50) / 0.28))
+            else:
+                action = "pass"
+                action_phase = max(0.1, min(0.9, 0.25 + 0.6 * abs(math.sin(rel * 3.1 + i))))
+        elif dist_ball < 1.2 and speed > 0.8:
+            action = "receive"
+            action_phase = 0.5
+            stance = "receive"
         players.append(dataclasses.replace(
             p, shown=bool(ashow or bshow),
-            x=(ux - 0.5) * 40.0, y=(uy - 0.5) * 20.0, vx=vx, vy=vy, speed=speed,
+            x=wx_p, y=wy_p, vx=vx, vy=vy, speed=speed,
             facing=facing, run_phase=phase_cycle, run_intensity=run_int,
-            turn_lean=0.0, action="idle", action_phase=0.0, dive_dir=0.0,
-            celebrating=False, stance=stance,
+            turn_lean=0.0, action=action, action_phase=action_phase, dive_dir=dive_dir,
+            celebrating=celebrating, stance=stance,
         ))
     refs = []
     for rf in base_frame.referees:

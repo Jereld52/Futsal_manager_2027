@@ -14092,3 +14092,80 @@ moins chères)
   `ARCHITECTURE_3D.md` (tests 157 suites), `ETAT.md` (présente annexe).
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
   `data/game_options.json` inchangé ; aucun `.exe` reconstruit.
+
+## Annexe KG - Perfectionnement visuel du moteur 3D, lots 1 à 3 (29/12/2026)
+
+### 1) AUDIT ET VALIDATION
+- Audit critique complet livré dans `AUDIT_VISUEL_3D.md` (captures natives
+  1280×720 + gros plans isolés dans
+  `C:\Users\jauvray\AppData\Local\Temp\opencode\audit_3d\`), 10 améliorations
+  priorisées puis validation utilisateur « lance tout » = lots 1 à 3.
+- Backup préalable : `code_backups/backup_20261229_230624_pre_visual_lots`.
+
+### 2) LOT 1 — ÉCLAIRAGE, TENUES, COMPORTEMENTS
+- **PBR/IBL** (`shaders.py`) : `env_radiance`/`env_light` (plafond lumineux,
+  tribunes, reflet du sol, bandes de néons, Fresnel/gloss) dans `MAIN_FRAG`,
+  `INSTANCED_FRAG`, `SKIN_FRAG` ; lumières rééquilibrées ; rugosités par
+  matière ; éclairage public/ombres : frustum ±24/±15 m, shadow map 1536 px
+  en palier 0, 1024 en palier 1, 512 en palier 2 ; post : saturation 1,07,
+  contraste 1,045.
+- **Tenues** (`frame.py`, `match_pitch2d.py`, `app.py`, `humanoid_anim.py`,
+  `renderer.py`, `assets.py`) : motifs de kit du club (`vertical`,
+  `horizontal`, `diagonal`, `checker`, `gradient`) transmis via
+  `set_team_kits(..., home_pattern, away_pattern)` puis `PlayerFrame.pattern`
+  (gardiens unis) ; shader jersey : motifs + écusson poitrine + numéro dos
+  (atlas `make_number_texture` 640×64, contraste automatique selon le
+  maillot) ; plis de tissu procéduraux discrets ; bande latérale de short ;
+  `uMorph` (épaules/torse/membres) ; `ModernRenderer._set_char_colors` +
+  `_set_char_extras` (cache par uniforme).
+- **Comportements** (`humanoid_anim.py`) : regard/tête vers le ballon
+  (yaw/pitch limités), réaction aux tirs/ballons rapides, posture de
+  disponibilité, frustration des adversaires au but encaissé, 3 variantes de
+  célébration, arbitres qui suivent le ballon et pointent l'action.
+
+### 3) LOT 2 — ANIMATIONS, CONTACT, BALLE
+- **Crossfade** d'actions (0,15–0,24 s), lissage d'orientation, inclinaison
+  d'accélération (inertie buste), **recalage automatique des pieds au sol**
+  (IK analytique par points de semelle, hors plongeon), course avec variations
+  par joueur, pas latéraux, course arrière, frappe jambe gauche/droite selon
+  le joueur (`reset_pose_cache()` pour les tests).
+- **Ballon** (`ball_physics.py`) : verrouillage au pied durant l'armement
+  (passe/frappe/contrôle, avance prédictive ×0,1), impulsion d'écrasement au
+  contact + anneau de poussière ; rebond/gravité/Magnus conservés.
+- **Filet** : anneaux d'ondulation sur le plan du filet au moment du but.
+
+### 4) LOT 3 — ANATOMIE, AMBIANCE, RÉALISATION
+- **Anatomie** (`humanoid.py`, GLB régénéré : 2 077 sommets, 3 316 triangles,
+  132 Ko) : yeux blancs + pupilles, sourcils, bouche, mâchoire/menton, ligne
+  de cheveux dégageant le front, épaules/manches adoucies, 4 doigts + pouce,
+  languette/lacets mat 10, nouvelles matières 10/11 dans le shader.
+- **Ambiance** : public animé par shader (`uv.x=2`, `uTime`/`uCrowdExcite`,
+  balancement + sauts au but), flashs d'appareils photo (FX), LED 2048×128
+  ajustée + défilement (UV ×2), ballon 1024×512, occlusion de contact douce
+  vectorisée (gabarit `_soft_disc_template`), **staff de touche animé** :
+  `build_sideline_draws` (3 remplaçants + coach par équipe = 8 personnages)
+  ajouté aux draws du renderer, réactions aux actions/buts.
+- **Réalisation/replay** : anticipation ballon/acteur accrue, **coupe franche**
+  en mode réalisation (snap caméra sur changement de plan), durées minimales
+  allongées (TV 2,6 s, ballon/but 1,7 s, bascule prioritaire 0,55 s), plan
+  rapproché périodique d'entrejeu (15 s), cadrage célébration élargi ;
+  `replay3d.build_replay_frame` reconstruit passes/frappes, plongeon gardien
+  et célébrations en fin de but.
+- **Performances** (sonde native, Intel UHD, 1280×720, palier 0 + HUD) :
+  ~62–63 fps, ~4,9–5,4 ms CPU, ~50,6 Mo GPU (optimisation IBL/soft discs
+  incluse après un pic initial à 52 fps).
+
+### 5) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_visual_realism_lots.py` (158 suites au total) :
+  motifs/patterns, anatomie/textures/marqueur public, regards/morphologies/
+  célébrations/frustration, crossfade + recalage sol, verrouillage ballon,
+  staff de touche + replay enrichi, coupe franche réalisateur, cache extras,
+  vue native (palettes/vert/GLB/libération GPU), `data/error.log` 0 octet.
+- Suites voisines PASS : `test_modern_render_phase3.py` à `phase6.py`,
+  `test_pitch3d.py`, `test_match_3d_gate.py`, `test_match_center_live.py`,
+  `test_match_score_replay_fix.py`, `test_ui_responsive_polish.py`.
+- Documentation : `README.md` (section « Perfectionnement visuel — Lots 1 à
+  3 », 158 suites), `ARCHITECTURE_3D.md` (section 7, tests 158 suites),
+  `AUDIT_VISUEL_3D.md`, `ETAT.md` (présente annexe).
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
+  `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

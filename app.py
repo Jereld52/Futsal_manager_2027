@@ -47719,9 +47719,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 # MAILLOTS 2D : les pions portent le maillot du club (couleurs + motif).
                 _hp=club_row["kit_pattern"] if "kit_pattern" in club_row.keys() else None
                 _ap=opp_club_row["kit_pattern"] if opp_club_row is not None and "kit_pattern" in opp_club_row.keys() else None
+                _home_pat=kit_pattern_for(1,"",_hp)
+                _away_pat=kit_pattern_for(int(opponent_club_id),opp_name,_ap)
                 self.match_pitch.set_team_kits(
-                    kit_pixmap(club_colors[0],club_colors[1],kit_pattern_for(1,"",_hp),72),
-                    kit_pixmap(opponent_colors[0],opponent_colors[1],kit_pattern_for(int(opponent_club_id),opp_name,_ap),72))
+                    kit_pixmap(club_colors[0],club_colors[1],_home_pat,72),
+                    kit_pixmap(opponent_colors[0],opponent_colors[1],_away_pat,72),
+                    _home_pat, _away_pat)
                 if hasattr(self.match_pitch, "set_atmosphere"):
                     self.match_pitch.set_atmosphere(
                         attendance=self._match_atmosphere.get("attendance"),

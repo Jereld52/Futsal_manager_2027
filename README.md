@@ -1770,10 +1770,80 @@ bouton de sauvegarde crée un point de reprise compacté.
   des clips et durées, courbe du voile de fondu, replay natif avec fondus —
   **157 suites** au total.
 
+## Perfectionnement visuel du moteur 3D — Lots 1 à 3 (29/12/2026)
+
+Suite à l'audit `AUDIT_VISUEL_3D.md`, les trois lots validés ont été livrés
+sans refonte du moteur (mêmes façade `MatchPitchView`, repli 2D, physique
+désolidarisée de `match_state` et architecture modulaire) :
+
+- **Éclairage et matière** : environnement de salle analytique (IBL sans
+  cubemap : plafond lumineux, tribunes, reflet du sol, bandes de néons),
+  reflets spéculaires Fresnel sur sol/LED/peau/tissus, atténuation physique
+  des lumières, rugosités retravaillées (tissu 0,72–0,78, peau 0,50, cheveux
+  0,66, cuir 0,36) ; shadow map resserrée (frustum ±24/±15 m, 1536 px en
+  cinéma, 1024 en équilibré, 512 en performance) ; occlusion de contact douce
+  vectorisée sous les joueurs, arbitres et ballon ; étalonnage saturation
+  1,07 / contraste 1,045.
+- **Tenues, numéros et morphologies** : motifs de kit du club transmis à la 3D
+  (vertical, horizontal, diagonal, damier, dégradé) appliqués en espace repos
+  dans le shader skinné, écusson poitrine, bande latérale de short, **numéros
+  de maillot** dans le dos via atlas de chiffres 0–9 avec contraste
+  automatique selon la couleur du maillot, plis de tissu procéduraux discrets,
+  brassard capitaine, variations morphologiques déterministes par joueur et
+  par rôle (épaules, profondeur de torse, membres) via `uMorph`, gardiens en
+  maillot uni.
+- **Anatomie** (`humanoid.py`, GLB régénéré : 2 077 sommets, 3 316 triangles) :
+  visage avec yeux blancs + pupilles, sourcils, bouche, nez, mâchoire/menton
+  avancés, ligne de cheveux dégageant le front, oreilles ; mains à quatre
+  doigts + pouce ; manches/épaules adoucies (fini l'effet épaulette) ;
+  languette/lacets clairs sur les chaussures.
+- **Comportements visuels** : regard et tête orientés vers le ballon (yaw et
+  pitch limités, cou + tête), réactions des joueurs proches sur tir/ballon
+  rapide, posture de disponibilité près du ballon, frustration des adversaires
+  après un but encaissé (buste penché, tête basse, mains sur les hanches),
+  trois variantes de célébration selon le joueur, arbitres qui suivent le
+  ballon et pointent l'action.
+- **Animations** : crossfades entre actions (0,15–0,24 s selon l'action),
+  lissage d'orientation, inclinaison du buste selon l'accélération
+  (départ/arrêt/changement de direction), **recalage automatique des pieds au
+  sol** (IK analytique par matrice de pied, hors plongeon), course avec
+  variations par joueur, pas latéraux et course arrière selon la vitesse
+  relative au corps, frappe jambe gauche ou droite selon le joueur, gardien
+  conservé.
+- **Interaction ballon** : verrouillage du ballon au pied pendant l'armement
+  d'une passe/frappe ou d'un contrôle (avance prédictive neutralisée), impulsion
+  d'écrasement + anneau de poussière au contact, rebond/gravité/traînée
+  existants ; ondulation du filet (anneaux) au moment du but.
+- **Ambiance de salle** : public animé par shader (balancement permanent,
+  excitation liée au jeu, sauts au but), flashs d'appareils photo dans les
+  tribunes, panneaux LED 2048×128 à texte ajusté et défilant, ballon 1024×512,
+  bancs vivants : **8 personnages de touche** skinnés (3 remplaçants + coach
+  par équipe) qui regardent le ballon et réagissent aux actions/buts
+  (`build_sideline_draws`, rendu par le renderer en plus des 12 acteurs).
+- **Réalisation TV** : anticipation du ballon renforcée (±3,8 m, mélange
+  ballon/acteur 58/42), **coupe franche** sur changement de plan en mode
+  `RÉALISATION TV` (snap cinématique au lieu d'un glissement), durées minimales
+  de plan allongées (TV 2,6 s, ballon/but 1,7 s), plan rapproché périodique
+  d'entrejeu (toutes les 15 s), cadrage de célébration élargi (fini les
+  joueurs coupés).
+- **Replay 3D** : reconstitution des actions dans le ralenti (passe/frappe au
+  contact du ballon, plongeon du gardien, célébrations en fin de but) au lieu
+  d'un simple cycle course/repos ; vitesse ×0,5 et fondus conservés.
+- **Performances mesurées** (Intel UHD, 1280×720, profil cinéma + HUD) :
+  ~62–63 fps en palier 0, ~4,9–5,4 ms CPU/image, ~50,6 Mo GPU ; toujours
+  ≥ 60 fps en usage normal.
+- **Test dédié** : `tests/test_visual_realism_lots.py` (motifs, anatomie,
+  regards/morphologies/célébrations/frustration, crossfade, recalage au sol,
+  verrouillage ballon, staff de touche, replay enrichi, coupe franche, cache
+  d'extras, vue native) — **158 suites** au total.
+- Approfondissements possibles ultérieurs : profondeur de champ, flou de
+  mouvement, foule encore plus dense/variée, modèles externes sous licence
+  compatible.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (157 suites)
+python tests\run_tests.py            # suite complète (158 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde

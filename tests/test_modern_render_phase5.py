@@ -118,7 +118,7 @@ assert d2.observe(syn_frame(celebrate_until=t0 + 3.0), t0 + 1.6) == "celebration
 d3 = TVDirector()
 t1 = 200.0
 assert d3.observe(syn_frame(action="duel"), t1) == "tv"
-assert d3.observe(syn_frame(action="duel"), t1 + 0.6) == "ballon"
+assert d3.observe(syn_frame(action="duel"), t1 + 0.75) == "ballon"
 assert d3.current_reason() == "duel"
 # plan d'ensemble périodique puis retour TV
 d4 = TVDirector()

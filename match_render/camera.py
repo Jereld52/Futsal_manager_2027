@@ -136,10 +136,11 @@ class MatchCamera:
                     focus = p
                     break
         if focus is not None:
-            fx = ball.x * 0.66 + focus.x * 0.34
-            fy = ball.y * 0.66 + focus.y * 0.34
-        fx += max(-2.8, min(2.8, ball.vx * 0.28))
-        fy += max(-1.4, min(1.4, ball.vy * 0.24))
+            fx = ball.x * 0.58 + focus.x * 0.42
+            fy = ball.y * 0.58 + focus.y * 0.42
+        # anticipation du ballon (avance sur la trajectoire, bornée)
+        fx += max(-3.8, min(3.8, ball.vx * 0.34))
+        fy += max(-1.8, min(1.8, ball.vy * 0.28))
         return fx, fy
 
     def _targets(self, frame, now, fx, fy):
@@ -190,9 +191,10 @@ class MatchCamera:
                     cx, cy = p.x, p.y
                     break
             side_sign = -1.0 if cx > 5 else 1.0
-            eye = (cx + side_sign * 4.2, cy - 5.0 + sway * 0.4, 2.5 + 0.2 * sway2)
-            center = (cx, cy, 1.15)
-            fov = 34.0
+            # cadrage un peu plus large : évite de couper les têtes/bras levés
+            eye = (cx + side_sign * 5.4, cy - 5.9 + sway * 0.4, 2.85 + 0.2 * sway2)
+            center = (cx, cy, 1.02)
+            fov = 37.5
             rates = (3.8, 5.0, 3.4)
         else:
             # inclut le mode tactique et le plan par défaut
@@ -205,15 +207,18 @@ class MatchCamera:
     def update(self, frame, now, aspect):
         aspect = max(0.2, float(aspect))
         self.aspect = aspect
+        prev_shot = self._shot_mode
         if self._camera_mode == self.DIRECTOR_MODE:
             self._shot_mode = self.director.observe(frame, now)
         else:
             self._shot_mode = self._camera_mode
+        hard_cut = (self._camera_mode == self.DIRECTOR_MODE
+                    and self._shot_mode != prev_shot)
         fx, fy = self._focus_point(frame, now)
         eye, center, fov, rates = self._targets(frame, now, fx, fy)
         dt = max(0.0005, min(0.08, now - float(self._cam_last or now)))
         self._cam_last = now
-        if self._cam_eye is None or self._cam_center is None or self._cam_fov is None:
+        if hard_cut or self._cam_eye is None or self._cam_center is None or self._cam_fov is None:
             self._cam_eye = eye.copy()
             self._cam_center = center.copy()
             self._cam_fov = fov
@@ -251,7 +256,7 @@ class MatchCamera:
         light_dir = normalize(np.array([0.32, -0.42, 0.85], dtype="f4"))
         eye = light_dir * 38.0
         view = look_at(eye, np.array([0.0, 0.0, 1.0], dtype="f4"), (0.0, 0.0, 1.0))
-        proj = _ortho(-27.0, 27.0, -20.0, 20.0, 1.0, 90.0)
+        proj = _ortho(-24.0, 24.0, -15.0, 15.0, 1.0, 80.0)
         return (proj @ view).astype("f4")
 
     def shadow_light_matrix(self):

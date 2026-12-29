@@ -87,6 +87,7 @@ class BallPhysics:
         self._spin_angle = 0.0
         self._spin_axis = (0.0, 1.0, 0.0)
         self._bounces = 0
+        self._last_kick_lock = False
 
     def update(self, frame):
         b = frame.ball
@@ -97,6 +98,32 @@ class BallPhysics:
         dt = 0.0 if self._last_now is None else max(0.0, min(0.05, now - self._last_now))
         vx_src, vy_src = float(b.vx), float(b.vy)
         speed_src = math.hypot(vx_src, vy_src)
+        # synchronisation contact pied-ballon : pendant l'armement d'une passe/
+        # frappe ou un contrôle, le ballon reste collé au pied (pas d'avance
+        # prédictive) ; au moment de la frappe, petit écrasement + poussière.
+        kick_lock = False
+        kick_pulse = False
+        try:
+            for pl in (getattr(frame, "players", ()) or ()):
+                if not getattr(pl, "shown", True):
+                    continue
+                act = str(getattr(pl, "action", "") or "")
+                if act in ("pass", "shot", "receive", "duel", "duel_opp"):
+                    ph = float(getattr(pl, "action_phase", 0.0) or 0.0)
+                    distp = math.hypot(float(pl.x) - src_x, float(pl.y) - src_y)
+                    if distp < 2.2:
+                        if act in ("pass", "shot"):
+                            if ph < 0.42:
+                                kick_lock = True
+                            elif self._last_kick_lock:
+                                kick_pulse = True
+                        elif ph < 0.72:
+                            kick_lock = True
+        except Exception:
+            pass
+        if kick_pulse:
+            self._squash_t = 0.18
+        self._last_kick_lock = kick_lock
         teleport = False
         if self._last_src is not None:
             jump = math.hypot(src_x - self._last_src[0], src_y - self._last_src[1])
@@ -152,6 +179,9 @@ class BallPhysics:
             lead = min(MAX_LEAD_TIME, MAX_LEAD_OFFSET / max(s_speed, 0.001)) * (blend * blend * (3 - 2 * blend))
             target_ox = max(-MAX_LEAD_OFFSET, min(MAX_LEAD_OFFSET, self._svx * lead))
             target_oy = max(-MAX_LEAD_OFFSET, min(MAX_LEAD_OFFSET, self._svy * lead))
+            if kick_lock:
+                target_ox *= 0.10
+                target_oy *= 0.10
             # léger effet de courbe (force de Magnus) lié au changement de direction
             if dt > 1e-4 and s_speed > 3.0:
                 ax = (vx_src - self._last_vx) / dt
@@ -161,7 +191,7 @@ class BallPhysics:
                 nx, ny = -self._svy / max(s_speed, 1e-3), self._svx / max(s_speed, 1e-3)
                 target_ox = max(-MAX_LEAD_OFFSET, min(MAX_LEAD_OFFSET, target_ox + nx * curve))
                 target_oy = max(-MAX_LEAD_OFFSET, min(MAX_LEAD_OFFSET, target_oy + ny * curve))
-            kf = max(0.0, min(1.0, dt * 18.0))
+            kf = max(0.0, min(1.0, dt * (34.0 if kick_lock else 18.0)))
             self._offset_x += (target_ox - self._offset_x) * kf
             self._offset_y += (target_oy - self._offset_y) * kf
             self._last_vx, self._last_vy = vx_src, vy_src

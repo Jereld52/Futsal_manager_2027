@@ -13,10 +13,10 @@ SHOTS = ("tv", "panoramique", "ballon", "but", "celebration")
 SHOT_PRIORITY = {"tv": 0, "panoramique": 1, "ballon": 2, "but": 3, "celebration": 4}
 
 MIN_DURATION = {
-    "tv": 2.1,
+    "tv": 2.6,
     "panoramique": 2.6,
-    "ballon": 1.5,
-    "but": 1.5,
+    "ballon": 1.7,
+    "but": 1.7,
     "celebration": 1.4,
 }
 
@@ -24,7 +24,8 @@ MAX_HISTORY = 64
 BEAUTY_SHOT_PERIOD = 21.0
 BEAUTY_SHOT_LENGTH = 2.8
 SHOT_MEMORY = 1.25
-HOLD_SWITCH_MIN = 0.45
+HOLD_SWITCH_MIN = 0.55
+CLOSE_SHOT_PERIOD = 15.0
 
 
 class TVDirector:
@@ -40,6 +41,7 @@ class TVDirector:
         self._shot_started = t0
         self._last_pano = t0 if now is not None else -1e9
         self._last_shot_at = -1e9
+        self._last_close = -1e9
         self._goal_seen = False
         self.cuts = 0
         self.history = []
@@ -97,6 +99,11 @@ class TVDirector:
             return "ballon", "duel", False
         if getattr(frame, "pass_fx", None) or getattr(frame, "receive_fx", None):
             return "ballon", "action", False
+        # plan rapproché de temps en temps quand le jeu est dans l'entrejeu
+        if (getattr(frame, "possession", None) in ("h", "a") and abs(bx) < 11.0
+                and (now - self._last_close) > CLOSE_SHOT_PERIOD
+                and (now - self._shot_started) > 4.0):
+            return "ballon", "close", False
         # plan d'ensemble périodique de la salle
         if self._shot == "panoramique" and (now - self._shot_started) < BEAUTY_SHOT_LENGTH:
             return "panoramique", "panoramique", False
@@ -132,6 +139,8 @@ class TVDirector:
         self._shot_started = now
         if target == "panoramique":
             self._last_pano = now
+        elif target == "ballon" and reason == "close":
+            self._last_close = now
         self.cuts += 1
         self.history.append((now, target, reason))
         if len(self.history) > MAX_HISTORY:

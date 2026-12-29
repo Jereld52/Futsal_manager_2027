@@ -101,6 +101,19 @@ def _sponsor_color(name, index=0):
     return _rgb(_SPONSOR_PALETTE[seed % len(_SPONSOR_PALETTE)], (1.0, 0.82, 0.4))
 
 
+_PATTERN_CODES = {"": 1, "vertical": 1, "horizontal": 2, "diagonal": 3,
+                  "checker": 4, "gradient": 5, "plain": 0}
+
+
+def _pattern_code(model, side):
+    try:
+        pats = getattr(model, "_kit_patterns", None) or {}
+        raw = str(pats.get(side, "") or "").strip().lower()
+        return int(_PATTERN_CODES.get(raw, 1))
+    except Exception:
+        return 1
+
+
 def _arena_fill(model):
     try:
         attendance = getattr(model, "_attendance", None)
@@ -146,6 +159,7 @@ class PlayerFrame:
     celebrating: bool
     captain: bool
     stance: str
+    pattern: int = 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,6 +365,7 @@ def build_match_frame(model, now=None):
     possession = getattr(model, "_possession", None)
     for side in ("h", "a"):
         primary, secondary, trim, shorts = palettes[side]
+        side_pattern = _pattern_code(model, side)
         team = teams.get(side) or []
         for idx, ent in enumerate(team):
             shown = bool(ent.get("shown", True))
@@ -436,6 +451,7 @@ def build_match_frame(model, now=None):
                 action=action, action_phase=action_phase, dive_dir=dive_dir,
                 celebrating=celebrating, captain=bool(not gk and idx == 1),
                 stance=_stance_for(ent, action, gk, speed),
+                pattern=0 if gk else side_pattern,
             ))
     # Referees (positions read-only, follow ball)
     x1 = max(-15.0, min(15.0, bx * 0.55))

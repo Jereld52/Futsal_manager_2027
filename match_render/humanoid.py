@@ -239,25 +239,41 @@ def build_procedural_mesh():
               [(0.056, 0.060), (0.054, 0.058), (0.057, 0.061)], 0,
               [W_CHEST_NECK, _w(("neck", 0.7), ("head", 0.3)), W_HEAD], around=12)
 
-    # ---- tête, visage, oreilles, cheveux
-    emit_tube([(0.006, 0, 1.532), (0.006, 0, 1.568), (0.008, 0, 1.604), (0.008, 0, 1.642),
+    # ---- tête, visage (mâchoire, yeux, sourcils, bouche), oreilles, cheveux
+    emit_tube([(0.004, 0, 1.530), (0.014, 0, 1.560), (0.014, 0, 1.598), (0.010, 0, 1.638),
                (0.008, 0, 1.680), (0.008, 0, 1.720), (0.006, 0, 1.755), (0.004, 0, 1.785),
                (0.002, 0, 1.803)],
-              [(0.048, 0.054), (0.076, 0.076), (0.095, 0.090), (0.104, 0.096),
-               (0.106, 0.098), (0.104, 0.096), (0.093, 0.086), (0.070, 0.065), (0.032, 0.030)],
+              [(0.046, 0.052), (0.078, 0.072), (0.095, 0.087), (0.105, 0.096),
+               (0.107, 0.098), (0.105, 0.096), (0.094, 0.086), (0.071, 0.065), (0.032, 0.030)],
               0, [W_HEAD] * 9, around=16, cap_start=True, cap_end=True)
+    # nez
     emit_tube([(0.098, 0, 1.660), (0.126, 0, 1.642), (0.124, 0, 1.622)],
               [(0.020, 0.022), (0.017, 0.018), (0.010, 0.011)], 0,
               [W_HEAD] * 3, around=8, cap_end=True)
+    # bouche (léger sourire) sur la surface du visage
+    emit_tube([(0.108, -0.028, 1.600), (0.114, 0.0, 1.593), (0.108, 0.028, 1.600)],
+              [(0.005, 0.007), (0.006, 0.008), (0.005, 0.007)], 11,
+              [W_HEAD] * 3, around=5, cap_start=True, cap_end=True)
     for sy in (-1.0, 1.0):
+        # oreilles
         emit_tube([(0.0, sy * 0.090, 1.664), (0.0, sy * 0.108, 1.665)],
                   [(0.023, 0.031), (0.018, 0.026)], 0, [W_HEAD, W_HEAD],
                   around=8, cap_start=True, cap_end=True)
-        emit_tube([(0.104, sy * 0.036, 1.671), (0.114, sy * 0.036, 1.671)],
-                  [(0.011, 0.014), (0.008, 0.010)], 1, [W_HEAD, W_HEAD],
-                  around=6, cap_end=True)
-    emit_tube([(0.0, 0, 1.712), (0.0, 0, 1.752), (0.0, 0, 1.788), (0.0, 0, 1.816)],
-              [(0.110, 0.102), (0.099, 0.092), (0.077, 0.071), (0.034, 0.032)], 1,
+        # globe oculaire (blanc) + pupille sombre, affleurants sur le visage
+        emit_tube([(0.102, sy * 0.036, 1.672), (0.119, sy * 0.036, 1.672)],
+                  [(0.011, 0.013), (0.007, 0.009)], 10, [W_HEAD, W_HEAD],
+                  around=7, cap_end=True)
+        emit_tube([(0.117, sy * 0.036, 1.671), (0.123, sy * 0.036, 1.671)],
+                  [(0.005, 0.006), (0.003, 0.0035)], 9, [W_HEAD, W_HEAD],
+                  around=5, cap_end=True)
+        # sourcil
+        emit_tube([(0.108, sy * 0.052, 1.700), (0.111, sy * 0.036, 1.707),
+                   (0.108, sy * 0.020, 1.701)],
+                  [(0.005, 0.0055), (0.006, 0.0062), (0.0045, 0.005)], 1,
+                  [W_HEAD] * 3, around=5, cap_start=True, cap_end=True)
+    # calotte + arc arrière (ligne de cheveux laissant le visage dégagé)
+    emit_tube([(0.0, 0, 1.718), (0.0, 0, 1.756), (0.0, 0, 1.790), (0.0, 0, 1.816)],
+              [(0.109, 0.102), (0.098, 0.092), (0.077, 0.071), (0.034, 0.032)], 1,
               [W_HEAD] * 4, around=16, cap_end=True)
     emit_tube([(0.004, 0, 1.596), (0.004, 0, 1.652), (0.004, 0, 1.706)],
               [(0.100, 0.094), (0.108, 0.101), (0.111, 0.103)], 1,
@@ -269,18 +285,19 @@ def build_procedural_mesh():
         W_UP = _w(("upperarm_" + tag, 1.0))
         W_FORE = _w(("forearm_" + tag, 1.0))
         W_HAND = _w(("hand_" + tag, 1.0))
-        sh = (0.0, side * 0.208, 1.438)
+        sh = (0.0, side * 0.196, 1.432)
         em = (0.0, side * 0.314, 1.165)
         wr = (0.0, side * 0.356, 0.938)
-        emit_tube([sh, (0.0, side * 0.240, 1.405), (0.0, side * 0.262, 1.345)],
-                  [(0.060, 0.062), (0.070, 0.070), (0.066, 0.066)], 2,
+        # manche moins « épaulette » : transition douce avec le torse
+        emit_tube([sh, (0.0, side * 0.230, 1.398), (0.0, side * 0.256, 1.342)],
+                  [(0.054, 0.056), (0.062, 0.062), (0.061, 0.061)], 2,
                   [_w(("chest", 0.45), ("upperarm_" + tag, 0.55)),
                    _w(("chest", 0.20), ("upperarm_" + tag, 0.80)), W_UP], around=12)
-        emit_tube([(0.0, side * 0.261, 1.350), (0.0, side * 0.267, 1.326)],
-                  [(0.068, 0.068), (0.065, 0.065)], 6,
+        emit_tube([(0.0, side * 0.255, 1.347), (0.0, side * 0.261, 1.324)],
+                  [(0.063, 0.063), (0.061, 0.061)], 6,
                   [W_UP, _w(("forearm_" + tag, 0.2), ("upperarm_" + tag, 0.8))], around=12)
-        emit_tube([(0.0, side * 0.267, 1.326), (0.0, side * 0.290, 1.245), em],
-                  [(0.060, 0.060), (0.055, 0.056), (0.049, 0.050)], 0,
+        emit_tube([(0.0, side * 0.261, 1.324), (0.0, side * 0.288, 1.245), em],
+                  [(0.058, 0.058), (0.055, 0.056), (0.049, 0.050)], 0,
                   [W_UP, W_UP, _w(("upperarm_" + tag, 0.8), ("forearm_" + tag, 0.2))], around=12)
         if side > 0:
             # brassard de capitaine (matière 8) sur le biceps gauche
@@ -299,6 +316,15 @@ def build_procedural_mesh():
         emit_tube([(0.028, side * 0.350, 0.886), (0.056, side * 0.360, 0.858)],
                   [(0.016, 0.018), (0.012, 0.013)], 7, [W_HAND, W_HAND],
                   around=6, cap_end=True)
+        # quatre doigts (main anatomique, gants de gardien inclus)
+        for fox, flen in ((-0.030, 0.052), (-0.010, 0.062), (0.010, 0.058), (0.029, 0.048)):
+            bx = fox
+            by = side * 0.369
+            bz = 0.800
+            emit_tube([(bx, by, bz), (bx * 1.05, by + side * 0.004, bz - 0.018),
+                       (bx * 1.12, by + side * 0.010, bz - flen)],
+                      [(0.0105, 0.0115), (0.0100, 0.0110), (0.0075, 0.0080)], 7,
+                      [W_HAND] * 3, around=6, cap_end=True)
 
     # ---- jambes, chaussettes, chaussures
     for side in (1.0, -1.0):
@@ -343,6 +369,11 @@ def build_procedural_mesh():
                   [(0.036, 0.010), (0.047, 0.011), (0.051, 0.011), (0.049, 0.010),
                    (0.040, 0.009), (0.019, 0.006)], 9, [W_FOOT] * 6, around=10,
                   ref_axis=(0.0, 1.0, 0.0), cap_start=True, cap_end=True)
+        # languette / lacets clairs sur le dessus de la chaussure
+        emit_tube([(0.008, yf, 0.092), (0.058, yf, 0.084), (0.112, yf, 0.072)],
+                  [(0.019, 0.009), (0.024, 0.009), (0.016, 0.007)], 10,
+                  [W_FOOT] * 3, around=6, ref_axis=(0.0, 1.0, 0.0),
+                  cap_start=True, cap_end=True)
 
     positions = np.asarray(verts_p, dtype="f4")
     # re-normalisation des normales (moyenne éventuelle non nécessaire ici)

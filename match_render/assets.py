@@ -8,7 +8,8 @@ import math
 import random
 import numpy as np
 from PySide6.QtCore import Qt, QPointF, QRectF
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QBrush, QLinearGradient, QFont, QPolygonF
+from PySide6.QtGui import (QColor, QImage, QPainter, QPen, QBrush, QLinearGradient,
+                           QFont, QFontMetrics, QPolygonF)
 
 MESH_FMT = "3f 3f 3f 2f"  # pos3 normal3 color3 uv2
 FX_FMT = "3f 3f 4f"      # pos3 normal3 rgba4 (non éclairé)
@@ -460,6 +461,8 @@ def build_arena_meshes(arena):
     static = MeshBuilder(); crowd = MeshBuilder(); net = MeshBuilder(); led = MeshBuilder()
     _build_static_mesh(arena, static, crowd, net, led)
     static_arr = static.build(); crowd_arr = crowd.build()
+    if len(crowd_arr):
+        crowd_arr[:, 9] = 2.0  # marqueur shader : public animable (balancement/sauts)
     net_arr = net.build(); led_arr = led.build(); beams_arr = _build_beam_mesh(arena)
     return {
         "floor": _floor_mesh(),
@@ -574,7 +577,7 @@ def make_floor_textures(arena, width=2048, height=1024):
     rgb = np.clip(rgb + noise, 0, 255).astype(np.uint8)
     rgba[..., :3] = rgb
     # roughness map : reflets doux et joints légèrement plus rugueux
-    rough = np.full((h, w), 0.34, dtype="f4")
+    rough = np.full((h, w), 0.30, dtype="f4")
     yy = np.linspace(0, 1, h, dtype="f4")[:, None]
     xx = np.linspace(0, 1, w, dtype="f4")[None, :]
     rough += 0.025 * np.sin(xx * 2 * np.pi * 20.0) ** 2
@@ -606,25 +609,50 @@ def make_led_texture(arena, width=1024, height=64):
     p.fillRect(0, 0, w, h, grad)
     names = list(arena.sponsors) if arena.sponsors else [arena.club or arena.h_name or "FUTSAL MANAGER 2027"]
     palette = [(255, 209, 102), (102, 200, 255), (255, 140, 120), (143, 224, 176), (200, 182, 255), (246, 242, 230)]
-    font = QFont("Segoe UI", int(h * 0.50), QFont.Black)
-    p.setFont(font)
-    slots = max(4, len(names) * 2)
+    base_px = int(h * 0.46)
+    slots = max(6, len(names) * 2)
     seg_w = w / float(slots)
     for i in range(slots):
-        name = names[i % len(names)]
+        name = str(names[i % len(names)]).upper()[:18]
         rgb = palette[(i + hash(name)) % len(palette)]
         col = QColor(*rgb)
-        x0 = int(i * seg_w + 8); x1 = int((i + 1) * seg_w - 8)
+        x0 = int(i * seg_w + 10); x1 = int((i + 1) * seg_w - 10)
         p.setPen(QPen(QColor(col.red(), col.green(), col.blue(), 120), 1))
         p.setBrush(QColor(col.red(), col.green(), col.blue(), 24))
         p.drawRoundedRect(QRectF(x0, 5, max(1, x1 - x0), h - 10), 6, 6)
+        # police ajustée pour tenir dans chaque cellule (pas de texte tronqué/chevauché)
+        px = base_px
+        fnt = QFont("Segoe UI", px, QFont.Black)
+        while px > 10:
+            fm = QFontMetrics(fnt)
+            if fm.horizontalAdvance(name) <= max(8, x1 - x0 - 8):
+                break
+            px -= 2
+            fnt = QFont("Segoe UI", px, QFont.Black)
+        p.setFont(fnt)
         p.setPen(col)
-        p.drawText(QRectF(x0, 0, max(1, x1 - x0), h), Qt.AlignCenter, str(name).upper()[:18])
+        p.drawText(QRectF(x0, 0, max(1, x1 - x0), h), Qt.AlignCenter, name)
     p.end()
     return _qimage_to_rgba(img).tobytes(), (w, h)
 
 
-def make_ball_texture(width=512, height=256):
+def make_number_texture(width=640, height=64):
+    """Atlas 0-9 (10 cellules) pour les numéros de maillot dans le shader."""
+    w, h = int(width), int(height)
+    img = QImage(w, h, QImage.Format_RGBA8888)
+    img.fill(QColor(0, 0, 0, 0))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setFont(QFont("Segoe UI", int(h * 0.68), QFont.Black))
+    p.setPen(QColor(255, 255, 255))
+    cell = w / 10.0
+    for d in range(10):
+        p.drawText(QRectF(d * cell, 0, cell, h), Qt.AlignCenter, str(d))
+    p.end()
+    return _qimage_to_rgba(img).tobytes(), (w, h)
+
+
+def make_ball_texture(width=1024, height=512):
     w, h = int(width), int(height)
     img = QImage(w, h, QImage.Format_RGBA8888)
     img.fill(QColor(246, 249, 252))
