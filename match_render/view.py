@@ -10,6 +10,7 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from .camera import MatchCamera
 from .frame import build_match_frame
+from .replay3d import build_replay_frame, replay_duration
 
 MAX_PIXELS = 4_000_000
 
@@ -21,6 +22,7 @@ class ModernPitch3DView(QOpenGLWidget):
     frame_tick = Signal()
     camera_changed = Signal(str)
     quality_changed = Signal(int)
+    replay_changed = Signal(bool)
 
     CAMERAS = MatchCamera.CAMERAS
     EXTRA_CAMERAS = MatchCamera.EXTRA_CAMERAS
@@ -65,6 +67,8 @@ class ModernPitch3DView(QOpenGLWidget):
         self._timer.timeout.connect(self._on_frame)
         self._frame_serial = 0
         self._quality_level = 0
+        self._quality_profile = "auto"
+        self._quality_lock = None
         self._perf_ema = 0.0
         self._perf_slow = 0
         self._perf_fast = 0
@@ -79,6 +83,12 @@ class ModernPitch3DView(QOpenGLWidget):
         self._last_error = ""
         self._last_paint_mono = 0.0
         self._cpu_ema = 0.0
+        self._replay_clip = None
+        self._replay_base = None
+        self._replay_started = 0.0
+        self._replay_duration = 0.0
+        self._replay_prev_mode = None
+        self._replay_active = False
         # état de compatibilité avec l'overlay / les tests
         self._eye = self.camera._eye
         self._cam_eye = None
@@ -158,6 +168,10 @@ class ModernPitch3DView(QOpenGLWidget):
     def hideEvent(self, event):
         self.stop()
         try:
+            self.stop_replay()
+        except Exception:
+            pass
+        try:
             self._release_ss_fbo()
         except Exception:
             pass
@@ -165,6 +179,10 @@ class ModernPitch3DView(QOpenGLWidget):
 
     def closeEvent(self, event):
         self.stop()
+        try:
+            self.stop_replay()
+        except Exception:
+            pass
         try:
             self.release_gpu_resources(full=True)
         except Exception:
@@ -222,8 +240,15 @@ class ModernPitch3DView(QOpenGLWidget):
                 "gpu_peak_bytes": int(getattr(self, "_gpu_peak_bytes", 0) or 0),
                 "ss_size": getattr(self, "_last_ss_size", None),
                 "camera": self.camera._camera_mode,
+                "active_shot": self.camera.active_shot(),
+                "profile": self._quality_profile,
+                "quality_locked": self._quality_lock is not None,
                 "renderer": "moderngl",
             }
+            if self._renderer is not None:
+                post = getattr(self._renderer, "_last_post", None)
+                if isinstance(post, dict):
+                    report["post_fx"] = dict(post)
             if self._renderer is not None:
                 report["scene_builds"] = int(getattr(self._renderer, "_scene_builds", 0))
                 report["scene_build_ms"] = round(float(getattr(self._renderer, "_build_ms", 0.0)), 2)
@@ -242,6 +267,49 @@ class ModernPitch3DView(QOpenGLWidget):
 
     def quality_level(self):
         return int(getattr(self, "_quality_level", 0) or 0)
+
+    def quality_profile(self):
+        return str(getattr(self, "_quality_profile", "auto") or "auto")
+
+    def set_quality_profile(self, name):
+        """Profil graphique : auto (adaptatif), cinema/qualite (palier 0),
+        equilibre (palier 1), performance (palier 2)."""
+        key = str(name or "auto").strip().lower()
+        aliases = {
+            "auto": ("auto", "automatique"),
+            "cinema": ("cinema", "cinéma", "high", "qualite", "qualité", "max", "ultra"),
+            "balanced": ("balanced", "equilibre", "équilibre", "équilibré", "medium"),
+            "performance": ("performance", "perf", "faible", "low", "rapide"),
+        }
+        chosen = "auto"
+        for canon, names in aliases.items():
+            if key in names:
+                chosen = canon
+                break
+        lock = {"auto": None, "cinema": 0, "balanced": 1, "performance": 2}[chosen]
+        previous = int(getattr(self, "_quality_level", 0) or 0)
+        self._quality_profile = chosen
+        self._quality_lock = lock
+        self._perf_slow = 0
+        self._perf_fast = 0
+        if lock is not None:
+            self._quality_level = int(lock)
+        if self._quality_level == 0:
+            self._detail = 1.0; self._perf_scale = 1.0
+        elif self._quality_level == 1:
+            self._detail = 0.80; self._perf_scale = 0.82
+        else:
+            self._detail = 0.62; self._perf_scale = 0.62
+        if int(self._quality_level) != previous:
+            try:
+                self.quality_changed.emit(int(self._quality_level))
+            except Exception:
+                pass
+        try:
+            self.update()
+        except Exception:
+            pass
+        return chosen
 
     def perf_ms(self):
         return float(getattr(self, "_perf_ema", 0.0) or 0.0)
@@ -271,7 +339,10 @@ class ModernPitch3DView(QOpenGLWidget):
             self._perf_slow = 0
             self._perf_fast = 0
         level = int(getattr(self, "_quality_level", 0) or 0)
-        if self._perf_slow >= 30 and level < 2:
+        lock = getattr(self, "_quality_lock", None)
+        if lock is not None:
+            level = int(lock)
+        elif self._perf_slow >= 30 and level < 2:
             level = min(2, level + 1)
             self._perf_slow = 0
         elif self._perf_fast >= 240 and level > 0:
@@ -305,7 +376,18 @@ class ModernPitch3DView(QOpenGLWidget):
     def camera_label(self):
         return self.camera.camera_label()
 
+    def _cancel_replay_keep_camera(self):
+        if self._replay_active:
+            self._replay_active = False
+            self._replay_clip = None
+            self._replay_base = None
+            try:
+                self.replay_changed.emit(False)
+            except Exception:
+                pass
+
     def set_camera_mode(self, mode):
+        self._cancel_replay_keep_camera()
         label, changed = self.camera.set_camera_mode(mode)
         self._camera_mode = self.camera._camera_mode
         if changed:
@@ -320,6 +402,7 @@ class ModernPitch3DView(QOpenGLWidget):
         return label
 
     def cycle_camera(self):
+        self._cancel_replay_keep_camera()
         label, changed = self.camera.cycle_camera(extended=False)
         self._camera_mode = self.camera._camera_mode
         if changed:
@@ -333,11 +416,103 @@ class ModernPitch3DView(QOpenGLWidget):
             pass
         return label
 
+    def cycle_tv_camera(self):
+        self._cancel_replay_keep_camera()
+        label, changed = self.camera.cycle_tv_camera()
+        self._camera_mode = self.camera._camera_mode
+        if changed:
+            try:
+                self.camera_changed.emit(label)
+            except Exception:
+                pass
+        try:
+            self.update()
+        except Exception:
+            pass
+        return label
+
+    def active_shot(self):
+        return self.camera.active_shot()
+
+    def is_director_mode(self):
+        return self.camera.is_director_mode()
+
+    def director_report(self):
+        return self.camera.director_report(self._render_now or time.monotonic())
+
     def camera_is_transitioning(self, now=None):
         return self.camera.camera_is_transitioning(now)
 
     def project(self, x, y, z):
         return self.camera.project(x, y, z, self.width(), self.height())
+
+    # ------------------------------------------------------------------ replay 3D ralenti
+    def play_replay(self, clip, now=None):
+        """Rejoue un clip visuel (capture_replay) en ralenti dans la scène 3D."""
+        if not clip or not self.gl_ok or self._renderer is None:
+            return False
+        frames = clip.get("frames") or []
+        if len(frames) < 2:
+            return False
+        now = time.monotonic() if now is None else float(now)
+        try:
+            self._replay_base = build_match_frame(self.model, now)
+        except Exception:
+            return False
+        self._replay_clip = clip
+        self._replay_started = now
+        self._replay_duration = replay_duration(clip)
+        self._replay_prev_mode = self.camera._camera_mode
+        mode = "celebration" if str(clip.get("kind") or "") == "goal" else "ballon"
+        self._replay_active = True
+        try:
+            self.camera.set_camera_mode(mode, now)
+        except Exception:
+            pass
+        self._camera_mode = self.camera._camera_mode
+        try:
+            self.replay_changed.emit(True)
+        except Exception:
+            pass
+        try:
+            self.update()
+        except Exception:
+            pass
+        return True
+
+    def stop_replay(self):
+        if not self._replay_active:
+            return
+        self._replay_active = False
+        self._replay_clip = None
+        self._replay_base = None
+        prev = self._replay_prev_mode or "tactique"
+        self._replay_prev_mode = None
+        try:
+            self.camera.set_camera_mode(prev, time.monotonic())
+        except Exception:
+            pass
+        self._camera_mode = self.camera._camera_mode
+        try:
+            self.replay_changed.emit(False)
+        except Exception:
+            pass
+        try:
+            self.update()
+        except Exception:
+            pass
+
+    def replay_active(self):
+        return bool(self._replay_active)
+
+    def replay_label(self):
+        clip = self._replay_clip or {}
+        return str(clip.get("label") or "TEMPS FORT")
+
+    def replay_progress(self):
+        if not self._replay_active or self._replay_duration <= 0.0:
+            return None
+        return max(0.0, min(1.0, (time.monotonic() - self._replay_started) / self._replay_duration))
 
     def entity_world_pos(self, ent):
         now = float(getattr(self, "_render_now", 0.0) or time.monotonic())
@@ -367,7 +542,17 @@ class ModernPitch3DView(QOpenGLWidget):
                 interval_ms = (now - self._last_paint_mono) * 1000.0
             self._last_paint_mono = now
             self._render_now = now
-            frame = build_match_frame(self.model, now)
+            frame = None
+            if self._replay_active and self._replay_clip is not None and self._replay_base is not None:
+                speed = max(0.1, float(self._replay_clip.get("speed") or 0.55))
+                rel = (now - self._replay_started) * speed
+                span = float(self._replay_clip.get("span") or 1.0)
+                if rel >= span:
+                    self.stop_replay()
+                else:
+                    frame = build_replay_frame(self._replay_base, self._replay_clip, rel, now)
+            if frame is None:
+                frame = build_match_frame(self.model, now)
             dpr = float(self.devicePixelRatioF() or 1.0)
             builds_before = int(getattr(self._renderer, "_scene_builds", 0) or 0)
             self._renderer.render(

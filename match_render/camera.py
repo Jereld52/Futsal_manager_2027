@@ -5,6 +5,7 @@ import time
 import numpy as np
 
 from .math3d import look_at, perspective, normalize
+from .director import TVDirector
 
 FLASH_MS = 2200
 
@@ -12,10 +13,13 @@ FLASH_MS = 2200
 class MatchCamera:
     CAMERAS = ("tactique", "tv", "but")
     EXTRA_CAMERAS = ("panoramique", "ballon", "celebration")
+    DIRECTOR_MODE = "realisation"
     ALL_CAMERAS = CAMERAS + EXTRA_CAMERAS
+    TV_CAMERAS = ("tactique", "tv", "but", DIRECTOR_MODE)
     CAMERA_LABELS = {
         "tactique": "TACTIQUE", "tv": "TV", "but": "DERRIÈRE LE BUT",
         "panoramique": "PANORAMIQUE", "ballon": "BALLON", "celebration": "CÉLÉBRATION",
+        "realisation": "RÉALISATION TV",
     }
     CAMERA_ALIASES = {
         "bord": "tv", "bord de salle": "tv", "bord_de_salle": "tv",
@@ -24,11 +28,17 @@ class MatchCamera:
         "panorama": "panoramique", "pan": "panoramique",
         "close": "ballon", "ball": "ballon", "ballon": "ballon",
         "celebrate": "celebration", "célébration": "celebration", "celebration": "celebration",
+        "réalisation": "realisation", "realisation tv": "realisation", "tv réalisation": "realisation",
+        "auto": "realisation", "director": "realisation", "directeur": "realisation",
+        "realisateur": "realisation", "réalisateur": "realisation",
+        "realisateur tv": "realisation", "réalisateur tv": "realisation",
     }
     CAMERA_TRANSITION_S = 0.85
 
     def __init__(self):
         self._camera_mode = "tactique"
+        self._shot_mode = "tactique"
+        self.director = TVDirector()
         self._cam_eye = None
         self._cam_center = None
         self._cam_fov = None
@@ -44,23 +54,53 @@ class MatchCamera:
     def normalize_mode(self, mode):
         m = str(mode or "tactique").strip().lower()
         m = self.CAMERA_ALIASES.get(m, m)
-        return m if m in self.ALL_CAMERAS else "tactique"
+        if m == self.DIRECTOR_MODE or m in self.ALL_CAMERAS:
+            return m
+        return "tactique"
 
     def camera_label(self):
         return self.CAMERA_LABELS.get(self._camera_mode, "TACTIQUE")
 
+    def active_shot(self):
+        """Plan réellement utilisé (en mode réalisation, plan du réalisateur)."""
+        return self._shot_mode if self._camera_mode == self.DIRECTOR_MODE else self._camera_mode
+
+    def is_director_mode(self):
+        return self._camera_mode == self.DIRECTOR_MODE
+
+    def director_report(self, now=None):
+        snap = self.director.snapshot(now)
+        snap["camera_mode"] = self._camera_mode
+        snap["active_shot"] = self.active_shot()
+        return snap
+
     def set_camera_mode(self, mode, now=None):
         mode = self.normalize_mode(mode)
         changed = mode != self._camera_mode
+        now = time.monotonic() if now is None else float(now)
         self._camera_mode = mode
+        if mode == self.DIRECTOR_MODE:
+            if changed:
+                self.director.reset(now)
+            self._shot_mode = self.director.current_shot()
+        else:
+            self._shot_mode = mode
         if changed:
-            now = time.monotonic() if now is None else float(now)
             self._cam_transition_until = now + float(self.CAMERA_TRANSITION_S)
             self._cam_transitions += 1
         return self.camera_label(), changed
 
     def cycle_camera(self, extended=False, now=None):
         seq = self.ALL_CAMERAS if extended else self.CAMERAS
+        try:
+            idx = seq.index(self._camera_mode)
+        except ValueError:
+            idx = len(seq) - 1
+        return self.set_camera_mode(seq[(idx + 1) % len(seq)], now)
+
+    def cycle_tv_camera(self, now=None):
+        """Cycle utilisateur : TACTIQUE → TV → DERRIÈRE LE BUT → RÉALISATION TV."""
+        seq = self.TV_CAMERAS
         try:
             idx = seq.index(self._camera_mode)
         except ValueError:
@@ -118,7 +158,7 @@ class MatchCamera:
                 decay = 1.0 - age / 0.65
                 shake_x = math.sin(age * 54.0) * 0.075 * decay
                 shake_y = math.cos(age * 47.0) * 0.055 * decay
-        mode = self._camera_mode
+        mode = self._shot_mode
         if mode == "tv":
             eye = (fx * 0.56 + sway + shake_x, -20.9 - fy * 0.07, 11.9 - 1.0 * tension + sway2 * 0.4)
             center = (fx * 0.50 + shake_x * 0.3, fy * 0.32 + 0.8 + shake_y, 1.35)
@@ -153,6 +193,7 @@ class MatchCamera:
             fov = 34.0
             rates = (3.8, 5.0, 3.4)
         else:
+            # inclut le mode tactique et le plan par défaut
             eye = (fx * 0.18 + sway + shake_x, -29.0 + fy * 0.07, 25.2 - 1.5 * tension + sway2 * 0.5)
             center = (fx * 0.15 + shake_x * 0.2, fy * 0.18 + 0.6 + shake_y, 2.3)
             fov = 44.0 - 3.5 * tension
@@ -162,6 +203,10 @@ class MatchCamera:
     def update(self, frame, now, aspect):
         aspect = max(0.2, float(aspect))
         self.aspect = aspect
+        if self._camera_mode == self.DIRECTOR_MODE:
+            self._shot_mode = self.director.observe(frame, now)
+        else:
+            self._shot_mode = self._camera_mode
         fx, fy = self._focus_point(frame, now)
         eye, center, fov, rates = self._targets(frame, now, fx, fy)
         dt = max(0.0005, min(0.08, now - float(self._cam_last or now)))

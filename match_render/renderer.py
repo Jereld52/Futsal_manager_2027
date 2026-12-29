@@ -207,6 +207,21 @@ class ModernRenderer:
         quad = np.array([-1, -1, 1, -1, -1, 1, 1, 1], dtype="f4")
         self._post_vbo = ctx.buffer(quad.tobytes())
         self.vao_post = ctx.vertex_array(self.prog_post, [(self._post_vbo, "2f", "in_pos")])
+        # post-traitement avancé (Phase 5) : bloom séparable + FXAA + grain
+        self.prog_bright = None
+        self.prog_blur = None
+        self.vao_bright = None
+        self.vao_blur = None
+        try:
+            self.prog_bright = ctx.program(vertex_shader=SH.POST_VERT, fragment_shader=SH.BRIGHT_FRAG)
+            self.prog_blur = ctx.program(vertex_shader=SH.POST_VERT, fragment_shader=SH.BLUR_FRAG)
+            self.vao_bright = ctx.vertex_array(self.prog_bright, [(self._post_vbo, "2f", "in_pos")])
+            self.vao_blur = ctx.vertex_array(self.prog_blur, [(self._post_vbo, "2f", "in_pos")])
+        except Exception:
+            self.prog_bright = None
+            self.prog_blur = None
+            self.vao_bright = None
+            self.vao_blur = None
         # fx dynamiques
         self._fx_buf = ctx.buffer(reserve=512 * 1024, dynamic=True)
         self._fx_vao = None
@@ -214,6 +229,7 @@ class ModernRenderer:
         self._scene_key = None
         self._scene = None
         self._fw = 0; self._fh = 0; self._rw = 0; self._rh = 0
+        self._bloom_w = 0; self._bloom_h = 0
         self._shadow_res = 0
         self._targets = None
         self._ball_rot = np.eye(3, dtype="f4")
@@ -223,6 +239,7 @@ class ModernRenderer:
         self._scene_builds = 0
         self._last_vp = np.eye(4, dtype="f4")
         self._last_light_vp = self.camera.shadow_light_matrix()
+        self._last_post = {"bloom": False, "bloom_strength": 0.0, "fxaa": False, "grain": 0.0, "quality": 0}
 
     # ------------------------------------------------------------------ scène
     def _release_scene(self):
@@ -300,7 +317,8 @@ class ModernRenderer:
         t = self._targets
         if not t:
             return
-        for key in ("color", "depth", "fbo", "shadow_depth", "shadow_fbo"):
+        for key in ("color", "depth", "fbo", "shadow_depth", "shadow_fbo",
+                    "bloom_a", "bloom_b", "bloom_a_fbo", "bloom_b_fbo"):
             try:
                 obj = t.get(key)
                 if obj is not None:
@@ -309,6 +327,7 @@ class ModernRenderer:
                 pass
         self._targets = None
         self._rw = self._rh = self._shadow_res = 0
+        self._bloom_w = self._bloom_h = 0
 
     def _ensure_targets(self, rw, rh, shadow_res):
         if (self._targets is not None and self._rw == rw and self._rh == rh
@@ -325,9 +344,22 @@ class ModernRenderer:
         shadow_depth.filter = (moderngl.NEAREST, moderngl.NEAREST)
         shadow_depth.repeat_x = False; shadow_depth.repeat_y = False
         shadow_fbo = ctx.framebuffer(depth_attachment=shadow_depth)
+        bw = max(1, rw // 4)
+        bh = max(1, rh // 4)
+        bloom_a = ctx.texture((bw, bh), 4, dtype="f2")
+        bloom_a.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        bloom_a.repeat_x = False; bloom_a.repeat_y = False
+        bloom_b = ctx.texture((bw, bh), 4, dtype="f2")
+        bloom_b.filter = (moderngl.LINEAR, moderngl.LINEAR)
+        bloom_b.repeat_x = False; bloom_b.repeat_y = False
+        bloom_a_fbo = ctx.framebuffer(color_attachments=[bloom_a])
+        bloom_b_fbo = ctx.framebuffer(color_attachments=[bloom_b])
         self._targets = {"color": color, "depth": depth, "fbo": fbo,
-                         "shadow_depth": shadow_depth, "shadow_fbo": shadow_fbo}
+                         "shadow_depth": shadow_depth, "shadow_fbo": shadow_fbo,
+                         "bloom_a": bloom_a, "bloom_b": bloom_b,
+                         "bloom_a_fbo": bloom_a_fbo, "bloom_b_fbo": bloom_b_fbo}
         self._rw, self._rh, self._shadow_res = rw, rh, shadow_res
+        self._bloom_w, self._bloom_h = bw, bh
 
     def _render_size(self, fw, fh, render_scale):
         fw = max(1, int(fw)); fh = max(1, int(fh))
@@ -516,8 +548,13 @@ class ModernRenderer:
                 self._cap_buf.write(self.cap.bytes())
             if self.sph.count:
                 self._sph_buf.write(self.sph.bytes())
-        ball_state = self._ball_phys.update(frame)
-        ball_model = self._ball_model(frame, ball_state)
+        replay_mode = bool((getattr(frame, "extra", None) or {}).get("replay"))
+        if replay_mode:
+            ball_state = None
+            ball_model = self._ball_model(frame, None)
+        else:
+            ball_state = self._ball_phys.update(frame)
+            ball_model = self._ball_model(frame, ball_state)
         sc = self._scene
         light_boost = 0.72 + 0.036 * max(1, min(8, frame.arena.lighting))
         # ---------------- passe ombres
@@ -684,10 +721,38 @@ class ModernRenderer:
                 self._fx_vao.render(moderngl.TRIANGLES)
                 ctx.depth_mask = True
                 ctx.disable(moderngl.BLEND)
-        # ---------------- post-traitement vers le FBO Qt
+        # ---------------- post-traitement avancé (bloom + FXAA + grain)
         ctx.disable(moderngl.DEPTH_TEST)
         ctx.disable(moderngl.BLEND)
         ctx.depth_mask = False
+        bloom_strength = 0.50 if q == 0 else (0.34 if q == 1 else 0.0)
+        use_bloom = 0
+        if bloom_strength > 0.0 and self.prog_bright is not None and self.prog_blur is not None:
+            bw, bh = max(1, self._bloom_w), max(1, self._bloom_h)
+            try:
+                t["bloom_a_fbo"].use()
+                ctx.viewport = (0, 0, bw, bh)
+                ctx.clear(0.0, 0.0, 0.0, 1.0)
+                pb = self.prog_bright
+                _u_tex(pb, "uScene", t["color"], 0)
+                _u(pb, "uThreshold", 0.86)
+                self.vao_bright.render(moderngl.TRIANGLE_STRIP)
+                pbl = self.prog_blur
+                iters = 2 if q == 0 else 1
+                for _it in range(iters):
+                    t["bloom_b_fbo"].use()
+                    ctx.viewport = (0, 0, bw, bh)
+                    _u_tex(pbl, "uTex", t["bloom_a"], 0)
+                    _u(pbl, "uDir", (1.0 / float(bw), 0.0))
+                    self.vao_blur.render(moderngl.TRIANGLE_STRIP)
+                    t["bloom_a_fbo"].use()
+                    ctx.viewport = (0, 0, bw, bh)
+                    _u_tex(pbl, "uTex", t["bloom_b"], 0)
+                    _u(pbl, "uDir", (0.0, 1.0 / float(bh)))
+                    self.vao_blur.render(moderngl.TRIANGLE_STRIP)
+                use_bloom = 1
+            except Exception:
+                use_bloom = 0
         qt_fb = ctx.detect_framebuffer(int(target_fbo))
         qt_fb.use()
         ctx.viewport = (0, 0, fw, fh)
@@ -695,8 +760,20 @@ class ModernRenderer:
         pp = self.prog_post
         _u_tex(pp, "uScene", t["color"], 0)
         _u(pp, "uExposure", 0.96)
+        if use_bloom:
+            _u_tex(pp, "uBloom", t["bloom_a"], 1)
+        else:
+            _u_tex(pp, "uBloom", t["color"], 1)
+        _u(pp, "uUseBloom", use_bloom)
+        _u(pp, "uBloomStrength", float(bloom_strength))
+        _u(pp, "uUseFxaa", 1 if q < 2 else 0)
+        _u(pp, "uGrain", 0.012 if q == 0 else (0.010 if q == 1 else 0.006))
+        _u(pp, "uTime", float(now % 100.0))
         self.vao_post.render(moderngl.TRIANGLE_STRIP)
         ctx.depth_mask = True
+        self._last_post = {"bloom": bool(use_bloom), "bloom_strength": float(bloom_strength),
+                           "fxaa": bool(q < 2), "grain": 0.012 if q == 0 else (0.010 if q == 1 else 0.006),
+                           "quality": int(q)}
 
     # ------------------------------------------------------------------ infos / libération
     def invalidate_scene(self):
@@ -717,7 +794,8 @@ class ModernRenderer:
             except Exception:
                 pass
         for attr in ("vao_cap", "vao_sph", "vao_cap_shadow", "vao_sph_shadow",
-                     "vao_ball", "vao_ball_shadow", "vao_post", "vao_char", "vao_char_shadow"):
+                     "vao_ball", "vao_ball_shadow", "vao_post", "vao_char", "vao_char_shadow",
+                     "vao_bright", "vao_blur"):
             try:
                 obj = getattr(self, attr, None)
                 if obj is not None:
@@ -725,7 +803,8 @@ class ModernRenderer:
             except Exception:
                 pass
         for attr in ("prog_main", "prog_shadow_static", "prog_inst", "prog_shadow_inst",
-                     "prog_fx", "prog_post", "prog_skin", "prog_skin_shadow"):
+                     "prog_fx", "prog_post", "prog_skin", "prog_skin_shadow",
+                     "prog_bright", "prog_blur"):
             try:
                 obj = getattr(self, attr, None)
                 if obj is not None:
@@ -768,6 +847,10 @@ class ModernRenderer:
                 pass
             try:
                 total += self._shadow_res * self._shadow_res * 4
+            except Exception:
+                pass
+            try:
+                total += 2 * int(self._bloom_w) * int(self._bloom_h) * 8
             except Exception:
                 pass
         return int(total)

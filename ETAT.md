@@ -13917,3 +13917,89 @@ moins chères)
   Phases 5–6), `ETAT.md` (présente annexe).
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
   `data/game_options.json` inchangé ; aucun `.exe` reconstruit.
+
+## Annexe KD - Moteur de rendu 3D réaliste, Phase 5 (29/12/2026)
+
+### 1) RÉALISATION TV AUTOMATIQUE (`match_render/director.py`, `camera.py`)
+- Backup préalable : `code_backups/backup_20261229_194449_pre_3d_phase5`.
+- `TVDirector` : sélection automatique du plan à chaque frame — but →
+  `DERRIÈRE LE BUT` puis `CÉLÉBRATION` (bascule à ~1 s de la fin du flash),
+  tir/plongeon ou ballon dans le dernier tiers (|x| > 14,5) → `DERRIÈRE LE BUT`
+  ou `BALLON`, duel/passe/contrôle → `BALLON`, plan d'ensemble `PANORAMIQUE`
+  périodique (> 21 s depuis le dernier, 2,8 s), sinon `TV`. Prioritaires et
+  durées minimales de plan (tv 2,1 s, panoramique 2,6 s, ballon/but 1,5 s,
+  célébration 1,4 s), tolérance de coupe anticipée à 0,45 s vers un plan plus
+  prioritaire, mémoire de tir 1,25 s, historique borné à 64 entrées.
+- `MatchCamera` : nouveau mode `realisation` (« RÉALISATION TV », alias
+  `auto`, `réalisateur`, `director`…), `active_shot()`, `is_director_mode()`,
+  `director_report(now)`, `cycle_tv_camera()` (4 vues : tactique → TV → but →
+  réalisation TV) ; `cycle_camera()` historique conserve son cycle à 3 vues.
+  En mode réalisation, `update()` interroge le réalisateur et `_targets()`
+  utilise le plan actif ; les autres modes manuels restent inchangés.
+- `ModernPitch3DView` : `cycle_tv_camera`, `active_shot`, `is_director_mode`,
+  `director_report`, rapport enrichi (`active_shot`). `MatchPitchView` :
+  façade `cycle_tv_camera`, `active_shot`, `director_report`. Bouton
+  `CAMÉRA` de l'application : cycle 4 vues en 3D moderne (3 vues pour le
+  legacy), info-bulle mise à jour.
+
+### 2) POST-TRAITEMENT AVANCÉ ET PROFILS GRAPHIQUES
+- `shaders.py` : `BRIGHT_FRAG` (hautes lumières 4 taps, seuil doux 0,86),
+  `BLUR_FRAG` (gaussien séparable 5 taps), `POST_FRAG` refondu (bloom additif
+  optionnel + ACES + gamma + vignette + contraste + FXAA-lite 5 taps sur
+  arêtes + grain filmique animé `hash12`).
+- `renderer.py` : programmes/VAO bright et blur, cibles bloom quart de
+  résolution RGBA16F (ping-pong A/B) allouées avec les cibles de rendu,
+  libérées avec elles et comptées dans la VRAM ; 2 itérations de flou en
+  palier 0, 1 en palier 1, coupé en palier 2 ; FXAA activé en paliers 0/1 ;
+  rapport `_last_post` (`bloom`, `bloom_strength`, `fxaa`, `grain`,
+  `quality`) exposé dans `quality_report()["post_fx"]`. En replay, la
+  physique prédictive du ballon est court-circuitée (frame synthétique).
+- `view.py` : profils `set_quality_profile()` — `auto` (adaptatif),
+  `cinema`/`qualite` (palier 0 verrouillé, bloom 0,50), `equilibre`
+  (palier 1), `performance` (palier 2, sans bloom ni FXAA) ; compteurs
+  d'adaptation remis à zéro au changement de profil ; rapport `profile` et
+  `quality_locked`.
+- Sonde native (Intel UHD Graphics, 1280×720) : ~62–63 fps sur tous les
+  paliers et avec HUD complet, ~42 Mo GPU.
+
+### 3) REPLAY 3D EN RALENTI (`match_render/replay3d.py`, vue, overlay, app)
+- `build_replay_frame(base, clip, rel, now)` : interpolation temporelle des
+  images du clip visuel (`capture_replay`) — balle (position, hauteur, vitesse,
+  traînée), joueurs (positions monde, vitesses, orientation, phase/intensité
+  de course, statut affiché), arbitres, `extra["replay"]=True`, effets et
+  célébrations neutralisés ; `replay_duration(clip)` = `span / speed`.
+- `ModernPitch3DView` : `play_replay(clip)`, `stop_replay()`,
+  `replay_active()`, `replay_progress()`, `replay_label()`, signal
+  `replay_changed` ; caméra `CÉLÉBRATION` pour un but sinon `BALLON`,
+  restauration du mode caméra précédent à la fin (auto ou manuelle) ; arrêt
+  du replay à la fermeture/masquage, au changement de mode ou de caméra ;
+  interpolation/image interpolée rendue avec l'horloge courante.
+- `MatchPitchView` : façade `play_replay_3d(clip)`, `stop_replay_3d()`,
+  `replay_active()` ; arrêt automatique lors d'un repli 2D ou d'un passage
+  2D/texte.
+- `Pitch3DOverlay` : pendant le replay 3D, masque les badges joueurs, la
+  phase et le popup de but, et affiche l'incrustation TV « ● RALENTI » +
+  libellé du temps fort + barre de progression dorée (score/ambiance
+  conservés).
+- `app.py` : `_start_scheduled_replay`, `_replay_last_highlight` et
+  `_cancel_match_replay` tentent d'abord le replay 3D quand la vue 3D est
+  active (`effective_mode == "3d"`), sinon le replay 2D existant reste
+  utilisé (aucune régression hors écran/2D).
+
+### 4) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_modern_render_phase5.py` (155 suites au total) :
+  règles et hystérésis du réalisateur, caméra `RÉALISATION TV`/alias/cycle
+  4 vues, replay 3D pur (interpolation, vitesses, traînée, bornes, frame de
+  base intact), profils graphiques verrouillés/adaptatifs, vue native
+  (bloom/FXAA selon palier, réalisateur, replay 3D avec incrustation, arrêt
+  auto/manuel et changement de mode), `data/error.log` 0 octet.
+- Suites voisines PASS : `test_modern_render_phase3.py`,
+  `test_modern_render_phase4.py`, `test_pitch3d.py` (rendu natif),
+  `test_match_3d_gate.py`, `test_match_center_live.py` (replay 2D inchangé),
+  `test_pitch3d_quality.py`, `test_pitch3d_fluidity.py`,
+  `test_ui_responsive_polish.py`.
+- Documentation : `README.md` (section Phase 5, 155 suites),
+  `ARCHITECTURE_3D.md` (modules director/replay3d, post-traitement, flux,
+  performances, feuille de route Phase 6), `ETAT.md` (présente annexe).
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
+  `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

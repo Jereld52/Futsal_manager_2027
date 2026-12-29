@@ -50,9 +50,9 @@ Prérequis : Python 3.10+, PySide6 6.7+, ModernGL 5.10+ et numpy 1.26+
 | `match_engine.py` | Simulation des matchs IA |
 | `match_pitch2d.py` | Rendu 2D du match live |
 | `match_pitch3d.py` | Façade du terrain 3D (`MatchPitchView`, overlay HUD) et moteur legacy de repli |
-| `match_render/` | Moteur de rendu 3D moderne ModernGL (Phases 3–4) : `frame`, `camera`, `assets`, `shaders`, `characters`, `humanoid`, `humanoid_anim`, `gltf`, `ball_physics`, `renderer`, `view` |
+| `match_render/` | Moteur de rendu 3D moderne ModernGL (Phases 3–5) : `frame`, `camera`, `director`, `assets`, `shaders`, `characters`, `humanoid`, `humanoid_anim`, `gltf`, `ball_physics`, `replay3d`, `renderer`, `view` |
 | `assets/models/humanoid.glb` | Asset glTF binaire du personnage skinné (17 os, 1 808 sommets), régénérable par `export_humanoid_glb()` |
-| `ARCHITECTURE_3D.md` | Architecture du moteur 3D, performances et feuille de route Phases 5–6 |
+| `ARCHITECTURE_3D.md` | Architecture du moteur 3D, performances et feuille de route Phase 6 |
 | `squad_engine.py` | Effectifs IA, effectif minimum, fin de saison |
 | `loan_engine.py` | Prêts, temps de jeu et retours |
 | `ai_clubs.py`, `ai_finance.py`, `ai_scouting.py` | Comportements des clubs IA |
@@ -1670,10 +1670,52 @@ bouton de sauvegarde crée un point de reprise compacté.
 - **Régénérer l'asset** : `python -c "from match_render.humanoid import
   export_humanoid_glb; export_humanoid_glb()"`.
 
+## Moteur de rendu 3D — Phase 5 : réalisation TV, post-traitement et replay 3D (29/12/2026)
+
+- **Réalisateur TV automatique** (`match_render/director.py`) : nouveau mode
+  caméra `RÉALISATION TV` (alias `auto`, `réalisateur`, `director`), 4e vue du
+  bouton `CAMÉRA` (le cycle historique à 3 vues de `cycle_camera()` reste
+  inchangé pour la compatibilité). Le réalisateur choisit chaque plan à partir
+  du `MatchFrame` : but → `DERRIÈRE LE BUT` puis `CÉLÉBRATION` rapprochée ;
+  tir/plongeon ou ballon dans le dernier tiers → `DERRIÈRE LE BUT`/`BALLON` ;
+  duel, passe, contrôle → `BALLON` ; plan d'ensemble `PANORAMIQUE` périodique
+  (~21 s, 2,8 s) ; sinon `TV`. Durées minimales de plan (1,4 à 2,6 s) et
+  priorités pour éviter les coupes frénétiques ; historique borné à 64 coupes
+  et rapport `director_report()` (`shot`, `reason`, `cuts`, `history`).
+- **Post-traitement avancé** : extraction des hautes lumières (seuil doux
+  0,86) + flou gaussien séparable en quart de résolution (2 passes en profil
+  cinéma, 1 en équilibré, coupé en performance) ajouté au HDR avant tone
+  mapping ACES, lissage d'arêtes type FXAA sur l'image finale, grain
+  filmique animé subtil, vignette et contraste existants. Le rapport
+  `quality_report()["post_fx"]` indique `bloom`, `bloom_strength`, `fxaa`,
+  `grain` et `quality`.
+- **Profils graphiques** : `set_quality_profile()` — `auto` (adaptatif),
+  `cinema`/`qualite` (palier 0 verrouillé : pleine résolution, bloom 0,50,
+  FXAA, grain 0,012), `equilibre`/`balanced` (palier 1), `performance`
+  (palier 2 : échelle 0,62, sans bloom ni FXAA). Le verrouillage est exposé
+  dans `quality_report()` (`profile`, `quality_locked`).
+- **Replay 3D en ralenti** : `MatchPitchView.play_replay_3d(clip)` /
+  `stop_replay_3d()` (vue moderne : `play_replay`, `replay_active`,
+  `replay_progress`, `replay_label`) rejoue les clips visuels
+  `capture_replay()` du modèle 2D dans la scène 3D : `match_render/replay3d.py`
+  reconstruit un `MatchFrame` synthétique interpolé (balle, joueurs, vitesses,
+  course, traînée), caméra `CÉLÉBRATION` pour un but ou `BALLON` sinon, HUD
+  live masqué et incrustation TV `● RALENTI` + libellé + barre de progression,
+  fin automatique ou manuelle avec restauration de la caméra précédente.
+  Le bouton `REPLAY` et les replays automatiques de l'application utilisent
+  la 3D quand elle est active ; le replay 2D existant reste inchangé.
+- **Performance** : ~62–63 fps à 1280×720 sur tous les paliers et avec HUD
+  complet (Intel UHD Graphics), ~42 Mo GPU.
+- **Test dédié** : `tests/test_modern_render_phase5.py` — règles du
+  réalisateur et hystérésis, caméra/alias/cycle 4 vues, replay 3D (interpolation,
+  bornes, frame intacte), profils graphiques verrouillés, vue native avec
+  bloom/FXAA, réalisateur et replay 3D avec incrustation — **155 suites** au
+  total.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (154 suites)
+python tests\run_tests.py            # suite complète (155 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde

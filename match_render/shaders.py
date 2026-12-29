@@ -425,20 +425,63 @@ void main() {
 }
 """
 
+BRIGHT_FRAG = r"""
+#version 330 core
+in vec2 vUv;
+uniform sampler2D uScene;
+uniform float uThreshold;
+out vec4 FragColor;
+void main() {
+    vec2 t = 1.0 / vec2(textureSize(uScene, 0));
+    vec3 c = texture(uScene, vUv + t * vec2(-0.5, -0.5)).rgb
+           + texture(uScene, vUv + t * vec2(0.5, -0.5)).rgb
+           + texture(uScene, vUv + t * vec2(-0.5, 0.5)).rgb
+           + texture(uScene, vUv + t * vec2(0.5, 0.5)).rgb;
+    c *= 0.25;
+    float br = max(c.r, max(c.g, c.b));
+    float knee = smoothstep(uThreshold, uThreshold + 0.45, br);
+    FragColor = vec4(c * knee, 1.0);
+}
+"""
+
+BLUR_FRAG = r"""
+#version 330 core
+in vec2 vUv;
+uniform sampler2D uTex;
+uniform vec2 uDir;
+out vec4 FragColor;
+void main() {
+    vec3 c = texture(uTex, vUv).rgb * 0.227027;
+    c += (texture(uTex, vUv + uDir * 1.3846).rgb + texture(uTex, vUv - uDir * 1.3846).rgb) * 0.316216;
+    c += (texture(uTex, vUv + uDir * 3.2307).rgb + texture(uTex, vUv - uDir * 3.2307).rgb) * 0.070270;
+    FragColor = vec4(c, 1.0);
+}
+"""
+
 POST_FRAG = r"""
 #version 330 core
 in vec2 vUv;
 uniform sampler2D uScene;
+uniform sampler2D uBloom;
 uniform float uExposure;
+uniform float uBloomStrength;
+uniform float uGrain;
+uniform float uTime;
+uniform int uUseBloom;
+uniform int uUseFxaa;
 out vec4 FragColor;
 
 vec3 aces(vec3 x) {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
-void main() {
-    vec2 uv = vUv;
+float luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+vec3 tonemap(vec2 uv) {
     vec3 c = texture(uScene, uv).rgb;
+    if (uUseBloom == 1) c += texture(uBloom, uv).rgb * uBloomStrength;
     c *= uExposure;
     c = aces(c);
     // contraste/légère chaleur
@@ -446,6 +489,44 @@ void main() {
     float v = smoothstep(0.98, 0.28, length((uv - 0.5) * vec2(1.05, 1.15)));
     c *= mix(0.68, 1.0, v);
     c = (c - 0.5) * 1.04 + 0.5;
+    return c;
+}
+
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+    vec2 uv = vUv;
+    vec3 c = tonemap(uv);
+    if (uUseFxaa == 1) {
+        vec2 t = 1.0 / vec2(textureSize(uScene, 0));
+        vec3 n = tonemap(uv + vec2(0.0, t.y));
+        vec3 s = tonemap(uv - vec2(0.0, t.y));
+        vec3 e = tonemap(uv + vec2(t.x, 0.0));
+        vec3 w = tonemap(uv - vec2(t.x, 0.0));
+        float lc = luma(c); float ln = luma(n); float ls = luma(s);
+        float le = luma(e); float lw = luma(w);
+        float lmin = min(lc, min(min(ln, ls), min(le, lw)));
+        float lmax = max(lc, max(max(ln, ls), max(le, lw)));
+        float edge = lmax - lmin;
+        if (edge > 0.085) {
+            vec2 dir = vec2(ls - ln, le - lw);
+            float dlen = length(dir);
+            if (dlen > 1e-4) {
+                dir = dir / dlen * t * 1.0;
+                vec3 a = tonemap(uv + dir);
+                vec3 b = tonemap(uv - dir);
+                vec3 avg = (a + b + c * 2.0) * 0.25;
+                float blend = clamp((edge - 0.085) * 2.0, 0.0, 0.42);
+                c = mix(c, avg, blend);
+            }
+        }
+    }
+    float g = hash12(gl_FragCoord.xy + vec2(uTime * 61.0, uTime * 37.0)) - 0.5;
+    c += g * uGrain;
     FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 """

@@ -48015,10 +48015,15 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
 
     def _cycle_match_camera(self):
         pitch=getattr(self,"match_pitch",None)
-        if pitch is not None and hasattr(pitch,"cycle_camera"):
+        if pitch is not None:
             try:
-                label=pitch.cycle_camera()
-                if hasattr(self,"match_camera_btn"):
+                if hasattr(pitch,"cycle_tv_camera"):
+                    label=pitch.cycle_tv_camera()
+                elif hasattr(pitch,"cycle_camera"):
+                    label=pitch.cycle_camera()
+                else:
+                    label=""
+                if label and hasattr(self,"match_camera_btn"):
                     self.match_camera_btn.setText(f"CAMÉRA : {label}")
             except Exception:
                 pass
@@ -48074,7 +48079,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 if pitch is not None and hasattr(pitch,"camera_label"):
                     cam.setText(f"CAMÉRA : {pitch.camera_label()}")
                 if cam.isVisible():
-                    cam.setToolTip("Changer de caméra 3D : tactique, TV (bord de salle) ou derrière le but.")
+                    cam.setToolTip("Changer de caméra 3D : tactique, TV (bord de salle), derrière le but ou réalisation TV automatique.")
             rep=getattr(self,"match_replay_btn",None)
             if rep is not None:
                 rep.setVisible(mode!="text" and bool(getattr(self,"_last_replay_clip",None)))
@@ -48398,7 +48403,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         except Exception as exc:
             self.log_error("match_replay_capture", exc)
             clip = None
-        if not clip or inset is None:
+        if not clip:
             return False
         self._last_replay_clip = clip
         btn = getattr(self, "match_replay_btn", None)
@@ -48408,6 +48413,24 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
                 btn.setToolTip(f"Rejouer le dernier temps fort en ralenti ({clip.get('label', 'TEMPS FORT')}).")
             except Exception:
                 pass
+        started = False
+        try:
+            if (pitch is not None and getattr(pitch, "effective_mode", "") == "3d"
+                    and hasattr(pitch, "play_replay_3d")):
+                if getattr(pitch, "replay_active", lambda: False)():
+                    pitch.stop_replay_3d()
+                started = bool(pitch.play_replay_3d(clip))
+        except Exception:
+            started = False
+        if started:
+            try:
+                if inset is not None:
+                    inset.stop()
+            except Exception:
+                pass
+            return True
+        if inset is None:
+            return False
         return bool(inset.show_clip(clip))
 
     def _replay_last_highlight(self):
@@ -48416,7 +48439,7 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             return False
         inset = getattr(self, "match_replay_inset", None)
         pitch = getattr(self, "match_pitch", None)
-        if inset is None or pitch is None:
+        if pitch is None:
             return False
         clip = getattr(self, "_last_replay_clip", None)
         if clip is None:
@@ -48427,6 +48450,24 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
         if not clip:
             return False
         self._last_replay_clip = clip
+        started = False
+        try:
+            if (getattr(pitch, "effective_mode", "") == "3d"
+                    and hasattr(pitch, "play_replay_3d")):
+                if getattr(pitch, "replay_active", lambda: False)():
+                    pitch.stop_replay_3d()
+                started = bool(pitch.play_replay_3d(clip))
+        except Exception:
+            started = False
+        if started:
+            try:
+                if inset is not None:
+                    inset.stop()
+            except Exception:
+                pass
+            return True
+        if inset is None:
+            return False
         return bool(inset.show_clip(clip))
 
     def _cancel_match_replay(self, clear_last=False):
@@ -48436,6 +48477,12 @@ QHeaderView::section{background:#142030;color:#a9bdd4;font-weight:900;font-size:
             pass
         self._pending_replay_kind = ""
         self._pending_replay_detail = ""
+        try:
+            pitch = getattr(self, "match_pitch", None)
+            if pitch is not None and hasattr(pitch, "stop_replay_3d"):
+                pitch.stop_replay_3d()
+        except Exception:
+            pass
         inset = getattr(self, "match_replay_inset", None)
         if inset is not None:
             try:

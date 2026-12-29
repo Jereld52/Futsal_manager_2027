@@ -2657,17 +2657,68 @@ class Pitch3DOverlay(QWidget):
                         p.drawEllipse(QPointF(px, py), rr, rr)
                 except Exception:
                     pass
-            # numéros des joueurs projetés
-            self._paint_player_badges(p, w, h, now)
+            replay = False
+            try:
+                fn_replay = getattr(self.view, "replay_active", None)
+                replay = bool(fn_replay()) if callable(fn_replay) else False
+            except Exception:
+                replay = False
+            # numéros des joueurs projetés (masqués pendant le replay 3D)
+            if not replay:
+                self._paint_player_badges(p, w, h, now)
             if not modern:
                 # sponsors peints sur les panneaux LED et bandeaux (déjà en 3D sur le renderer moderne)
                 self._paint_arena_branding(p, w, h)
             self._paint_atmosphere_hud(p, w, h)
             self._paint_mini_scoreboard(p, w, h)
             # but et phase de match : les actions et le chrono restent dans l'interface de la page
-            self._paint_goal_overlay(p, w, h, now)
-            self._paint_match_phase(p, w, h)
+            if replay:
+                self._paint_replay_badge(p, w, h)
+            else:
+                self._paint_goal_overlay(p, w, h, now)
+                self._paint_match_phase(p, w, h)
             p.end()
+        except Exception:
+            pass
+
+    def _paint_replay_badge(self, p, w, h):
+        """Incrustation TV de ralenti (pastille REC, libellé du temps fort, progression)."""
+        try:
+            label = "TEMPS FORT"
+            prog = None
+            fn_label = getattr(self.view, "replay_label", None)
+            if callable(fn_label):
+                label = str(fn_label() or "TEMPS FORT").upper()
+            fn_prog = getattr(self.view, "replay_progress", None)
+            if callable(fn_prog):
+                prog = fn_prog()
+            box_w = min(430.0, max(260.0, w * 0.32))
+            box_h = 56.0
+            x0 = (w - box_w) * 0.5
+            y0 = h - 96.0
+            p.setPen(Qt.NoPen); p.setBrush(QColor(8, 14, 24, 214))
+            p.drawRoundedRect(QRectF(x0, y0, box_w, box_h), 9, 9)
+            p.setPen(QPen(QColor(255, 209, 102, 215), 1.3)); p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(QRectF(x0, y0, box_w, box_h), 9, 9)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(232, 66, 72))
+            p.drawEllipse(QPointF(x0 + 24.0, y0 + 23.0), 6.0, 6.0)
+            f = QFont(self.font()); f.setPixelSize(13); f.setBold(True); p.setFont(f)
+            p.setPen(QColor(255, 232, 232))
+            p.drawText(QRectF(x0 + 38.0, y0 + 10.0, 86.0, 24.0),
+                       Qt.AlignVCenter | Qt.AlignLeft, "RALENTI")
+            f2 = QFont(self.font()); f2.setPixelSize(15); f2.setBold(True); p.setFont(f2)
+            p.setPen(QColor(248, 251, 255))
+            p.drawText(QRectF(x0 + 132.0, y0 + 9.0, box_w - 146.0, 26.0),
+                       Qt.AlignVCenter | Qt.AlignLeft, label[:36])
+            if prog is not None:
+                bar_w = box_w - 32.0
+                bar_y = y0 + 42.0
+                p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 46))
+                p.drawRoundedRect(QRectF(x0 + 16.0, bar_y, bar_w, 4.0), 2.0, 2.0)
+                p.setBrush(QColor(255, 209, 102, 235))
+                p.drawRoundedRect(QRectF(x0 + 16.0, bar_y,
+                                         max(2.0, bar_w * max(0.0, min(1.0, float(prog)))),
+                                         4.0), 2.0, 2.0)
         except Exception:
             pass
 
@@ -3401,8 +3452,55 @@ class MatchPitchView(QWidget):
     def cycle_camera(self):
         return self.pitch3d.cycle_camera()
 
+    def cycle_tv_camera(self):
+        """Cycle utilisateur 3D moderne : tactique, TV, but, réalisation TV."""
+        fn = getattr(self.pitch3d, "cycle_tv_camera", None)
+        if fn is not None:
+            return fn()
+        return self.pitch3d.cycle_camera()
+
+    def active_shot(self):
+        fn = getattr(self.pitch3d, "active_shot", None)
+        if fn is not None:
+            return fn()
+        return self.pitch3d._camera_mode
+
+    def director_report(self):
+        fn = getattr(self.pitch3d, "director_report", None)
+        if fn is not None:
+            return fn()
+        return {"shot": self.active_shot(), "cuts": 0, "history": [],
+                "camera_mode": self.pitch3d._camera_mode, "active_shot": self.active_shot()}
+
     def camera_is_transitioning(self, now=None):
         return self.pitch3d.camera_is_transitioning(now)
+
+    def play_replay_3d(self, clip):
+        """Rejoue un clip en ralenti dans la vue 3D si elle est active."""
+        if self.effective_mode != "3d":
+            return False
+        fn = getattr(self.pitch3d, "play_replay", None)
+        if fn is None:
+            return False
+        try:
+            return bool(fn(clip))
+        except Exception:
+            return False
+
+    def stop_replay_3d(self):
+        fn = getattr(self.pitch3d, "stop_replay", None)
+        if fn is not None:
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def replay_active(self):
+        fn = getattr(self.pitch3d, "replay_active", None)
+        try:
+            return bool(fn()) if fn is not None else False
+        except Exception:
+            return False
 
     def quality_report(self):
         return self.pitch3d.quality_report()
@@ -3413,6 +3511,7 @@ class MatchPitchView(QWidget):
     def _on_3d_fallback(self, reason):
         self._fallback_locked = True
         self._fallback_reason = str(reason or "OpenGL indisponible")
+        self.stop_replay_3d()
         self.pitch3d.stop()
         try:
             self._layout.setCurrentIndex(0)
@@ -3467,6 +3566,7 @@ class MatchPitchView(QWidget):
         if mode == "2d":
             if self.effective_mode == "3d":
                 self._start_view_fade()
+            self.stop_replay_3d()
             self.pitch3d.stop()
             self._layout.setCurrentIndex(0)
             self.view3d_container.setVisible(False)
@@ -3478,6 +3578,7 @@ class MatchPitchView(QWidget):
             except Exception: pass
             return self.effective_mode
         # texte uniquement : le parent masque le panneau ; on coupe l'animation lourde
+        self.stop_replay_3d()
         self.pitch3d.stop()
         self.model.set_force_animate(False)
         self.effective_mode = "text"
