@@ -1,0 +1,334 @@
+# -*- coding: utf-8 -*-
+"""Shaders GLSL 330 core du moteur 3D moderne (PBR, ombres, instancing)."""
+
+LIGHTING_COMMON = r"""
+const float PI = 3.14159265359;
+
+float D_GGX(float NoH, float rough) {
+    float a = max(0.045, rough * rough);
+    float a2 = a * a;
+    float d = (NoH * NoH) * (a2 - 1.0) + 1.0;
+    return a2 / max(1e-5, PI * d * d);
+}
+
+float G_Smith(float NoV, float NoL, float rough) {
+    float k = (rough + 1.0);
+    k = (k * k) / 8.0;
+    float gv = NoV / (NoV * (1.0 - k) + k + 1e-5);
+    float gl = NoL / (NoL * (1.0 - k) + k + 1e-5);
+    return gv * gl;
+}
+
+vec3 fresnel_schlick(float cosT, vec3 F0) {
+    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosT, 0.0, 1.0), 5.0);
+}
+
+vec3 pbr_direct(vec3 N, vec3 V, vec3 L, vec3 lightCol, vec3 albedo, float rough, float metallic, vec3 F0) {
+    vec3 H = normalize(L + V + vec3(1e-6));
+    float NoL = max(dot(N, L), 0.0);
+    if (NoL <= 0.0) return vec3(0.0);
+    float NoV = max(dot(N, V), 0.0001);
+    float NoH = max(dot(N, H), 0.0);
+    float VoH = max(dot(V, H), 0.0);
+    float D = D_GGX(NoH, rough);
+    float G = G_Smith(NoV, NoL, rough);
+    vec3 F = fresnel_schlick(VoH, F0);
+    vec3 spec = (D * G * F) / max(0.001, 4.0 * NoV * NoL);
+    vec3 kd = (vec3(1.0) - F) * (1.0 - metallic);
+    return (kd * albedo / PI + spec) * lightCol * NoL;
+}
+
+vec3 point_light(vec3 N, vec3 V, vec3 world, vec3 pos, vec3 col, vec3 albedo, float rough, float metallic, vec3 F0) {
+    vec3 toL = pos - world;
+    float dist = length(toL);
+    vec3 L = toL / max(0.001, dist);
+    float att = 1.0 / (1.0 + 0.024 * dist * dist);
+    float NoL = max(dot(N, L), 0.0);
+    if (NoL <= 0.0) return vec3(0.0);
+    vec3 H = normalize(L + V + vec3(1e-6));
+    float NoH = max(dot(N, H), 0.0);
+    float spec_pow = mix(10.0, 90.0, 1.0 - rough);
+    float spec = pow(NoH, spec_pow) * mix(0.30, 0.85, metallic);
+    return (albedo * 0.72 + F0 * spec) * col * att * NoL;
+}
+
+float shadow_pcf(sampler2D shadowMap, vec4 shadowPos, vec3 N, vec3 L, vec2 texel, int enabled) {
+    if (enabled == 0) return 1.0;
+    vec3 proj = shadowPos.xyz / max(1e-5, shadowPos.w);
+    proj = proj * 0.5 + 0.5;
+    if (proj.x < 0.002 || proj.x > 0.998 || proj.y < 0.002 || proj.y > 0.998 || proj.z > 1.0) return 1.0;
+    float bias = max(0.0015 * (1.0 - max(dot(N, L), 0.0)), 0.00055);
+    float lit = 0.0;
+    lit += (proj.z - bias > texture(shadowMap, proj.xy + vec2(-0.5, -0.5) * texel).r) ? 0.0 : 1.0;
+    lit += (proj.z - bias > texture(shadowMap, proj.xy + vec2(0.5, -0.5) * texel).r) ? 0.0 : 1.0;
+    lit += (proj.z - bias > texture(shadowMap, proj.xy + vec2(-0.5, 0.5) * texel).r) ? 0.0 : 1.0;
+    lit += (proj.z - bias > texture(shadowMap, proj.xy + vec2(0.5, 0.5) * texel).r) ? 0.0 : 1.0;
+    return lit * 0.25;
+}
+"""
+
+MAIN_VERT = r"""
+#version 330 core
+in vec3 in_pos;
+in vec3 in_normal;
+in vec3 in_color;
+in vec2 in_uv;
+uniform mat4 uVP;
+uniform mat4 uShadowVP;
+uniform mat4 uModel;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vColor;
+out vec2 vUv;
+out vec4 vShadowPos;
+void main() {
+    vec4 world = uModel * vec4(in_pos, 1.0);
+    vWorld = world.xyz;
+    vNormal = normalize(mat3(uModel) * in_normal);
+    vColor = in_color;
+    vUv = in_uv;
+    vShadowPos = uShadowVP * world;
+    gl_Position = uVP * world;
+}
+"""
+
+MAIN_FRAG = r"""
+#version 330 core
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vColor;
+in vec2 vUv;
+in vec4 vShadowPos;
+uniform vec3 uCameraPos;
+uniform float uRoughness;
+uniform float uMetallic;
+uniform float uEmissive;
+uniform float uOpacity;
+uniform float uLightBoost;
+uniform int uUseAlbedo;
+uniform int uUseNormalMap;
+uniform int uUseRoughMap;
+uniform int uShadowOn;
+uniform sampler2D uAlbedoMap;
+uniform sampler2D uNormalMap;
+uniform sampler2D uRoughMap;
+uniform sampler2D uShadowMap;
+uniform vec2 uShadowTexel;
+out vec4 FragColor;
+""" + LIGHTING_COMMON + r"""
+void main() {
+    vec3 albedo = vColor;
+    float alpha = 1.0;
+    if (uUseAlbedo == 1) {
+        vec4 t = texture(uAlbedoMap, vUv);
+        albedo *= t.rgb;
+        alpha = t.a;
+    }
+    vec3 N = normalize(vNormal);
+    if (uUseNormalMap == 1) {
+        vec3 nt = texture(uNormalMap, vUv).rgb * 2.0 - 1.0;
+        N = normalize(N + vec3(nt.x, nt.y, 0.0) * 0.58);
+    }
+    vec3 V = normalize(uCameraPos - vWorld);
+    float rough = clamp(uRoughness, 0.05, 1.0);
+    if (uUseRoughMap == 1) rough = clamp(rough * texture(uRoughMap, vUv).r, 0.05, 1.0);
+    float metallic = clamp(uMetallic, 0.0, 1.0);
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    vec3 L = normalize(vec3(0.32, -0.42, 0.85));
+    float shadow = shadow_pcf(uShadowMap, vShadowPos, N, L, uShadowTexel, uShadowOn);
+    vec3 color = vec3(0.0);
+    color += pbr_direct(N, V, L, vec3(1.0, 0.93, 0.82) * (1.72 * shadow * uLightBoost), albedo, rough, metallic, F0);
+    // lumières de salle (plafond)
+    color += point_light(N, V, vWorld, vec3(-12.0, -2.0, 9.2), vec3(0.84, 0.91, 1.0) * 0.95 * uLightBoost, albedo, rough, metallic, F0);
+    color += point_light(N, V, vWorld, vec3(12.0, 5.0, 9.0), vec3(1.0, 0.90, 0.74) * 0.90 * uLightBoost, albedo, rough, metallic, F0);
+    // ambiance hémisphérique chaude/froide
+    float hemi = N.z * 0.5 + 0.5;
+    vec3 ambient = mix(vec3(0.042, 0.058, 0.088), vec3(0.15, 0.19, 0.26), hemi) * 0.78;
+    color += albedo * ambient * (1.0 - metallic * 0.55);
+    color += albedo * uEmissive;
+    float fog = clamp((length(uCameraPos - vWorld) - 34.0) / 80.0, 0.0, 0.35);
+    color = mix(color, vec3(0.025, 0.045, 0.075), fog);
+    FragColor = vec4(color, uOpacity * alpha);
+}
+"""
+
+SHADOW_STATIC_VERT = r"""
+#version 330 core
+in vec3 in_pos;
+in vec3 in_normal;
+in vec3 in_color;
+in vec2 in_uv;
+uniform mat4 uLightVP;
+uniform mat4 uModel;
+uniform float uKeep;
+void main() {
+    float keep = (in_normal.x + in_color.x + in_color.y + in_uv.x) * uKeep;
+    vec4 world = uModel * vec4(in_pos, 1.0);
+    gl_Position = uLightVP * vec4(world.xyz + vec3(keep, 0.0, 0.0), 1.0);
+}
+"""
+
+SHADOW_STATIC_FRAG = r"""
+#version 330 core
+void main() {}
+"""
+
+INSTANCED_VERT = r"""
+#version 330 core
+in vec3 in_pos;
+in vec3 in_normal;
+in vec4 iM0;
+in vec4 iM1;
+in vec4 iM2;
+in vec3 iScale;
+in vec4 iColor;
+in vec4 iParams;
+uniform mat4 uVP;
+uniform mat4 uShadowVP;
+out vec3 vWorld;
+out vec3 vNormal;
+out vec3 vColor;
+out vec2 vUv;
+out vec4 vShadowPos;
+out float vRough;
+out float vMetal;
+out float vEmissive;
+void main() {
+    vec3 local = in_pos * iScale;
+    vec3 world = iM0.xyz * local.x + iM1.xyz * local.y + iM2.xyz * local.z + vec3(iM0.w, iM1.w, iM2.w);
+    mat3 R = mat3(iM0.xyz, iM1.xyz, iM2.xyz);
+    vec3 nrm = normalize(R * (in_normal / max(iScale, vec3(0.0001))));
+    vWorld = world;
+    vNormal = nrm;
+    vColor = iColor.rgb;
+    vUv = vec2(0.0);
+    vRough = iParams.x;
+    vMetal = iParams.y;
+    vEmissive = iParams.z;
+    vShadowPos = uShadowVP * vec4(world, 1.0);
+    gl_Position = uVP * vec4(world, 1.0);
+}
+"""
+
+INSTANCED_FRAG = r"""
+#version 330 core
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vColor;
+in vec2 vUv;
+in vec4 vShadowPos;
+in float vRough;
+in float vMetal;
+in float vEmissive;
+uniform vec3 uCameraPos;
+uniform float uLightBoost;
+uniform int uShadowOn;
+uniform sampler2D uShadowMap;
+uniform vec2 uShadowTexel;
+out vec4 FragColor;
+""" + LIGHTING_COMMON + r"""
+void main() {
+    vec3 albedo = vColor;
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(uCameraPos - vWorld);
+    float rough = clamp(vRough, 0.05, 1.0);
+    float metallic = clamp(vMetal, 0.0, 1.0);
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    vec3 L = normalize(vec3(0.32, -0.42, 0.85));
+    float shadow = shadow_pcf(uShadowMap, vShadowPos, N, L, uShadowTexel, uShadowOn);
+    vec3 color = vec3(0.0);
+    color += pbr_direct(N, V, L, vec3(1.0, 0.93, 0.82) * (1.72 * shadow * uLightBoost), albedo, rough, metallic, F0);
+    color += point_light(N, V, vWorld, vec3(-12.0, -2.0, 9.2), vec3(0.84, 0.91, 1.0) * 0.95 * uLightBoost, albedo, rough, metallic, F0);
+    color += point_light(N, V, vWorld, vec3(12.0, 5.0, 9.0), vec3(1.0, 0.90, 0.74) * 0.90 * uLightBoost, albedo, rough, metallic, F0);
+    float hemi = N.z * 0.5 + 0.5;
+    vec3 ambient = mix(vec3(0.042, 0.058, 0.088), vec3(0.15, 0.19, 0.26), hemi) * 0.78;
+    color += albedo * ambient * (1.0 - metallic * 0.55);
+    color += albedo * vEmissive;
+    FragColor = vec4(color, 1.0);
+}
+"""
+
+SHADOW_INSTANCED_VERT = r"""
+#version 330 core
+in vec3 in_pos;
+in vec3 in_normal;
+in vec4 iM0;
+in vec4 iM1;
+in vec4 iM2;
+in vec3 iScale;
+in vec4 iColor;
+in vec4 iParams;
+uniform mat4 uLightVP;
+uniform float uKeep;
+void main() {
+    vec3 local = in_pos * iScale;
+    vec3 world = iM0.xyz * local.x + iM1.xyz * local.y + iM2.xyz * local.z + vec3(iM0.w, iM1.w, iM2.w);
+    float keep = (in_normal.x + iColor.x + iParams.x) * uKeep;
+    gl_Position = uLightVP * vec4(world + vec3(keep, 0.0, 0.0), 1.0);
+}
+"""
+
+SHADOW_INSTANCED_FRAG = r"""
+#version 330 core
+void main() {}
+"""
+
+FX_VERT = r"""
+#version 330 core
+in vec3 in_pos;
+in vec3 in_normal;
+in vec4 in_color;
+uniform mat4 uVP;
+uniform float uKeep;
+out vec4 vColor;
+void main() {
+    vColor = in_color;
+    float keep = in_normal.x * uKeep;
+    gl_Position = uVP * vec4(in_pos + vec3(keep, 0.0, 0.0), 1.0);
+}
+"""
+
+FX_FRAG = r"""
+#version 330 core
+in vec4 vColor;
+uniform float uIntensity;
+out vec4 FragColor;
+void main() {
+    FragColor = vec4(vColor.rgb * vColor.a * uIntensity, vColor.a * uIntensity);
+}
+"""
+
+POST_VERT = r"""
+#version 330 core
+in vec2 in_pos;
+out vec2 vUv;
+void main() {
+    vUv = in_pos * 0.5 + 0.5;
+    gl_Position = vec4(in_pos, 0.0, 1.0);
+}
+"""
+
+POST_FRAG = r"""
+#version 330 core
+in vec2 vUv;
+uniform sampler2D uScene;
+uniform float uExposure;
+out vec4 FragColor;
+
+vec3 aces(vec3 x) {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+    vec2 uv = vUv;
+    vec3 c = texture(uScene, uv).rgb;
+    c *= uExposure;
+    c = aces(c);
+    // contraste/légère chaleur
+    c = pow(c, vec3(1.0 / 2.2));
+    float v = smoothstep(0.98, 0.28, length((uv - 0.5) * vec2(1.05, 1.15)));
+    c *= mix(0.68, 1.0, v);
+    c = (c - 0.5) * 1.04 + 0.5;
+    FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+"""

@@ -13794,3 +13794,63 @@ moins chères)
   0 octet.
 - Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ; aucun
   `.exe` reconstruit.
+
+## Annexe KB - Moteur de rendu 3D réaliste, Phase 3 (29/12/2026)
+
+### 1) ARCHITECTURE ET MODULES (`match_render/`)
+- Audit Phase 1 et choix ModernGL validés (backup
+  `code_backups/backup_20261229_182630_pre_3d_modern`) ; `moderngl 5.13.0`
+  et `glcontext 3.3.0` installés, `requirements.txt` complété avec
+  `moderngl>=5.10` et `numpy>=1.26`.
+- Modules découplés : `math3d.py` (matrices numpy, `rotation_axis`,
+  `look_at`, `perspective`, `ortho`, `orient_z_to`), `frame.py`
+  (`MatchFrame` immuable en lecture seule depuis `Pitch2DWidget`),
+  `camera.py` (`MatchCamera` 3 vues TV + 3 vues cinéma, alias, transitions
+  amorties, réalisateur, `shadow_light_matrix`), `assets.py` (meshes salle,
+  tribunes, public, filets, LED, faisceaux ; textures PBR procédurales sol
+  2048×1024, LED 1024×64, ballon 512×256), `shaders.py` (GLSL 330 : PBR,
+  ombres PCF, ombre instanciée, FX additifs, post ACES/gamma/vignette),
+  `characters.py` (`InstanceWriter` 23 floats, joueurs/arbitres instanciés
+  ~350 instances, animations procédurales), `renderer.py`
+  (`ModernRenderer` : shadow map, cible HDR RGBA16F, post vers FBO Qt,
+  comptabilité VRAM, libération), `view.py` (`ModernPitch3DView`, timer
+  60 Hz, qualité adaptative 3 paliers, signaux, API compatible overlay).
+
+### 2) INTÉGRATION ET COMPORTEMENT
+- `MatchPitchView` essaie `from match_render import ModernPitch3DView` par
+  défaut ; `FM2027_LEGACY_3D=1` force le moteur legacy `Pitch3DView`.
+  `Pitch3DOverlay` reste compatible (`model`, `frame_tick`, `gl_ok`,
+  `project`, `entity_world_pos`) ; en mode moderne l'overlay n'ajoute plus
+  halos/vignette/sponsors peints (déjà rendus en 3D), ce qui double la
+  fluidité avec HUD (~40 fps au lieu de ~22 fps).
+- Rendu : éclairage PBR + 2 lumières de salle, ombres PCF, sol vert à bandes
+  et lignes, panneaux LED orientés (texte lisible), public instancié, buts
+  et filets, faisceaux additifs, ballon texturé roulant, FX action/passe/
+  duel/confettis. Personnages lisses par capsules/sphères instanciées avec
+  maillots, manches, chaussettes, crampons, gants, cheveux et animations
+  (course, frappe, passe, duel, réception, plongeon, célébration).
+- Caméras : `TACTIQUE`, `TV`, `DERRIÈRE LE BUT` + `PANORAMIQUE`, `BALLON`,
+  `CÉLÉBRATION` ; projection `project()` compatible tests/overlay.
+- Qualité adaptative basée sur l'intervalle réel entre images (30 images
+  > 20 ms → palier +1, 240 images < 12 ms → palier −1), plafond de rendu
+  4 Mpx, `quality_report()` enrichi (`cpu_ms`, `scene_builds`,
+  `scene_build_ms`), libération GPU à la fermeture.
+- Mesures sonde native (Intel UHD Graphics, OpenGL 4.6, 1280×720) :
+  ~60 fps hors overlay, ~40 fps avec HUD complet, 3,6 ms CPU/image,
+  ~38–42 Mo GPU ; scène construite en ~450 ms au premier rendu.
+- Repli 2D automatique conservé (échec init/rendu, contexte détruit, hors
+  écran) ; `match_state` jamais modifié par le rendu.
+
+### 3) TESTS ET LIVRAISON
+- Nouvelle suite `tests/test_modern_render_phase3.py` (153 suites au
+  total) : `MatchFrame` immuable/lecture seule, caméras et transitions,
+  assets PBR, personnages instanciés, qualité adaptative/plafond de pixels,
+  rendu natif ModernGL (palettes, vert du terrain, projecteurs, caméras,
+  VRAM, libération) ou repli 2D vérifié, `data/error.log` 0 octet.
+- Suites voisines PASS : `test_pitch3d.py` (rendu natif, 74+ palettes),
+  `test_match_3d_gate.py`, `test_match_center_live.py`,
+  `test_pitch3d_quality.py`, `test_pitch3d_fluidity.py`.
+- Documentation : `ARCHITECTURE_3D.md` créé ; `README.md` mis à jour
+  (prérequis, architecture, section Phase 3, 153 suites).
+- Aucune sauvegarde utilisateur ni `data/active_save.txt` modifiés ;
+  `data/game_options.json` inchangé ; aucun `.exe` reconstruit.

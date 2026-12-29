@@ -17,7 +17,8 @@ techniques, lancer à la place :
 python main.py
 ```
 
-Prérequis : Python 3.10+ et PySide6 6.7+ (`requirements.txt`).
+Prérequis : Python 3.10+, PySide6 6.7+, ModernGL 5.10+ et numpy 1.26+
+(`requirements.txt`).
 
 ## Où sont mes données
 
@@ -48,6 +49,9 @@ Prérequis : Python 3.10+ et PySide6 6.7+ (`requirements.txt`).
 | `db.py` | Schéma SQLite, migrations idempotentes, `init_db()` |
 | `match_engine.py` | Simulation des matchs IA |
 | `match_pitch2d.py` | Rendu 2D du match live |
+| `match_pitch3d.py` | Façade du terrain 3D (`MatchPitchView`, overlay HUD) et moteur legacy de repli |
+| `match_render/` | Moteur de rendu 3D moderne ModernGL (Phase 3) : `frame`, `camera`, `assets`, `shaders`, `characters`, `renderer`, `view` |
+| `ARCHITECTURE_3D.md` | Architecture du moteur 3D, performances et feuille de route Phases 4–6 |
 | `squad_engine.py` | Effectifs IA, effectif minimum, fin de saison |
 | `loan_engine.py` | Prêts, temps de jeu et retours |
 | `ai_clubs.py`, `ai_finance.py`, `ai_scouting.py` | Comportements des clubs IA |
@@ -1590,18 +1594,56 @@ bouton de sauvegarde crée un point de reprise compacté.
   gala, plan de chantiers priorisé et auto-lancement après livraison —
   **152 suites** au total.
 
+## Moteur de rendu 3D réaliste — Phase 3 (29/12/2026)
+
+- **Nouveau moteur ModernGL** (`match_render/`) dans le Centre de match :
+  rendu PBR (albedo/normal/roughness procéduraux pour le parquet, panneaux LED
+  texte, ballon), éclairage direct + lumières de salle, ombres portées PCF,
+  cible HDR et post-traitement ACES/gamma/vignette, faisceaux de projecteurs
+  additifs, public instancié, filets et buts, bancs.
+- **Personnages athlétiques lisses** : joueurs et arbitres instanciés
+  (capsules/sphères, ~350 instances) avec maillots aux couleurs des clubs,
+  manches, chaussettes, crampons, gants du gardien, cheveux/carnations variés
+  et animations procédurales (course avec phase d'appui, frappe, passe, duel,
+  réception, plongeon du gardien, célébration, capitaine). La couche
+  `characters.py` est isolée pour accueillir des modèles glTF squelettés en
+  Phase 4.
+- **Six caméras** : les trois vues de retransmission historiques (`TACTIQUE`,
+  `TV`, `DERRIÈRE LE BUT`) plus `PANORAMIQUE`, `BALLON` et `CÉLÉBRATION`,
+  transitions amorties, réalisateur qui suit ballon/action/tension et tremblement
+  au but. Les alias (`bord`, `derriere`…) restent pris en charge.
+- **Intégration sans rupture** : `MatchPitchView` utilise
+  `ModernPitch3DView` par défaut et conserve toute sa façade (overlay HUD
+  allégé en mode moderne car éclairage/vignette/LED/sponsors sont rendus en
+  3D, portail 1×/2×, moments clés, buts, repli 2D). Le moteur legacy reste
+  accessible via `FM2027_LEGACY_3D=1` ; en cas d'échec ModernGL/OpenGL, le
+  repli 2D automatique est déclenché comme avant.
+- **Performance et VRAM** : ~60 fps hors overlay et ~40 fps avec HUD complet
+  sur Intel UHD Graphics à 1280×720 (3,6 ms CPU/image), qualité adaptative
+  3 paliers (échelle de rendu et ombre), cible plafonnée à 4 Mpx, libération
+  GPU à la fermeture (~38–42 Mo utilisés).
+- **Documentation** : `ARCHITECTURE_3D.md` (modules, flux, performances,
+  feuille de route Phases 4–6).
+- **Test dédié** : `tests/test_modern_render_phase3.py` — `MatchFrame`
+  immuable/lecture seule, caméras, assets PBR, personnages instanciés, API et
+  rendu natif ModernGL (ou repli 2D vérifié) — **153 suites** au total.
+- `requirements.txt` : ajout de `moderngl>=5.10` et `numpy>=1.26`.
+
 ## Tests
 
 ```text
-python tests\run_tests.py            # suite complète (152 suites)
+python tests\run_tests.py            # suite complète (153 suites)
 python tests\run_tests.py finances   # sous-ensemble par nom
 python tests\global_smoke.py fresh   # parcours complet, univers neuf
 python tests\global_smoke.py save    # idem sur une copie de sauvegarde
 ```
 
 Les tests s'exécutent hors écran (`QT_QPA_PLATFORM=offscreen`), sur des bases
-temporaires : ils ne touchent jamais aux sauvegardes réelles. En fin de suite :
-`RESULT : ALL OK` et `data/error.log` à 0 octet.
+temporaires : ils ne touchent jamais aux sauvegardes réelles. Les suites 3D
+(`test_pitch3d.py`, `test_modern_render_phase3.py`) rouvrent une fenêtre native
+masquée (`WA_DontShowOnScreen`) pour valider OpenGL/ModernGL, avec repli 2D
+propre si le contexte est indisponible. En fin de suite : `RESULT : ALL OK` et
+`data/error.log` à 0 octet.
 
 ## Bêta — checklist avant envoi
 

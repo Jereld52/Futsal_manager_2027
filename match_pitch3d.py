@@ -2622,41 +2622,46 @@ class Pitch3DOverlay(QWidget):
                 p.end(); return
             model = self.model
             now = time.monotonic()
-            # halos de projecteurs (intensité liée à l'éclairage de la salle) + vignettage
-            try:
-                _lv = getattr(model, "_arena_lighting", 1) or 1
-                _lv = max(1, min(8, int(_lv)))
-            except Exception:
-                _lv = 1
-            _ga = 40 + 6 * _lv
-            _gb = 10 + 2 * _lv
-            for cx in (w * 0.08, w * 0.92):
-                glow = QRadialGradient(QPointF(cx, -h * 0.05), h * 0.72)
-                glow.setColorAt(0.0, QColor(190, 225, 255, min(150, _ga)))
-                glow.setColorAt(0.35, QColor(120, 190, 255, min(90, _gb)))
-                glow.setColorAt(1.0, QColor(120, 190, 255, 0))
-                p.setPen(Qt.NoPen); p.setBrush(glow)
-                p.drawEllipse(QPointF(cx, -h * 0.05), h * 0.72, h * 0.72)
-            vign = QRadialGradient(QPointF(w * 0.5, h * 0.48), max(w, h) * 0.72)
-            vign.setColorAt(0.0, QColor(0, 0, 0, 0)); vign.setColorAt(0.72, QColor(0, 0, 0, 16))
-            vign.setColorAt(1.0, QColor(0, 0, 0, 150))
-            p.setPen(Qt.NoPen); p.setBrush(vign); p.drawRect(QRectF(0, 0, w, h))
-            # fines particules lumineuses qui flottent dans les faisceaux
-            try:
-                p.setPen(Qt.NoPen)
-                for k in range(16):
-                    px = w * (0.10 + 0.80 * ((k * 0.6180339) % 1.0)) + math.sin(now * 0.65 + k * 1.3) * w * 0.010
-                    py = h * (0.08 + 0.68 * ((k * 0.381966) % 1.0)) + math.cos(now * 0.48 + k * 0.9) * h * 0.018
-                    a = int(18 + 24 * (0.5 + 0.5 * math.sin(now * 1.5 + k * 1.7)))
-                    p.setBrush(QColor(214, 234, 255, a))
-                    rr = 0.9 + (0.7 if k % 4 == 0 else 0.0)
-                    p.drawEllipse(QPointF(px, py), rr, rr)
-            except Exception:
-                pass
+            modern = bool(getattr(self.view, "IS_MODERN_RENDERER", False))
+            # Le renderer moderne gère déjà l'éclairage, la vignette, les LED et
+            # les bannières sponsors en 3D/PBR : l'overlay reste léger (60 fps).
+            if not modern:
+                # halos de projecteurs (intensité liée à l'éclairage de la salle) + vignettage
+                try:
+                    _lv = getattr(model, "_arena_lighting", 1) or 1
+                    _lv = max(1, min(8, int(_lv)))
+                except Exception:
+                    _lv = 1
+                _ga = 40 + 6 * _lv
+                _gb = 10 + 2 * _lv
+                for cx in (w * 0.08, w * 0.92):
+                    glow = QRadialGradient(QPointF(cx, -h * 0.05), h * 0.72)
+                    glow.setColorAt(0.0, QColor(190, 225, 255, min(150, _ga)))
+                    glow.setColorAt(0.35, QColor(120, 190, 255, min(90, _gb)))
+                    glow.setColorAt(1.0, QColor(120, 190, 255, 0))
+                    p.setPen(Qt.NoPen); p.setBrush(glow)
+                    p.drawEllipse(QPointF(cx, -h * 0.05), h * 0.72, h * 0.72)
+                vign = QRadialGradient(QPointF(w * 0.5, h * 0.48), max(w, h) * 0.72)
+                vign.setColorAt(0.0, QColor(0, 0, 0, 0)); vign.setColorAt(0.72, QColor(0, 0, 0, 16))
+                vign.setColorAt(1.0, QColor(0, 0, 0, 150))
+                p.setPen(Qt.NoPen); p.setBrush(vign); p.drawRect(QRectF(0, 0, w, h))
+                # fines particules lumineuses qui flottent dans les faisceaux
+                try:
+                    p.setPen(Qt.NoPen)
+                    for k in range(16):
+                        px = w * (0.10 + 0.80 * ((k * 0.6180339) % 1.0)) + math.sin(now * 0.65 + k * 1.3) * w * 0.010
+                        py = h * (0.08 + 0.68 * ((k * 0.381966) % 1.0)) + math.cos(now * 0.48 + k * 0.9) * h * 0.018
+                        a = int(18 + 24 * (0.5 + 0.5 * math.sin(now * 1.5 + k * 1.7)))
+                        p.setBrush(QColor(214, 234, 255, a))
+                        rr = 0.9 + (0.7 if k % 4 == 0 else 0.0)
+                        p.drawEllipse(QPointF(px, py), rr, rr)
+                except Exception:
+                    pass
             # numéros des joueurs projetés
             self._paint_player_badges(p, w, h, now)
-            # sponsors peints sur les panneaux LED et bandeaux, HUD d'ambiance
-            self._paint_arena_branding(p, w, h)
+            if not modern:
+                # sponsors peints sur les panneaux LED et bandeaux (déjà en 3D sur le renderer moderne)
+                self._paint_arena_branding(p, w, h)
             self._paint_atmosphere_hud(p, w, h)
             self._paint_mini_scoreboard(p, w, h)
             # but et phase de match : les actions et le chrono restent dans l'interface de la page
@@ -3219,7 +3224,16 @@ class MatchPitchView(QWidget):
         self.effective_mode = "2d"
         self.model = Pitch2DWidget()
         self.pitch2d = self.model
-        self.pitch3d = Pitch3DView(self.model)
+        self._modern_3d = False
+        try:
+            if os.environ.get("FM2027_LEGACY_3D", "") != "1":
+                from match_render import ModernPitch3DView
+                self.pitch3d = ModernPitch3DView(self.model)
+                self._modern_3d = True
+            else:
+                self.pitch3d = Pitch3DView(self.model)
+        except Exception:
+            self.pitch3d = Pitch3DView(self.model)
         self.overlay3d = Pitch3DOverlay(self.pitch3d)
         self.view3d_container = QWidget()
         self._stack3d = QStackedLayout(self.view3d_container)
